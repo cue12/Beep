@@ -4,13 +4,15 @@ import android.media.MediaCodec;
 import android.media.MediaExtractor;
 import android.media.MediaFormat;
 
+import java.io.BufferedOutputStream;
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.RandomAccessFile;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.ShortBuffer;
-import java.util.ArrayList;
-import java.util.List;
+import java.util.Arrays;
 
 public class AudioConverter {
     private static final String TAG = "AudioConverter";
@@ -21,8 +23,9 @@ public class AudioConverter {
         
         MediaExtractor extractor = new MediaExtractor();
         MediaCodec decoder = null;
-        List<short[]> pcmChunks = new ArrayList<>();
-        int totalShorts = 0;
+        BufferedOutputStream bos = null;
+        int totalBytesWritten = 0;
+        boolean success = false;
 
         try {
             extractor.setDataSource(inputFile.getAbsolutePath());
@@ -39,6 +42,9 @@ public class AudioConverter {
             }
             int inputSampleRate = inputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE);
             int inputChannels = inputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT);
+            if (inputSampleRate <= 0 || inputChannels <= 0) {
+                throw new IOException("Invalid audio format: sampleRate=" + inputSampleRate + ", channels=" + inputChannels);
+            }
 
             Logger.d(TAG, "Source: " + inputSampleRate + "Hz, " + inputChannels + " channels");
 
@@ -46,6 +52,11 @@ public class AudioConverter {
             if (mimeType == null) {
                 throw new IOException("Mime type not found in audio track");
             }
+
+            FileOutputStream fos = new FileOutputStream(outputFile);
+            bos = new BufferedOutputStream(fos);
+            writeWavHeaderPlaceholder(bos);
+
             try {
                 decoder = MediaCodec.createDecoderByType(mimeType);
                 decoder.configure(inputFormat, null, null, 0);
@@ -54,6 +65,7 @@ public class AudioConverter {
                 throw new IOException("MediaCodec decoder error: Failed to initialize decoder for " + mimeType + ". Codec resources may be busy or unavailable.", e);
             }
 
+            StatefulAudioProcessor audioProcessor = new StatefulAudioProcessor(inputSampleRate, inputChannels);
             MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
             boolean isExtractorDone = false;
             boolean isDecoderDone = false;
@@ -77,7 +89,22 @@ public class AudioConverter {
                 }
 
                 int outputBufferIndex = decoder.dequeueOutputBuffer(info, 10000);
-                if (outputBufferIndex >= 0) {
+                if (outputBufferIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                    MediaFormat newFormat = decoder.getOutputFormat();
+                    int newSampleRate = newFormat.containsKey(MediaFormat.KEY_SAMPLE_RATE) ? newFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE) : inputSampleRate;
+                    int newChannels = newFormat.containsKey(MediaFormat.KEY_CHANNEL_COUNT) ? newFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT) : inputChannels;
+                    if (newSampleRate > 0 && newChannels > 0) {
+                        Logger.d(TAG, "Decoder format changed: " + newSampleRate + "Hz, " + newChannels + " channels");
+                        short[] flushedChunk = audioProcessor.flush();
+                        if (flushedChunk.length > 0) {
+                            byte[] bytes = new byte[flushedChunk.length * 2];
+                            ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().put(flushedChunk);
+                            bos.write(bytes);
+                            totalBytesWritten += bytes.length;
+                        }
+                        audioProcessor = new StatefulAudioProcessor(newSampleRate, newChannels);
+                    }
+                } else if (outputBufferIndex >= 0) {
                     ByteBuffer outputBuffer = decoder.getOutputBuffer(outputBufferIndex);
                     if (outputBuffer != null) {
                         outputBuffer.position(info.offset);
@@ -87,10 +114,14 @@ public class AudioConverter {
                         short[] chunk = new short[shortBuffer.remaining()];
                         shortBuffer.get(chunk);
                         
-                        // Process chunk: Mono and Resample
-                        short[] processedChunk = processAudio(chunk, inputSampleRate, inputChannels);
-                        pcmChunks.add(processedChunk);
-                        totalShorts += processedChunk.length;
+                        // Process chunk statefully: Mono and Resample
+                        short[] processedChunk = audioProcessor.process(chunk);
+                        if (processedChunk.length > 0) {
+                            byte[] bytes = new byte[processedChunk.length * 2];
+                            ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().put(processedChunk);
+                            bos.write(bytes);
+                            totalBytesWritten += bytes.length;
+                        }
                     }
                     decoder.releaseOutputBuffer(outputBufferIndex, false);
                     if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
@@ -99,7 +130,25 @@ public class AudioConverter {
                 }
             } while (!isDecoderDone);
 
+            short[] flushedChunk = audioProcessor.flush();
+            if (flushedChunk.length > 0) {
+                byte[] bytes = new byte[flushedChunk.length * 2];
+                ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().put(flushedChunk);
+                bos.write(bytes);
+                totalBytesWritten += bytes.length;
+            }
+
+            bos.flush();
+            bos.close();
+            bos = null;
+            updateWavHeader(outputFile, totalBytesWritten);
+            success = true;
         } finally {
+            if (bos != null) {
+                try {
+                    bos.close();
+                } catch (Exception ignored) {}
+            }
             if (decoder != null) {
                 try {
                     decoder.stop();
@@ -111,18 +160,16 @@ public class AudioConverter {
             try {
                 extractor.release();
             } catch (Exception ignored) {}
+
+            if (!success && outputFile != null && outputFile.exists()) {
+                boolean deleted = outputFile.delete();
+                if (!deleted) {
+                    Logger.w(TAG, "Failed to delete incomplete target file: " + outputFile.getAbsolutePath());
+                }
+            }
         }
 
-        // Combine chunks
-        short[] allPcm = new short[totalShorts];
-        int offset = 0;
-        for (short[] chunk : pcmChunks) {
-            System.arraycopy(chunk, 0, allPcm, offset, chunk.length);
-            offset += chunk.length;
-        }
-
-        WaveEncoder.encodeWaveFile(outputFile, allPcm);
-        Logger.d(TAG, "Conversion complete: " + outputFile.getAbsolutePath());
+        Logger.d(TAG, "Conversion complete: " + outputFile.getAbsolutePath() + " (size: " + outputFile.length() + " bytes)");
         return outputFile;
     }
 
@@ -141,43 +188,169 @@ public class AudioConverter {
         return -1;
     }
 
-    private static short[] processAudio(short[] input, int sampleRate, int channels) {
-        // 1. Downmix to mono if needed
-        short[] mono;
-        if (channels > 1) {
-            mono = new short[input.length / channels];
-            int i = 0;
-            while (i < mono.length) {
-                int sum = 0;
-                int c = 0;
-                while (c < channels) {
-                    sum += input[i * channels + c];
-                    c++;
+    private static class StatefulAudioProcessor {
+        private final int sampleRate;
+        private final int channels;
+        private short[] leftoverSamples = new short[0];
+        private double sourceIndex = 0.0;
+        private short lastSample = 0;
+        private boolean hasLastSample = false;
+
+        StatefulAudioProcessor(int sampleRate, int channels) {
+            this.sampleRate = sampleRate;
+            this.channels = channels;
+        }
+
+        short[] process(short[] input) {
+            // 1. Downmix to mono if needed
+            short[] mono;
+            if (channels > 1) {
+                short[] fullInput;
+                if (leftoverSamples.length > 0) {
+                    fullInput = new short[leftoverSamples.length + input.length];
+                    System.arraycopy(leftoverSamples, 0, fullInput, 0, leftoverSamples.length);
+                    System.arraycopy(input, 0, fullInput, leftoverSamples.length, input.length);
+                } else {
+                    fullInput = input;
                 }
-                mono[i] = (short) (sum / channels);
-                i++;
+
+                int usableFrames = fullInput.length / channels;
+                int usableShorts = usableFrames * channels;
+                int leftoverCount = fullInput.length - usableShorts;
+
+                if (leftoverCount > 0) {
+                    leftoverSamples = new short[leftoverCount];
+                    System.arraycopy(fullInput, usableShorts, leftoverSamples, 0, leftoverCount);
+                } else {
+                    leftoverSamples = new short[0];
+                }
+
+                mono = new short[usableFrames];
+                for (int i = 0; i < usableFrames; i++) {
+                    int sum = 0;
+                    for (int c = 0; c < channels; c++) {
+                        sum += fullInput[i * channels + c];
+                    }
+                    mono[i] = (short) (sum / channels);
+                }
+            } else {
+                mono = input;
             }
-        } else {
-            mono = input;
+
+            if (mono.length == 0) {
+                return new short[0];
+            }
+
+            return resampleMono(mono);
         }
 
-        // 2. Resample to 16kHz if needed (Linear interpolation)
-        if (sampleRate == TARGET_SAMPLE_RATE) {
-            return mono;
+        private short[] resampleMono(short[] mono) {
+            if (mono.length == 0 && !hasLastSample) {
+                return new short[0];
+            }
+
+            // 2. Resample to 16kHz if needed (Linear interpolation)
+            if (sampleRate == TARGET_SAMPLE_RATE) {
+                return mono;
+            }
+
+            short[] buf;
+            if (mono.length == 0) {
+                // Flush call: duplicate lastSample so linear interpolation can finish
+                buf = new short[] { lastSample, lastSample };
+            } else if (hasLastSample) {
+                buf = new short[mono.length + 1];
+                buf[0] = lastSample;
+                System.arraycopy(mono, 0, buf, 1, mono.length);
+            } else {
+                buf = new short[mono.length];
+                System.arraycopy(mono, 0, buf, 0, mono.length);
+            }
+
+            if (mono.length > 0) {
+                lastSample = mono[mono.length - 1];
+                hasLastSample = true;
+            }
+
+            if (sourceIndex >= buf.length - 1) {
+                sourceIndex -= (buf.length - 1);
+                return new short[0];
+            }
+
+            double ratio = (double) sampleRate / TARGET_SAMPLE_RATE;
+            int maxOutputLength = (int) Math.ceil((buf.length - 1 - sourceIndex) / ratio) + 2;
+
+            short[] output = new short[maxOutputLength];
+            int outIdx = 0;
+
+            while (sourceIndex < buf.length - 1) {
+                int index1 = (int) Math.floor(sourceIndex);
+                int index2 = Math.min(index1 + 1, buf.length - 1);
+                double weight = sourceIndex - index1;
+
+                output[outIdx++] = (short) ((1.0 - weight) * buf[index1] + weight * buf[index2]);
+                sourceIndex += ratio;
+            }
+
+            sourceIndex -= (buf.length - 1);
+
+            return (outIdx == output.length) ? output : Arrays.copyOf(output, outIdx);
         }
 
-        double ratio = (double) sampleRate / TARGET_SAMPLE_RATE;
-        int outputLength = (int) (mono.length / ratio);
-        short[] output = new short[outputLength];
+        short[] flush() {
+            leftoverSamples = new short[0];
 
-        for (int j = 0; j < outputLength; j++) {
-            double sourceIndex = j * ratio;
-            int index1 = (int) sourceIndex;
-            int index2 = Math.min(index1 + 1, mono.length - 1);
-            double weight = sourceIndex - index1;
-            output[j] = (short) ((1 - weight) * mono[index1] + weight * mono[index2]);
+            if (sampleRate == TARGET_SAMPLE_RATE) {
+                hasLastSample = false;
+                lastSample = 0;
+                sourceIndex = 0.0;
+                return new short[0];
+            }
+
+            short[] monoTail = new short[0];
+            short[] resampledTail = resampleMono(monoTail);
+
+            hasLastSample = false;
+            lastSample = 0;
+            sourceIndex = 0.0;
+
+            return resampledTail;
         }
+    }
 
-        return output;
+    private static void writeWavHeaderPlaceholder(BufferedOutputStream bos) throws IOException {
+        byte[] header = new byte[44];
+        ByteBuffer buffer = ByteBuffer.wrap(header);
+        buffer.order(ByteOrder.LITTLE_ENDIAN);
+
+        buffer.put((byte) 'R'); buffer.put((byte) 'I'); buffer.put((byte) 'F'); buffer.put((byte) 'F');
+        buffer.putInt(0); // Placeholder for RIFF chunk size
+        buffer.put((byte) 'W'); buffer.put((byte) 'A'); buffer.put((byte) 'V'); buffer.put((byte) 'E');
+        buffer.put((byte) 'f'); buffer.put((byte) 'm'); buffer.put((byte) 't'); buffer.put((byte) ' ');
+        buffer.putInt(16); // Subchunk1Size for PCM
+        buffer.putShort((short) 1); // AudioFormat (1 = PCM)
+        buffer.putShort((short) 1); // NumChannels (1 = Mono)
+        buffer.putInt(TARGET_SAMPLE_RATE); // SampleRate (16000)
+        buffer.putInt(TARGET_SAMPLE_RATE * 2); // ByteRate (32000)
+        buffer.putShort((short) 2); // BlockAlign (2)
+        buffer.putShort((short) 16); // BitsPerSample (16)
+        buffer.put((byte) 'd'); buffer.put((byte) 'a'); buffer.put((byte) 't'); buffer.put((byte) 'a');
+        buffer.putInt(0); // Placeholder for data subchunk size
+
+        bos.write(header);
+    }
+
+    private static void updateWavHeader(File file, int totalBytesWritten) throws IOException {
+        try (RandomAccessFile raf = new RandomAccessFile(file, "rw")) {
+            raf.seek(4);
+            byte[] riffSize = new byte[4];
+            ByteBuffer.wrap(riffSize).order(ByteOrder.LITTLE_ENDIAN).putInt(totalBytesWritten + 36);
+            raf.write(riffSize);
+
+            raf.seek(40);
+            byte[] dataSize = new byte[4];
+            ByteBuffer.wrap(dataSize).order(ByteOrder.LITTLE_ENDIAN).putInt(totalBytesWritten);
+            raf.write(dataSize);
+        }
     }
 }

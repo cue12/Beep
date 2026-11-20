@@ -122,13 +122,30 @@ public class LocalWhisper {
     });
   }
 
-  public synchronized List<WhisperSegment> transcribeDataWithTime(Context context, float[] audioData, String language, WhisperContext.TranscriptionProgressListener listener) throws ExecutionException, InterruptedException {
-    if (whisperContext == null) {
+  public List<WhisperSegment> transcribeDataWithTime(Context context, float[] audioData, String language, WhisperContext.TranscriptionProgressListener listener) throws ExecutionException, InterruptedException {
+    WhisperContext ctx;
+    synchronized (this) {
+      ctx = whisperContext;
+    }
+    if (ctx == null) {
       toastModelLoading(context);
       return null;
     } else {
       // Calls WhisperContext which uses JNI for transcription with timestamps
-      return whisperContext.transcribeDataWithTime(audioData, language, listener);
+      return ctx.transcribeDataWithTime(audioData, language, listener);
+    }
+  }
+
+  public List<WhisperSegment> transcribeFileWithTime(Context context, File audioFile, String language, WhisperContext.TranscriptionProgressListener listener) throws ExecutionException, InterruptedException {
+    WhisperContext ctx;
+    synchronized (this) {
+      ctx = whisperContext;
+    }
+    if (ctx == null) {
+      toastModelLoading(context);
+      return null;
+    } else {
+      return ctx.transcribeFileWithTime(audioFile.getAbsolutePath(), language, listener);
     }
   }
 }

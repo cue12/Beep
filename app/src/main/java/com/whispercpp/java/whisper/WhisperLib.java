@@ -78,6 +78,17 @@ public class WhisperLib {
   public static native void fullTranscribe(long contextPtr, int numThreads, String language, float[] audioData, TranscriptionCallback callback);
 
   /**
+   * JNI call to perform a full transcription of the audio file on disk (low Java heap footprint; loads PCM floats into native RAM).
+   * @param contextPtr The pointer to the native whisper_context.
+   * @param numThreads The number of threads to use for processing.
+   * @param language The language code for transcription (e.g., "en", "auto").
+   * @param filePath The absolute path of the 16kHz WAV file on disk.
+   * @param callback The callback to receive partial results.
+   * @return 0 on success, or a non-zero error code on failure.
+   */
+  public static native int fullTranscribeFile(long contextPtr, int numThreads, String language, String filePath, TranscriptionCallback callback);
+
+  /**
    * JNI call to get the number of text segments from the last transcription.
    * @param contextPtr The pointer to the native whisper_context.
    * @return The number of segments.

@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <sys/sysinfo.h>
 #include <string.h>
+#include <stdint.h>
 #include "whisper.h"
 #include "ggml.h"
 
@@ -177,6 +178,9 @@ struct whisper_callback_data {
 
 void cb_new_segment(struct whisper_context * ctx, struct whisper_state * state, int n_new, void * user_data) {
     struct whisper_callback_data * data = (struct whisper_callback_data *) user_data;
+    if (!data || !data->callback || !data->mid_new_segment) {
+        return;
+    }
 
     JNIEnv * env;
     jint res = (*g_vm)->GetEnv(g_vm, (void **)&env, JNI_VERSION_1_6);
@@ -193,12 +197,24 @@ void cb_new_segment(struct whisper_context * ctx, struct whisper_state * state, 
 
     int n_segments = whisper_full_n_segments(ctx);
     LOGI("cb_new_segment: n_new=%d, total=%d", n_new, n_segments);
-    for (int i = n_segments - n_new; i < n_segments; i++) {
+    int start_i = max(0, n_segments - n_new);
+    for (int i = start_i; i < n_segments; i++) {
         const char * text = whisper_full_get_segment_text(ctx, i);
-        LOGI("cb_new_segment: segment %d: %s", i, text);
-        jstring jtext = (*env)->NewStringUTF(env, text);
-        (*env)->CallVoidMethod(env, data->callback, data->mid_new_segment, jtext);
-        (*env)->DeleteLocalRef(env, jtext);
+        LOGI("cb_new_segment: segment %d: %s", i, text ? text : "(null)");
+        jstring jtext = (*env)->NewStringUTF(env, text ? text : "");
+        if (jtext != NULL) {
+            (*env)->CallVoidMethod(env, data->callback, data->mid_new_segment, jtext);
+            (*env)->DeleteLocalRef(env, jtext);
+        } else {
+            if ((*env)->ExceptionCheck(env)) {
+                (*env)->ExceptionClear(env);
+            }
+            LOGW("Failed to create JNI UTF string for segment %d", i);
+        }
+        if ((*env)->ExceptionCheck(env)) {
+            (*env)->ExceptionClear(env);
+            LOGW("Pending exception caught in cb_new_segment");
+        }
     }
 
     if (attached) {
@@ -208,6 +224,9 @@ void cb_new_segment(struct whisper_context * ctx, struct whisper_state * state, 
 
 void cb_progress(struct whisper_context * ctx, struct whisper_state * state, int progress, void * user_data) {
     struct whisper_callback_data * data = (struct whisper_callback_data *) user_data;
+    if (!data || !data->callback || !data->mid_progress) {
+        return;
+    }
 
     JNIEnv * env;
     jint res = (*g_vm)->GetEnv(g_vm, (void **)&env, JNI_VERSION_1_6);
@@ -224,6 +243,10 @@ void cb_progress(struct whisper_context * ctx, struct whisper_state * state, int
 
     LOGI("cb_progress: progress=%d", progress);
     (*env)->CallVoidMethod(env, data->callback, data->mid_progress, progress);
+    if ((*env)->ExceptionCheck(env)) {
+        (*env)->ExceptionClear(env);
+        LOGW("Pending exception caught in cb_progress");
+    }
 
     if (attached) {
         (*g_vm)->DetachCurrentThread(g_vm);
@@ -236,10 +259,27 @@ Java_com_whispercpp_java_whisper_WhisperLib_fullTranscribe(
     LOGI("fullTranscribe called");
     UNUSED(thiz);
     struct whisper_context *context = (struct whisper_context *) context_ptr;
+    if (!context) {
+        LOGW("Whisper context pointer is NULL");
+        return;
+    }
+    if (!audio_data || !language_str) {
+        LOGW("audio_data or language_str is NULL in fullTranscribe");
+        return;
+    }
     jfloat *audio_data_arr = (*env)->GetFloatArrayElements(env, audio_data, NULL);
+    if (!audio_data_arr) {
+        LOGW("Failed to get float array elements in fullTranscribe");
+        return;
+    }
     const jsize audio_data_length = (*env)->GetArrayLength(env, audio_data);
 
     const char *language_chars = (*env)->GetStringUTFChars(env, language_str, NULL);
+    if (!language_chars) {
+        LOGW("Failed to get language string chars in fullTranscribe");
+        (*env)->ReleaseFloatArrayElements(env, audio_data, audio_data_arr, JNI_ABORT);
+        return;
+    }
 
     struct whisper_callback_data cb_data = {
             .callback = NULL,
@@ -251,19 +291,25 @@ Java_com_whispercpp_java_whisper_WhisperLib_fullTranscribe(
         cb_data.callback = (*env)->NewGlobalRef(env, callback);
         jclass cls = (*env)->GetObjectClass(env, callback);
         cb_data.mid_new_segment = (*env)->GetMethodID(env, cls, "onNewSegment", "(Ljava/lang/String;)V");
-        cb_data.mid_progress = (*env)->GetMethodID(env, cls, "onProgress", "(I)V");
-
         if (cb_data.mid_new_segment == NULL) {
             LOGW("Failed to find onNewSegment method");
+            if ((*env)->ExceptionCheck(env)) {
+                (*env)->ExceptionClear(env);
+            }
         } else {
             LOGI("Found onNewSegment method");
         }
 
+        cb_data.mid_progress = (*env)->GetMethodID(env, cls, "onProgress", "(I)V");
         if (cb_data.mid_progress == NULL) {
             LOGW("Failed to find onProgress method");
+            if ((*env)->ExceptionCheck(env)) {
+                (*env)->ExceptionClear(env);
+            }
         } else {
             LOGI("Found onProgress method");
         }
+        (*env)->DeleteLocalRef(env, cls);
     } else {
         LOGI("Callback object is NULL");
     }
@@ -313,11 +359,286 @@ Java_com_whispercpp_java_whisper_WhisperLib_fullTranscribe(
 }
 
 JNIEXPORT jint JNICALL
+Java_com_whispercpp_java_whisper_WhisperLib_fullTranscribeFile(
+        JNIEnv *env, jobject thiz, jlong context_ptr, jint num_threads, jstring language_str, jstring file_path_str, jobject callback) {
+    LOGI("fullTranscribeFile called");
+    UNUSED(thiz);
+    struct whisper_context *context = (struct whisper_context *) context_ptr;
+    if (!context) {
+        LOGW("Whisper context pointer is NULL");
+        return -1;
+    }
+    if (!file_path_str || !language_str) {
+        LOGW("file_path_str or language_str is NULL in fullTranscribeFile");
+        return -1;
+    }
+    const char *file_path_chars = (*env)->GetStringUTFChars(env, file_path_str, NULL);
+    const char *language_chars = (*env)->GetStringUTFChars(env, language_str, NULL);
+
+    if (!file_path_chars || !language_chars) {
+        LOGW("Failed to get UTF string chars from JNI");
+        if (file_path_chars) (*env)->ReleaseStringUTFChars(env, file_path_str, file_path_chars);
+        if (language_chars) (*env)->ReleaseStringUTFChars(env, language_str, language_chars);
+        return -1;
+    }
+
+    FILE *f = fopen(file_path_chars, "rb");
+    if (!f) {
+        LOGW("Failed to open audio file: %s", file_path_chars);
+        (*env)->ReleaseStringUTFChars(env, file_path_str, file_path_chars);
+        (*env)->ReleaseStringUTFChars(env, language_str, language_chars);
+        return -1;
+    }
+
+    char riff_id[4];
+    uint32_t riff_size = 0;
+    char wave_id[4];
+    if (fread(riff_id, 1, 4, f) != 4 || memcmp(riff_id, "RIFF", 4) != 0 ||
+        fread(&riff_size, 4, 1, f) != 1 ||
+        fread(wave_id, 1, 4, f) != 4 || memcmp(wave_id, "WAVE", 4) != 0) {
+        LOGW("Invalid RIFF/WAVE header in file: %s", file_path_chars);
+        fclose(f);
+        (*env)->ReleaseStringUTFChars(env, file_path_str, file_path_chars);
+        (*env)->ReleaseStringUTFChars(env, language_str, language_chars);
+        return -1;
+    }
+
+    uint16_t audio_format = 0;
+    uint16_t channels = 0;
+    uint32_t sample_rate = 0;
+    uint16_t bits_per_sample = 0;
+    uint32_t data_bytes = 0;
+    long data_offset = 0;
+
+    char chunk_id[4];
+    uint32_t chunk_size = 0;
+    while (fread(chunk_id, 1, 4, f) == 4 && fread(&chunk_size, 4, 1, f) == 1) {
+        if (chunk_size > 0x7FFFFFFF) {
+            LOGW("Chunk size too large or corrupted: %u", chunk_size);
+            break;
+        }
+        if (memcmp(chunk_id, "fmt ", 4) == 0) {
+            if (chunk_size < 16) {
+                LOGW("Invalid fmt chunk size in WAV: %u", chunk_size);
+                break;
+            }
+            if (fread(&audio_format, 2, 1, f) != 1 ||
+                fread(&channels, 2, 1, f) != 1 ||
+                fread(&sample_rate, 4, 1, f) != 1) {
+                LOGW("Failed to read fmt subchunk fields from file");
+                break;
+            }
+            fseek(f, 6, SEEK_CUR); // Skip ByteRate (4) and BlockAlign (2)
+            if (fread(&bits_per_sample, 2, 1, f) != 1) {
+                LOGW("Failed to read bits_per_sample from file");
+                break;
+            }
+            long seek_bytes = (long) chunk_size - 16;
+            seek_bytes += (chunk_size & 1);
+            if (seek_bytes > 0 && seek_bytes < 0x7FFFFFFF) {
+                fseek(f, seek_bytes, SEEK_CUR);
+            }
+        } else if (memcmp(chunk_id, "data", 4) == 0) {
+            data_bytes = chunk_size;
+            data_offset = ftell(f);
+            if (channels > 0 && sample_rate > 0) {
+                break;
+            }
+            long seek_bytes = (long) chunk_size + (chunk_size & 1);
+            if (seek_bytes > 0 && seek_bytes < 0x7FFFFFFF) {
+                fseek(f, seek_bytes, SEEK_CUR);
+            }
+        } else {
+            long seek_bytes = (long) chunk_size + (chunk_size & 1);
+            if (seek_bytes > 0 && seek_bytes < 0x7FFFFFFF) {
+                fseek(f, seek_bytes, SEEK_CUR);
+            }
+        }
+    }
+
+    LOGI("WAV File info: channels=%d, sample_rate=%d, bits_per_sample=%d, data_bytes=%u, data_offset=%ld",
+         channels, sample_rate, bits_per_sample, data_bytes, data_offset);
+
+    if (data_bytes == 0 || data_offset <= 0 || channels <= 0 || channels > 8 || audio_format != 1 || bits_per_sample != 16 || sample_rate != 16000) {
+        LOGW("Unsupported WAV format: data_bytes=%u, channels=%d, audio_format=%d, bits=%d, sample_rate=%d (must be 16000Hz PCM)",
+             data_bytes, channels, audio_format, bits_per_sample, sample_rate);
+        fclose(f);
+        (*env)->ReleaseStringUTFChars(env, file_path_str, file_path_chars);
+        (*env)->ReleaseStringUTFChars(env, language_str, language_chars);
+        return -1;
+    }
+
+    fseek(f, data_offset, SEEK_SET);
+
+    int bytes_per_sample = (bits_per_sample / 8) * channels;
+    int num_samples = data_bytes / bytes_per_sample;
+    if (num_samples <= 0) {
+        LOGW("Invalid num_samples: %d", num_samples);
+        fclose(f);
+        (*env)->ReleaseStringUTFChars(env, file_path_str, file_path_chars);
+        (*env)->ReleaseStringUTFChars(env, language_str, language_chars);
+        return -1;
+    }
+
+    // Limit maximum total sample count to prevent native OOM / heap exhaustion crash
+    // (e.g. max 45 minutes @ 16kHz = 43.2 million samples / ~172MB native RAM)
+    if (num_samples > 16000 * 60 * 45) {
+        LOGW("Audio file too long for in-memory native transcription: num_samples=%d", num_samples);
+        fclose(f);
+        (*env)->ReleaseStringUTFChars(env, file_path_str, file_path_chars);
+        (*env)->ReleaseStringUTFChars(env, language_str, language_chars);
+        return -1;
+    }
+
+    size_t alloc_size = (size_t) num_samples * sizeof(float);
+    if (num_samples <= 0 || alloc_size / sizeof(float) != (size_t) num_samples) {
+        LOGW("Invalid sample count or integer overflow: num_samples=%d", num_samples);
+        fclose(f);
+        (*env)->ReleaseStringUTFChars(env, file_path_str, file_path_chars);
+        (*env)->ReleaseStringUTFChars(env, language_str, language_chars);
+        return -1;
+    }
+
+    LOGI("Allocating native buffer for %d audio samples (%.2f MB)", num_samples, (double) alloc_size / (1024.0 * 1024.0));
+    float *audio_data_arr = (float *) malloc(alloc_size);
+    if (!audio_data_arr) {
+        LOGW("Failed to allocate native memory for %d audio samples", num_samples);
+        fclose(f);
+        (*env)->ReleaseStringUTFChars(env, file_path_str, file_path_chars);
+        (*env)->ReleaseStringUTFChars(env, language_str, language_chars);
+        return -2;
+    }
+
+    int chunk_shorts = 4096 * channels;
+    int16_t *short_buf = (int16_t *) malloc(chunk_shorts * sizeof(int16_t));
+    if (!short_buf) {
+        free(audio_data_arr);
+        fclose(f);
+        (*env)->ReleaseStringUTFChars(env, file_path_str, file_path_chars);
+        (*env)->ReleaseStringUTFChars(env, language_str, language_chars);
+        return -2;
+    }
+
+    int sample_idx = 0;
+    while (sample_idx < num_samples) {
+        int samples_to_read = min(4096, num_samples - sample_idx);
+        size_t shorts_read = fread(short_buf, sizeof(int16_t), samples_to_read * channels, f);
+        if (shorts_read <= 0) break;
+
+        size_t leftover = shorts_read % channels;
+        if (leftover > 0) {
+            fseek(f, -(long)(leftover * sizeof(int16_t)), SEEK_CUR);
+            shorts_read -= leftover;
+        }
+
+        int actual_samples = shorts_read / channels;
+        for (int i = 0; i < actual_samples; i++) {
+            if (channels == 1) {
+                audio_data_arr[sample_idx + i] = (float) short_buf[i] / 32768.0f;
+            } else {
+                int32_t sum = 0;
+                for (int c = 0; c < channels; c++) {
+                    sum += short_buf[i * channels + c];
+                }
+                audio_data_arr[sample_idx + i] = ((float) (sum / channels)) / 32768.0f;
+            }
+        }
+        sample_idx += actual_samples;
+    }
+
+    free(short_buf);
+    fclose(f);
+
+    struct whisper_callback_data cb_data = {
+            .callback = NULL,
+            .mid_new_segment = NULL,
+            .mid_progress = NULL
+    };
+
+    if (callback != NULL) {
+        cb_data.callback = (*env)->NewGlobalRef(env, callback);
+        jclass cls = (*env)->GetObjectClass(env, callback);
+        cb_data.mid_new_segment = (*env)->GetMethodID(env, cls, "onNewSegment", "(Ljava/lang/String;)V");
+        if (cb_data.mid_new_segment == NULL) {
+            LOGW("Failed to find onNewSegment method");
+            if ((*env)->ExceptionCheck(env)) {
+                (*env)->ExceptionClear(env);
+            }
+        } else {
+            LOGI("Found onNewSegment method");
+        }
+
+        cb_data.mid_progress = (*env)->GetMethodID(env, cls, "onProgress", "(I)V");
+        if (cb_data.mid_progress == NULL) {
+            LOGW("Failed to find onProgress method");
+            if ((*env)->ExceptionCheck(env)) {
+                (*env)->ExceptionClear(env);
+            }
+        } else {
+            LOGI("Found onProgress method");
+        }
+        (*env)->DeleteLocalRef(env, cls);
+    } else {
+        LOGI("Callback object is NULL");
+    }
+
+    struct whisper_full_params params = whisper_full_default_params(WHISPER_SAMPLING_GREEDY);
+    params.print_realtime = true;
+    params.print_progress = false;
+    params.print_timestamps = true;
+    params.print_special = false;
+    params.translate = false;
+    params.language = language_chars;
+    params.n_threads = num_threads;
+    params.offset_ms = 0;
+    params.no_context = true;
+    params.single_segment = false;
+    params.max_len = 10;
+    params.split_on_word = true;
+    params.token_timestamps = true;
+    params.max_tokens = 0;
+
+    if (cb_data.callback != NULL && cb_data.mid_new_segment != NULL) {
+        params.new_segment_callback = cb_new_segment;
+        params.new_segment_callback_user_data = &cb_data;
+    }
+
+    if (cb_data.callback != NULL && cb_data.mid_progress != NULL) {
+        params.progress_callback = cb_progress;
+        params.progress_callback_user_data = &cb_data;
+    }
+
+    whisper_reset_timings(context);
+
+    int res_status = 0;
+    LOGI("About to run whisper_full (disk-streamed) with language: %s, total samples: %d", language_chars, sample_idx);
+    if (whisper_full(context, params, audio_data_arr, sample_idx) != 0) {
+        LOGW("Failed to run the model in whisper_full");
+        res_status = -1;
+    } else {
+        whisper_print_timings(context);
+    }
+
+    if (cb_data.callback != NULL) {
+        (*env)->DeleteGlobalRef(env, cb_data.callback);
+    }
+
+    free(audio_data_arr);
+    (*env)->ReleaseStringUTFChars(env, file_path_str, file_path_chars);
+    (*env)->ReleaseStringUTFChars(env, language_str, language_chars);
+    return res_status;
+}
+
+JNIEXPORT jint JNICALL
 Java_com_whispercpp_java_whisper_WhisperLib_getTextSegmentCount(
         JNIEnv *env, jobject thiz, jlong context_ptr) {
     UNUSED(env);
     UNUSED(thiz);
     struct whisper_context *context = (struct whisper_context *) context_ptr;
+    if (!context) {
+        LOGW("Whisper context pointer is NULL in getTextSegmentCount");
+        return 0;
+    }
     return whisper_full_n_segments(context);
 }
 
@@ -327,8 +648,12 @@ Java_com_whispercpp_java_whisper_WhisperLib_getTextSegment(
         JNIEnv *env, jobject thiz, jlong context_ptr, jint index) {
     UNUSED(thiz);
     struct whisper_context *context = (struct whisper_context *) context_ptr;
+    if (!context) {
+        LOGW("Whisper context pointer is NULL in getTextSegment");
+        return (*env)->NewStringUTF(env, "");
+    }
     const char *text = whisper_full_get_segment_text(context, index);
-    jstring string = (*env)->NewStringUTF(env, text);
+    jstring string = (*env)->NewStringUTF(env, text ? text : "");
     return string;
 }
 
@@ -336,6 +661,10 @@ JNIEXPORT jlong JNICALL
 Java_com_whispercpp_java_whisper_WhisperLib_getTextSegmentT0(JNIEnv *env, jobject thiz,jlong context_ptr, jint index) {
     UNUSED(thiz);
     struct whisper_context *context = (struct whisper_context *) context_ptr;
+    if (!context) {
+        LOGW("Whisper context pointer is NULL in getTextSegmentT0");
+        return 0;
+    }
     const int64_t t0 = whisper_full_get_segment_t0(context, index);
     return (jlong)t0;
 }
@@ -344,6 +673,10 @@ JNIEXPORT jlong JNICALL
 Java_com_whispercpp_java_whisper_WhisperLib_getTextSegmentT1(JNIEnv *env, jobject thiz,jlong context_ptr, jint index) {
     UNUSED(thiz);
     struct whisper_context *context = (struct whisper_context *) context_ptr;
+    if (!context) {
+        LOGW("Whisper context pointer is NULL in getTextSegmentT1");
+        return 0;
+    }
     const int64_t t1 = whisper_full_get_segment_t1(context, index);
     return (jlong)t1;
 }
