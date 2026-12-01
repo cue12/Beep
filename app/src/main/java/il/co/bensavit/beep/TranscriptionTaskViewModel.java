@@ -19,6 +19,7 @@ import androidx.work.WorkManager;
 import java.io.File;
 import java.util.UUID;
 
+import il.co.bensavit.beep.data.TaskEntry;
 import il.co.bensavit.beep.data.TaskStatus;
 import il.co.bensavit.beep.services.TranscriptionWorker;
 import il.co.bensavit.beep.services.WhisperService;
@@ -199,6 +200,12 @@ public class TranscriptionTaskViewModel extends AndroidViewModel {
                             String actualModel = workInfo.getOutputData().getString(TranscriptionWorker.KEY_MODEL_NAME);
                             if (actualModel != null && !actualModel.isEmpty() && mTaskStateListener != null && mTaskKey != null) {
                                 mTaskStateListener.updateTaskModelName(mTaskKey, actualModel);
+                            }
+                            if (result == null && mTaskStateListener != null && mTaskKey != null) {
+                                TaskEntry entry = mTaskStateListener.getTaskEntry(mTaskKey);
+                                if (entry != null) {
+                                    result = entry.resultText;
+                                }
                             }
                             if (result != null) {
                                 _transcriptionText.postValue(result);

@@ -41,6 +41,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import il.co.bensavit.beep.app.App;
 import il.co.bensavit.beep.data.ModelRepository;
 import il.co.bensavit.beep.data.SettingsManager;
+import il.co.bensavit.beep.data.TaskEntry;
 import il.co.bensavit.beep.data.TaskRepository;
 import il.co.bensavit.beep.data.TaskStatus;
 import il.co.bensavit.beep.services.GeminiService;
@@ -187,55 +188,6 @@ public class MainViewModel extends AndroidViewModel implements TaskStateListener
         _onFileReadyForTranscription.setValue(null);
     }
 
-    public static class TaskEntry {
-        @Deprecated
-        public enum Status { RUNNING, SUCCEEDED, FAILED, CANCELLED }
-
-        public File file;
-        public final String taskKey;
-        public TaskStatus status;
-        public String resultText;
-        public String workId;
-        public long elapsedTimeMs;
-        public boolean isSummaryExpanded;
-        public boolean isTranscriptionExpanded;
-        public String modelName;
-        public long timestamp;
-
-        public TaskEntry(File file, String taskKey) {
-            this(file, taskKey, TaskStatus.RUNNING, null, null, 0, true, true, null, System.currentTimeMillis());
-        }
-
-        public TaskEntry(File file, String taskKey, TaskStatus status, String resultText, String workId, long elapsedTimeMs) {
-            this(file, taskKey, status, resultText, workId, elapsedTimeMs, true, true, null, System.currentTimeMillis());
-        }
-
-        public TaskEntry(File file, String taskKey, TaskStatus status, String resultText, String workId, long elapsedTimeMs, boolean isSummaryExpanded, boolean isTranscriptionExpanded) {
-            this(file, taskKey, status, resultText, workId, elapsedTimeMs, isSummaryExpanded, isTranscriptionExpanded, null, System.currentTimeMillis());
-        }
-
-        public TaskEntry(File file, String taskKey, TaskStatus status, String resultText, String workId, long elapsedTimeMs, boolean isSummaryExpanded, boolean isTranscriptionExpanded, String modelName) {
-            this(file, taskKey, status, resultText, workId, elapsedTimeMs, isSummaryExpanded, isTranscriptionExpanded, modelName, System.currentTimeMillis());
-        }
-
-        public TaskEntry(File file, String taskKey, TaskStatus status, String resultText, String workId, long elapsedTimeMs, boolean isSummaryExpanded, boolean isTranscriptionExpanded, String modelName, long timestamp) {
-            this.file = file;
-            this.taskKey = taskKey;
-            this.status = status != null ? status : TaskStatus.RUNNING;
-            this.resultText = resultText;
-            this.workId = workId;
-            this.elapsedTimeMs = elapsedTimeMs;
-            this.isSummaryExpanded = isSummaryExpanded;
-            this.isTranscriptionExpanded = isTranscriptionExpanded;
-            this.modelName = modelName;
-            this.timestamp = timestamp > 0 ? timestamp : System.currentTimeMillis();
-        }
-
-        public TaskEntry(TaskEntry other) {
-            this(other.file, other.taskKey, other.status, other.resultText, other.workId, other.elapsedTimeMs, other.isSummaryExpanded, other.isTranscriptionExpanded, other.modelName, other.timestamp);
-        }
-    }
-
     private final TaskRepository taskRepository;
     private final java.util.Map<String, TranscriptionTaskViewModel> activeTaskViewModels = new java.util.HashMap<>();
 
@@ -299,6 +251,14 @@ public class MainViewModel extends AndroidViewModel implements TaskStateListener
 
     public synchronized void updateTaskExpandState(String taskKey, boolean isSummaryExpanded, boolean isTranscriptionExpanded) {
         taskRepository.updateTaskExpandState(taskKey, isSummaryExpanded, isTranscriptionExpanded);
+    }
+
+    public synchronized void updateAllTaskExpandStates(boolean isSummaryExpanded, boolean isTranscriptionExpanded) {
+        taskRepository.updateAllTaskExpandStates(isSummaryExpanded, isTranscriptionExpanded);
+    }
+
+    public synchronized void setOtherTasksMinimized(String keepTaskKey) {
+        taskRepository.setOtherTasksMinimized(keepTaskKey);
     }
 
     public synchronized void clearTaskEntries() {

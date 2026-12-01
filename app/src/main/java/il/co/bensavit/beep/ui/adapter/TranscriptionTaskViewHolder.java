@@ -33,6 +33,7 @@ import java.util.regex.Pattern;
 
 import il.co.bensavit.beep.MainViewModel;
 import il.co.bensavit.beep.R;
+import il.co.bensavit.beep.data.TaskEntry;
 import il.co.bensavit.beep.data.TaskStatus;
 import il.co.bensavit.beep.TranscriptionTaskViewModel;
 import il.co.bensavit.beep.ui.anim.LightTextureDrawable;
@@ -130,7 +131,7 @@ public class TranscriptionTaskViewHolder extends RecyclerView.ViewHolder {
         elapsedTimeTv.setVisibility(View.GONE);
     }
 
-    public void bind(@NonNull MainViewModel.TaskEntry taskEntry,
+    public void bind(@NonNull TaskEntry taskEntry,
                      @NonNull LifecycleOwner lifecycleOwner,
                      @NonNull MainViewModel mainViewModel,
                      @NonNull TaskActionListener actionListener) {
@@ -266,7 +267,7 @@ public class TranscriptionTaskViewHolder extends RecyclerView.ViewHolder {
                             && Objects.equals(text, taskEntry.resultText)) {
                         return;
                     }
-                    MainViewModel.TaskEntry entry = mainViewModel.getTaskEntry(taskKey);
+                    TaskEntry entry = mainViewModel.getTaskEntry(taskKey);
                     String modelName = resolveTaskModelName(mainViewModel, entry, currentTaskModel[0]);
                     String displayName = ModelUtils.formatModelDisplayName(context, modelName);
                     statusTv.setText(context.getString(R.string.transcription_complete, displayName));
@@ -295,16 +296,35 @@ public class TranscriptionTaskViewHolder extends RecyclerView.ViewHolder {
         taskViewModel.isProgressVisible.observe(lifecycleOwner, progressObserver);
     }
 
+    public void bindExpansionState(@NonNull TaskEntry taskEntry) {
+        boolean isSummaryExpanded = taskEntry.isSummaryExpanded;
+        boolean isTranscriptionExpanded = taskEntry.isTranscriptionExpanded;
+        boolean isCardExpanded = isSummaryExpanded || isTranscriptionExpanded;
+
+        TransitionManager.beginDelayedTransition((ViewGroup) itemView);
+        resultContainer.setVisibility(isCardExpanded ? View.VISIBLE : View.GONE);
+        maximizeBtn.setText(isCardExpanded ? R.string.button_minimize_task : R.string.button_maximize_task);
+
+        if (summaryContainer.getVisibility() != View.GONE) {
+            summaryBody.setVisibility(isSummaryExpanded ? View.VISIBLE : View.GONE);
+            summaryChevron.animate().rotation(isSummaryExpanded ? 0f : -90f).setDuration(200).start();
+        }
+        if (transcriptionContainer.getVisibility() != View.GONE) {
+            transcriptionBody.setVisibility(isTranscriptionExpanded ? View.VISIBLE : View.GONE);
+            transcriptionChevron.animate().rotation(isTranscriptionExpanded ? 0f : -90f).setDuration(200).start();
+        }
+    }
+
     private void displayTaskResult(String taskKey,
                                   String rawResult,
-                                  MainViewModel.TaskEntry restoredTaskEntry,
+                                  TaskEntry restoredTaskEntry,
                                   MainViewModel mainViewModel,
                                   TaskActionListener actionListener) {
         if (rawResult == null || rawResult.isEmpty()) return;
         Context context = itemView.getContext();
 
-        MainViewModel.TaskEntry currentTaskEntry = mainViewModel.getTaskEntry(taskKey);
-        MainViewModel.TaskEntry taskEntry = currentTaskEntry != null ? currentTaskEntry : restoredTaskEntry;
+        TaskEntry currentTaskEntry = mainViewModel.getTaskEntry(taskKey);
+        TaskEntry taskEntry = currentTaskEntry != null ? currentTaskEntry : restoredTaskEntry;
 
         boolean initialSummaryExpanded = taskEntry == null || taskEntry.isSummaryExpanded;
         boolean initialTranscriptionExpanded = taskEntry == null || taskEntry.isTranscriptionExpanded;
@@ -535,7 +555,7 @@ public class TranscriptionTaskViewHolder extends RecyclerView.ViewHolder {
         return text.subSequence(0, len);
     }
 
-    private String resolveTaskModelName(MainViewModel mainViewModel, MainViewModel.TaskEntry entry, String taskModelFallback) {
+    private String resolveTaskModelName(MainViewModel mainViewModel, TaskEntry entry, String taskModelFallback) {
         if (entry != null && entry.modelName != null && !entry.modelName.isEmpty() && !"auto".equals(entry.modelName)) {
             return entry.modelName;
         }

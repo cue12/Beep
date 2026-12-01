@@ -3,6 +3,7 @@ package il.co.bensavit.beep;
 import org.junit.Test;
 import java.io.File;
 
+import il.co.bensavit.beep.data.TaskEntry;
 import il.co.bensavit.beep.data.TaskStatus;
 
 import static org.junit.Assert.*;
@@ -17,11 +18,11 @@ public class ExampleUnitTest {
     @Test
     public void taskEntry_snapshotCopy_createsDistinctInstanceWithEqualContents() {
         File file = new File("/path/to/audio.wav");
-        MainViewModel.TaskEntry original = new MainViewModel.TaskEntry(
+        TaskEntry original = new TaskEntry(
                 file, "key_1", TaskStatus.RUNNING, null, "work_1", 1000L, true, true, "model_a", 5000L
         );
 
-        MainViewModel.TaskEntry snapshot = new MainViewModel.TaskEntry(original);
+        TaskEntry snapshot = new TaskEntry(original);
 
         assertNotSame("Snapshot must be a distinct object instance for DiffUtil", original, snapshot);
         assertEquals(original.taskKey, snapshot.taskKey);

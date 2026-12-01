@@ -30,6 +30,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 
+import il.co.bensavit.beep.data.TaskEntry;
 import il.co.bensavit.beep.databinding.ActivityMainBinding;
 import il.co.bensavit.beep.ui.HistoryFilePicker;
 import il.co.bensavit.beep.ui.ModelPickerAndDownloader;
@@ -191,17 +192,15 @@ public class MainActivity extends AppCompatActivity {
         binding.recyclerViewTasks.setLayoutManager(new LinearLayoutManager(this));
         taskAdapter = new TranscriptionTaskAdapter(this, viewModel, new TaskActionListener() {
             @Override
-            public void onTaskRemoveRequested(MainViewModel.TaskEntry taskEntry, TranscriptionTaskViewModel taskViewModel) {
+            public void onTaskRemoveRequested(TaskEntry taskEntry, TranscriptionTaskViewModel taskViewModel) {
                 taskViewModel.stopTranscription();
                 viewModel.removeTaskEntry(taskEntry.taskKey);
-                updateTaskList();
             }
 
             @Override
-            public void onFileRenameRequested(MainViewModel.TaskEntry taskEntry) {
+            public void onFileRenameRequested(TaskEntry taskEntry) {
                 FileUtils.showRenameDialog(MainActivity.this, taskEntry.file, newFile -> {
                     viewModel.updateTaskEntryFile(taskEntry.taskKey, newFile);
-                    updateTaskList();
                 });
             }
 
@@ -231,7 +230,7 @@ public class MainActivity extends AppCompatActivity {
 
     private void updateTaskList() {
         if (viewModel == null || taskAdapter == null) return;
-        List<MainViewModel.TaskEntry> entries = new ArrayList<>(viewModel.getActiveTaskEntries());
+        List<TaskEntry> entries = new ArrayList<>(viewModel.getActiveTaskEntries());
         boolean newestFirst = viewModel.isSortTasksNewestFirst();
         Collections.sort(entries, (e1, e2) -> newestFirst ? Long.compare(e2.timestamp, e1.timestamp) : Long.compare(e1.timestamp, e2.timestamp));
         taskAdapter.submitList(entries, this::updateToggleAllButtonState);
@@ -504,14 +503,13 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void restoreExistingTasks() {
-        updateTaskList();
+        // Task list is automatically populated via getTasksLiveData() observer
     }
 
     private void addTranscriptionTask(File file) {
         long timestamp = System.currentTimeMillis();
         String taskKey = file.getAbsolutePath() + "_" + timestamp;
         viewModel.addTaskEntry(file, taskKey);
-        updateTaskList();
 
         TranscriptionTaskViewModel taskViewModel = viewModel.getOrCreateTaskViewModel(taskKey);
         taskViewModel.initTask(taskKey, viewModel);
@@ -716,7 +714,6 @@ public class MainActivity extends AppCompatActivity {
                 .setMessage(messageRes)
                 .setPositiveButton(R.string.button_clear, (dialog, which) -> {
                     viewModel.clearAllResources(unloadNativeModel);
-                    updateTaskList();
                     updateModelSubtitle();
                     updateToggleAllButtonState();
                 })
@@ -804,7 +801,7 @@ public class MainActivity extends AppCompatActivity {
 
     private boolean hasTasksWithResult() {
         if (viewModel == null) return false;
-        for (MainViewModel.TaskEntry entry : viewModel.getActiveTaskEntries()) {
+        for (TaskEntry entry : viewModel.getActiveTaskEntries()) {
             if (entry.resultText != null && !entry.resultText.isEmpty()) {
                 return true;
             }
@@ -814,7 +811,7 @@ public class MainActivity extends AppCompatActivity {
 
     private boolean areAllTasksMinimized() {
         if (viewModel == null) return true;
-        for (MainViewModel.TaskEntry entry : viewModel.getActiveTaskEntries()) {
+        for (TaskEntry entry : viewModel.getActiveTaskEntries()) {
             if (entry.resultText != null && !entry.resultText.isEmpty()) {
                 if (entry.isSummaryExpanded || entry.isTranscriptionExpanded) {
                     return false;
@@ -836,22 +833,12 @@ public class MainActivity extends AppCompatActivity {
 
     private void setAllTasksMinimized(boolean minimize) {
         if (viewModel == null) return;
-        for (MainViewModel.TaskEntry entry : viewModel.getActiveTaskEntries()) {
-            viewModel.updateTaskExpandState(entry.taskKey, !minimize, !minimize);
-        }
-        updateTaskList();
+        viewModel.updateAllTaskExpandStates(!minimize, !minimize);
     }
 
     private void minimizeOtherTasks(String keepTaskKey) {
         if (viewModel == null) return;
-        for (MainViewModel.TaskEntry entry : viewModel.getActiveTaskEntries()) {
-            if (!Objects.equals(entry.taskKey, keepTaskKey)) {
-                viewModel.updateTaskExpandState(entry.taskKey, false, false);
-            } else {
-                viewModel.updateTaskExpandState(entry.taskKey, true, true);
-            }
-        }
-        updateTaskList();
+        viewModel.setOtherTasksMinimized(keepTaskKey);
     }
 
     private void showTaskCardContextMenu(View anchorView, String currentTaskKey) {

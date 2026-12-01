@@ -2,6 +2,7 @@ package il.co.bensavit.beep.data;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.Looper;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -20,7 +21,6 @@ import java.util.Objects;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-import il.co.bensavit.beep.MainViewModel.TaskEntry;
 import il.co.bensavit.beep.utils.Logger;
 
 /**
@@ -104,39 +104,44 @@ public class TaskRepository {
             synchronized (this) {
                 taskEntries.clear();
                 for (int i = 0; i < array.length(); i++) {
-                    JSONObject obj = array.getJSONObject(i);
-                    String filePath = obj.getString("filePath");
-                    String taskKey = obj.getString("taskKey");
-                    TaskStatus status = TaskStatus.RUNNING;
                     try {
-                        status = TaskStatus.valueOf(obj.optString("status", "RUNNING"));
-                    } catch (IllegalArgumentException e) {
-                        Logger.w(TAG, "Unknown task status in JSON: " + obj.optString("status"));
-                    }
-                    String resultText = obj.has("resultText") && !obj.isNull("resultText") ? obj.getString("resultText") : null;
-                    String workId = obj.has("workId") && !obj.isNull("workId") ? obj.getString("workId") : null;
-                    long elapsedTimeMs = obj.optLong("elapsedTimeMs", 0);
-                    boolean isSummaryExpanded = obj.optBoolean("isSummaryExpanded", true);
-                    boolean isTranscriptionExpanded = obj.optBoolean("isTranscriptionExpanded", true);
-                    String modelName = obj.has("modelName") && !obj.isNull("modelName") ? obj.getString("modelName") : null;
-                    long timestamp = obj.optLong("timestamp", 0);
-                    if (timestamp == 0 && taskKey.contains("_")) {
+                        JSONObject obj = array.getJSONObject(i);
+                        String filePath = obj.getString("filePath");
+                        String taskKey = obj.getString("taskKey");
+                        TaskStatus status = TaskStatus.RUNNING;
                         try {
-                            String[] parts = taskKey.split("_");
-                            timestamp = Long.parseLong(parts[parts.length - 1]);
-                        } catch (Exception ignored) {}
-                    }
+                            status = TaskStatus.valueOf(obj.optString("status", "RUNNING"));
+                        } catch (IllegalArgumentException e) {
+                            Logger.w(TAG, "Unknown task status in JSON: " + obj.optString("status"));
+                        }
+                        String resultText = obj.has("resultText") && !obj.isNull("resultText") ? obj.getString("resultText") : null;
+                        String workId = obj.has("workId") && !obj.isNull("workId") ? obj.getString("workId") : null;
+                        long elapsedTimeMs = obj.optLong("elapsedTimeMs", 0);
+                        boolean isSummaryExpanded = obj.optBoolean("isSummaryExpanded", true);
+                        boolean isTranscriptionExpanded = obj.optBoolean("isTranscriptionExpanded", true);
+                        String modelName = obj.has("modelName") && !obj.isNull("modelName") ? obj.getString("modelName") : null;
+                        long timestamp = obj.optLong("timestamp", 0);
+                        if (timestamp == 0 && taskKey.contains("_")) {
+                            try {
+                                String[] parts = taskKey.split("_");
+                                timestamp = Long.parseLong(parts[parts.length - 1]);
+                            } catch (Exception ignored) {}
+                        }
 
-                    File file = new File(filePath);
-                    if (timestamp == 0 && file.exists()) {
-                        timestamp = file.lastModified();
+                        File file = new File(filePath);
+                        if (timestamp == 0 && file.exists()) {
+                            timestamp = file.lastModified();
+                        }
+                        taskEntries.add(new TaskEntry(file, taskKey, status, resultText, workId, elapsedTimeMs, isSummaryExpanded, isTranscriptionExpanded, modelName, timestamp));
+                    } catch (Exception itemException) {
+                        Logger.e(TAG, "Error parsing task entry at index " + i + ", skipping item", itemException);
                     }
-                    taskEntries.add(new TaskEntry(file, taskKey, status, resultText, workId, elapsedTimeMs, isSummaryExpanded, isTranscriptionExpanded, modelName, timestamp));
                 }
             }
             notifyLiveData();
         } catch (Exception e) {
-            Logger.e(TAG, "Failed to load task entries from disk", e);
+            Logger.e(TAG, "Failed to load task entries JSON array from disk", e);
+            notifyLiveData();
         }
     }
 
@@ -180,7 +185,11 @@ public class TaskRepository {
 
     private synchronized void notifyLiveData() {
         List<TaskEntry> snapshot = getTasksSnapshot();
-        _tasksLiveData.postValue(snapshot);
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            _tasksLiveData.setValue(snapshot);
+        } else {
+            _tasksLiveData.postValue(snapshot);
+        }
     }
 
     public synchronized List<TaskEntry> getTasksSnapshot() {
@@ -235,17 +244,22 @@ public class TaskRepository {
         boolean updated = false;
         for (TaskEntry entry : taskEntries) {
             if (entry.taskKey.equals(taskKey)) {
-                entry.status = status;
-                if (resultText != null) {
+                if (entry.status != status) {
+                    entry.status = status;
+                    updated = true;
+                }
+                if (resultText != null && !Objects.equals(entry.resultText, resultText)) {
                     entry.resultText = resultText;
+                    updated = true;
                 }
-                if (modelName != null && !modelName.isEmpty()) {
+                if (modelName != null && !modelName.isEmpty() && !Objects.equals(entry.modelName, modelName)) {
                     entry.modelName = modelName;
+                    updated = true;
                 }
-                if (elapsedTimeMs > 0) {
+                if (elapsedTimeMs > 0 && entry.elapsedTimeMs != elapsedTimeMs) {
                     entry.elapsedTimeMs = elapsedTimeMs;
+                    updated = true;
                 }
-                updated = true;
                 break;
             }
         }
@@ -314,6 +328,37 @@ public class TaskRepository {
                     updated = true;
                 }
                 break;
+            }
+        }
+        if (updated) {
+            saveTaskEntriesToDisk();
+            notifyLiveData();
+        }
+    }
+
+    public synchronized void updateAllTaskExpandStates(boolean isSummaryExpanded, boolean isTranscriptionExpanded) {
+        boolean updated = false;
+        for (TaskEntry entry : taskEntries) {
+            if (entry.isSummaryExpanded != isSummaryExpanded || entry.isTranscriptionExpanded != isTranscriptionExpanded) {
+                entry.isSummaryExpanded = isSummaryExpanded;
+                entry.isTranscriptionExpanded = isTranscriptionExpanded;
+                updated = true;
+            }
+        }
+        if (updated) {
+            saveTaskEntriesToDisk();
+            notifyLiveData();
+        }
+    }
+
+    public synchronized void setOtherTasksMinimized(@NonNull String keepTaskKey) {
+        boolean updated = false;
+        for (TaskEntry entry : taskEntries) {
+            boolean shouldExpand = Objects.equals(entry.taskKey, keepTaskKey);
+            if (entry.isSummaryExpanded != shouldExpand || entry.isTranscriptionExpanded != shouldExpand) {
+                entry.isSummaryExpanded = shouldExpand;
+                entry.isTranscriptionExpanded = shouldExpand;
+                updated = true;
             }
         }
         if (updated) {

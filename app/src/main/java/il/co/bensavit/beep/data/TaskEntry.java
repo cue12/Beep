@@ -1,0 +1,74 @@
+package il.co.bensavit.beep.data;
+
+import java.io.File;
+
+public class TaskEntry {
+    @Deprecated
+    public enum Status { RUNNING, SUCCEEDED, FAILED, CANCELLED }
+
+    public File file;
+    public final String taskKey;
+    public TaskStatus status;
+    public String resultText;
+    public String workId;
+    public long elapsedTimeMs;
+    public boolean isSummaryExpanded;
+    public boolean isTranscriptionExpanded;
+    public String modelName;
+    public long timestamp;
+
+    public TaskEntry(File file, String taskKey) {
+        this(file, taskKey, TaskStatus.RUNNING, null, null, 0, true, true, null, System.currentTimeMillis());
+    }
+
+    public TaskEntry(File file, String taskKey, TaskStatus status, String resultText, String workId, long elapsedTimeMs) {
+        this(file, taskKey, status, resultText, workId, elapsedTimeMs, true, true, null, System.currentTimeMillis());
+    }
+
+    public TaskEntry(File file, String taskKey, TaskStatus status, String resultText, String workId, long elapsedTimeMs, boolean isSummaryExpanded, boolean isTranscriptionExpanded) {
+        this(file, taskKey, status, resultText, workId, elapsedTimeMs, isSummaryExpanded, isTranscriptionExpanded, null, System.currentTimeMillis());
+    }
+
+    public TaskEntry(File file, String taskKey, TaskStatus status, String resultText, String workId, long elapsedTimeMs, boolean isSummaryExpanded, boolean isTranscriptionExpanded, String modelName) {
+        this(file, taskKey, status, resultText, workId, elapsedTimeMs, isSummaryExpanded, isTranscriptionExpanded, modelName, System.currentTimeMillis());
+    }
+
+    public TaskEntry(File file, String taskKey, TaskStatus status, String resultText, String workId, long elapsedTimeMs, boolean isSummaryExpanded, boolean isTranscriptionExpanded, String modelName, long timestamp) {
+        this.file = file;
+        this.taskKey = taskKey;
+        this.status = status != null ? status : TaskStatus.RUNNING;
+        this.resultText = resultText;
+        this.workId = workId;
+        this.elapsedTimeMs = elapsedTimeMs;
+        this.isSummaryExpanded = isSummaryExpanded;
+        this.isTranscriptionExpanded = isTranscriptionExpanded;
+        this.modelName = modelName;
+        this.timestamp = timestamp > 0 ? timestamp : System.currentTimeMillis();
+    }
+
+    public TaskEntry(TaskEntry other) {
+        this(other.file, other.taskKey, other.status, other.resultText, other.workId, other.elapsedTimeMs, other.isSummaryExpanded, other.isTranscriptionExpanded, other.modelName, other.timestamp);
+    }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) return true;
+        if (o == null || getClass() != o.getClass()) return false;
+        TaskEntry entry = (TaskEntry) o;
+        return elapsedTimeMs == entry.elapsedTimeMs
+                && isSummaryExpanded == entry.isSummaryExpanded
+                && isTranscriptionExpanded == entry.isTranscriptionExpanded
+                && timestamp == entry.timestamp
+                && java.util.Objects.equals(file, entry.file)
+                && java.util.Objects.equals(taskKey, entry.taskKey)
+                && status == entry.status
+                && java.util.Objects.equals(resultText, entry.resultText)
+                && java.util.Objects.equals(workId, entry.workId)
+                && java.util.Objects.equals(modelName, entry.modelName);
+    }
+
+    @Override
+    public int hashCode() {
+        return java.util.Objects.hash(file, taskKey, status, resultText, workId, elapsedTimeMs, isSummaryExpanded, isTranscriptionExpanded, modelName, timestamp);
+    }
+}

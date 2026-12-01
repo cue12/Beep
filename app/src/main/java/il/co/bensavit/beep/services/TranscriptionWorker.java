@@ -108,6 +108,8 @@ public class TranscriptionWorker extends ListenableWorker {
         future = SettableFuture.create();
 
         ((App) getApplicationContext()).getExecutorService().execute(() -> {
+            final String taskKey = getInputData().getString(KEY_TASK_KEY);
+            final long startTime = System.currentTimeMillis();
             try {
                 try {
                     ListenableFuture<Void> foregroundFuture = setForegroundAsync(createForegroundInfo(getApplicationContext().getString(R.string.transcription_starting)));
@@ -122,11 +124,9 @@ public class TranscriptionWorker extends ListenableWorker {
                     Logger.w(TAG, "Failed to set foreground status: " + e.getMessage());
                 }
 
-                final String taskKey = getInputData().getString(KEY_TASK_KEY);
                 final String filePath = getInputData().getString(KEY_FILE_PATH);
                 final String language = getInputData().getString(KEY_LANGUAGE);
                 final boolean useGemini = getInputData().getBoolean(KEY_USE_GEMINI, false);
-                final long startTime = System.currentTimeMillis();
 
                 if (filePath == null) {
                     if (taskKey != null) {
@@ -209,7 +209,17 @@ public class TranscriptionWorker extends ListenableWorker {
                             TaskRepository.getInstance(getApplicationContext()).updateTaskResult(taskKey, TaskStatus.SUCCEEDED, result, selectedModel, elapsedTimeMs);
                         }
 
-                        Data.Builder outputBuilder = new Data.Builder().putString(KEY_RESULT, result);
+                        String dataResult = null;
+                        if (result != null) {
+                            byte[] bytes = result.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                            if (bytes.length <= 8000) {
+                                dataResult = result;
+                            }
+                        }
+                        Data.Builder outputBuilder = new Data.Builder();
+                        if (dataResult != null) {
+                            outputBuilder.putString(KEY_RESULT, dataResult);
+                        }
                         if (selectedModel != null && !selectedModel.isEmpty()) {
                             outputBuilder.putString(KEY_MODEL_NAME, selectedModel);
                         }
@@ -253,6 +263,9 @@ public class TranscriptionWorker extends ListenableWorker {
                         } catch (Throwable e) {
                             Logger.e(TAG, "Initialization failed", e);
                             stopSchedulerAndTranscription();
+                            if (taskKey != null) {
+                                TaskRepository.getInstance(getApplicationContext()).updateTaskResult(taskKey, TaskStatus.FAILED, "Initialization failed: " + e.getMessage(), null, System.currentTimeMillis() - startTime);
+                            }
                             future.set(Result.failure(new Data.Builder().putString(KEY_ERROR, "Initialization failed: " + e.getMessage()).build()));
                             return;
                         }
@@ -262,6 +275,9 @@ public class TranscriptionWorker extends ListenableWorker {
             } catch (Throwable t) {
                 Logger.e(TAG, "Unexpected error in startWork background thread", t);
                 stopSchedulerAndTranscription();
+                if (taskKey != null) {
+                    TaskRepository.getInstance(getApplicationContext()).updateTaskResult(taskKey, TaskStatus.FAILED, "Error: " + t.getMessage(), null, System.currentTimeMillis() - startTime);
+                }
                 future.set(Result.failure(new Data.Builder().putString(KEY_ERROR, "Error: " + t.getMessage()).build()));
             }
         });

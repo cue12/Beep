@@ -13,22 +13,25 @@ import java.util.Objects;
 
 import il.co.bensavit.beep.MainViewModel;
 import il.co.bensavit.beep.R;
+import il.co.bensavit.beep.data.TaskEntry;
 
-public class TranscriptionTaskAdapter extends ListAdapter<MainViewModel.TaskEntry, TranscriptionTaskViewHolder> {
+public class TranscriptionTaskAdapter extends ListAdapter<TaskEntry, TranscriptionTaskViewHolder> {
+
+    public static final String PAYLOAD_EXPANSION_CHANGED = "payload_expansion_changed";
 
     private final LifecycleOwner lifecycleOwner;
     private final MainViewModel mainViewModel;
     private final TaskActionListener actionListener;
 
-    private static final DiffUtil.ItemCallback<MainViewModel.TaskEntry> DIFF_CALLBACK =
-            new DiffUtil.ItemCallback<MainViewModel.TaskEntry>() {
+    private static final DiffUtil.ItemCallback<TaskEntry> DIFF_CALLBACK =
+            new DiffUtil.ItemCallback<TaskEntry>() {
                 @Override
-                public boolean areItemsTheSame(@NonNull MainViewModel.TaskEntry oldItem, @NonNull MainViewModel.TaskEntry newItem) {
+                public boolean areItemsTheSame(@NonNull TaskEntry oldItem, @NonNull TaskEntry newItem) {
                     return Objects.equals(oldItem.taskKey, newItem.taskKey);
                 }
 
                 @Override
-                public boolean areContentsTheSame(@NonNull MainViewModel.TaskEntry oldItem, @NonNull MainViewModel.TaskEntry newItem) {
+                public boolean areContentsTheSame(@NonNull TaskEntry oldItem, @NonNull TaskEntry newItem) {
                     return Objects.equals(oldItem.status, newItem.status)
                             && Objects.equals(oldItem.resultText, newItem.resultText)
                             && Objects.equals(oldItem.file, newItem.file)
@@ -38,6 +41,22 @@ public class TranscriptionTaskAdapter extends ListAdapter<MainViewModel.TaskEntr
                             && oldItem.isSummaryExpanded == newItem.isSummaryExpanded
                             && oldItem.isTranscriptionExpanded == newItem.isTranscriptionExpanded
                             && oldItem.timestamp == newItem.timestamp;
+                }
+
+                @androidx.annotation.Nullable
+                @Override
+                public Object getChangePayload(@NonNull TaskEntry oldItem, @NonNull TaskEntry newItem) {
+                    if (Objects.equals(oldItem.status, newItem.status)
+                            && Objects.equals(oldItem.resultText, newItem.resultText)
+                            && Objects.equals(oldItem.file, newItem.file)
+                            && Objects.equals(oldItem.modelName, newItem.modelName)
+                            && oldItem.elapsedTimeMs == newItem.elapsedTimeMs
+                            && Objects.equals(oldItem.workId, newItem.workId)
+                            && oldItem.timestamp == newItem.timestamp
+                            && (oldItem.isSummaryExpanded != newItem.isSummaryExpanded || oldItem.isTranscriptionExpanded != newItem.isTranscriptionExpanded)) {
+                        return PAYLOAD_EXPANSION_CHANGED;
+                    }
+                    return super.getChangePayload(oldItem, newItem);
                 }
             };
 
@@ -64,6 +83,19 @@ public class TranscriptionTaskAdapter extends ListAdapter<MainViewModel.TaskEntr
     }
 
     @Override
+    public void onBindViewHolder(@NonNull TranscriptionTaskViewHolder holder, int position, @NonNull java.util.List<Object> payloads) {
+        if (!payloads.isEmpty()) {
+            for (Object payload : payloads) {
+                if (PAYLOAD_EXPANSION_CHANGED.equals(payload)) {
+                    holder.bindExpansionState(getItem(position));
+                    return;
+                }
+            }
+        }
+        super.onBindViewHolder(holder, position, payloads);
+    }
+
+    @Override
     public void onViewRecycled(@NonNull TranscriptionTaskViewHolder holder) {
         super.onViewRecycled(holder);
         holder.unbind();
@@ -71,7 +103,7 @@ public class TranscriptionTaskAdapter extends ListAdapter<MainViewModel.TaskEntr
 
     public boolean hasTasksWithResult() {
         for (int i = 0; i < getItemCount(); i++) {
-            MainViewModel.TaskEntry entry = getItem(i);
+            TaskEntry entry = getItem(i);
             if (entry != null && entry.resultText != null && !entry.resultText.isEmpty()) {
                 return true;
             }
