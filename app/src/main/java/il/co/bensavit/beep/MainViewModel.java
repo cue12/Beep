@@ -42,6 +42,7 @@ import il.co.bensavit.beep.app.App;
 import il.co.bensavit.beep.data.ModelRepository;
 import il.co.bensavit.beep.data.SettingsManager;
 import il.co.bensavit.beep.data.TaskStatus;
+import il.co.bensavit.beep.services.GeminiService;
 import il.co.bensavit.beep.services.TranscriptionCallback;
 import il.co.bensavit.beep.services.WhisperService;
 import il.co.bensavit.beep.single.LocalWhisper;
@@ -610,7 +611,7 @@ public class MainViewModel extends AndroidViewModel implements TaskStateListener
         if (apiKey.isEmpty()) return;
 
         _isFetchingGeminiModels.setValue(true);
-        whisperService.fetchGeminiModels(apiKey, models -> {
+        GeminiService.INSTANCE.fetchGeminiModels(apiKey, models -> {
             _geminiModels.postValue(models);
             _isFetchingGeminiModels.postValue(false);
         }, error -> {
@@ -629,7 +630,7 @@ public class MainViewModel extends AndroidViewModel implements TaskStateListener
     }
 
     public void testGeminiApiKey(String apiKey, java.util.function.Consumer<String> onSuccess, java.util.function.Consumer<String> onError) {
-        whisperService.testApiKey(getApplication(), apiKey, onSuccess, onError);
+        GeminiService.INSTANCE.testApiKey(getApplication(), apiKey, onSuccess, onError);
     }
 
     public void loadLocalModel(String modelName, Runnable onComplete) {

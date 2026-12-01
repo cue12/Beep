@@ -217,7 +217,7 @@ public class TranscriptionWorker extends ListenableWorker {
                     SettingsManager settingsManager = app.getSettingsManager();
                     String apiKey = settingsManager.getGeminiApiKey();
                     String modelName = settingsManager.getGeminiModelName();
-                    WhisperService.INSTANCE.transcribeWithGemini(file, apiKey, modelName, callback, getApplicationContext());
+                    GeminiService.INSTANCE.transcribeWithGemini(file, apiKey, modelName, callback, getApplicationContext());
                 } else {
                     if (!LocalWhisper.INSTANCE.isInitialized()) {
                         try {

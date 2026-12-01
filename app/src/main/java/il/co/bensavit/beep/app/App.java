@@ -14,6 +14,7 @@ import java.util.concurrent.TimeUnit;
 
 import il.co.bensavit.beep.data.ModelRepository;
 import il.co.bensavit.beep.data.SettingsManager;
+import il.co.bensavit.beep.services.GeminiService;
 import il.co.bensavit.beep.services.WhisperService;
 import il.co.bensavit.beep.utils.StorageUtils;
 import il.co.bensavit.beep.workers.CleanupWorker;
@@ -43,7 +44,7 @@ public class App extends Application {
 
     String apiKey = settingsManager.getGeminiApiKey();
     if (apiKey != null && !apiKey.trim().isEmpty()) {
-      WhisperService.INSTANCE.fetchGeminiModels(apiKey.trim(), null, null);
+      GeminiService.INSTANCE.fetchGeminiModels(apiKey.trim(), null, null);
     }
 
     scheduleCleanup();
