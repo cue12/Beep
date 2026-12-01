@@ -41,6 +41,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import il.co.bensavit.beep.app.App;
 import il.co.bensavit.beep.data.ModelRepository;
 import il.co.bensavit.beep.data.SettingsManager;
+import il.co.bensavit.beep.data.TaskRepository;
 import il.co.bensavit.beep.data.TaskStatus;
 import il.co.bensavit.beep.services.GeminiService;
 import il.co.bensavit.beep.services.TranscriptionCallback;
@@ -235,135 +236,12 @@ public class MainViewModel extends AndroidViewModel implements TaskStateListener
         }
     }
 
-    private static final String PREFS_NAME_TASKS = "beep_tasks";
-    private static final String PREFS_NAME_TASKS_SECURE = "beep_tasks_secure";
-    private static final String PREF_KEY_SAVED_TASKS = "saved_transcription_tasks";
-
-    private final List<TaskEntry> activeTaskEntries = new ArrayList<>();
-    private SharedPreferences taskPrefs;
-
-    @SuppressWarnings("deprecation")
-    private synchronized SharedPreferences getTaskSharedPreferences() {
-        if (taskPrefs == null) {
-            try {
-                MasterKey masterKey = new MasterKey.Builder(getApplication())
-                        .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-                        .build();
-
-                taskPrefs = EncryptedSharedPreferences.create(
-                        getApplication(),
-                        PREFS_NAME_TASKS_SECURE,
-                        masterKey,
-                        EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-                        EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-                );
-            } catch (Exception e) {
-                Logger.e(TAG, "Failed to initialize EncryptedSharedPreferences for tasks, falling back to standard prefs", e);
-                taskPrefs = getApplication().getSharedPreferences(PREFS_NAME_TASKS, Context.MODE_PRIVATE);
-            }
-        }
-        return taskPrefs;
-    }
-
-    private void loadTaskEntriesFromDisk() {
-        SharedPreferences secure = getTaskSharedPreferences();
-        String jsonStr = secure.getString(PREF_KEY_SAVED_TASKS, null);
-
-        // Migration from legacy unencrypted SharedPreferences if exists
-        if (jsonStr == null || jsonStr.isEmpty()) {
-            SharedPreferences legacyPrefs = getApplication().getSharedPreferences(PREFS_NAME_TASKS, Context.MODE_PRIVATE);
-            if (legacyPrefs.contains(PREF_KEY_SAVED_TASKS)) {
-                jsonStr = legacyPrefs.getString(PREF_KEY_SAVED_TASKS, null);
-                if (jsonStr != null && !jsonStr.isEmpty()) {
-                    secure.edit().putString(PREF_KEY_SAVED_TASKS, jsonStr).apply();
-                }
-                legacyPrefs.edit().remove(PREF_KEY_SAVED_TASKS).apply();
-            }
-        }
-
-        if (jsonStr == null || jsonStr.isEmpty()) return;
-
-        try {
-            JSONArray array = new JSONArray(jsonStr);
-            synchronized (this) {
-                activeTaskEntries.clear();
-                for (int i = 0; i < array.length(); i++) {
-                    JSONObject obj = array.getJSONObject(i);
-                    String filePath = obj.getString("filePath");
-                    String taskKey = obj.getString("taskKey");
-                    TaskStatus status = TaskStatus.RUNNING;
-                    try {
-                        status = TaskStatus.valueOf(obj.optString("status", "RUNNING"));
-                    } catch (IllegalArgumentException e) {
-                        Logger.w(TAG, "Unknown task status in JSON: " + obj.optString("status"));
-                    }
-                    String resultText = obj.has("resultText") && !obj.isNull("resultText") ? obj.getString("resultText") : null;
-                    String workId = obj.has("workId") && !obj.isNull("workId") ? obj.getString("workId") : null;
-                    long elapsedTimeMs = obj.optLong("elapsedTimeMs", 0);
-                    boolean isSummaryExpanded = obj.optBoolean("isSummaryExpanded", true);
-                    boolean isTranscriptionExpanded = obj.optBoolean("isTranscriptionExpanded", true);
-                    String modelName = obj.has("modelName") && !obj.isNull("modelName") ? obj.getString("modelName") : null;
-                    long timestamp = obj.optLong("timestamp", 0);
-                    if (timestamp == 0 && taskKey.contains("_")) {
-                        try {
-                            String[] parts = taskKey.split("_");
-                            timestamp = Long.parseLong(parts[parts.length - 1]);
-                        } catch (Exception ignored) {}
-                    }
-
-                    File file = new File(filePath);
-                    if (timestamp == 0 && file.exists()) {
-                        timestamp = file.lastModified();
-                    }
-                    activeTaskEntries.add(new TaskEntry(file, taskKey, status, resultText, workId, elapsedTimeMs, isSummaryExpanded, isTranscriptionExpanded, modelName, timestamp));
-                }
-            }
-        } catch (Exception e) {
-            Logger.e(TAG, "Failed to load task entries from disk", e);
-        }
-    }
-
-    public void saveTaskEntriesToDisk() {
-        executorService.execute(() -> {
-            try {
-                JSONArray array = new JSONArray();
-                synchronized (this) {
-                    for (TaskEntry entry : activeTaskEntries) {
-                        JSONObject obj = new JSONObject();
-                        obj.put("filePath", entry.file.getAbsolutePath());
-                        obj.put("taskKey", entry.taskKey);
-                        obj.put("status", entry.status.name());
-                        obj.put("timestamp", entry.timestamp);
-                        if (entry.resultText != null) {
-                            obj.put("resultText", entry.resultText);
-                        }
-                        if (entry.workId != null) {
-                            obj.put("workId", entry.workId);
-                        }
-                        if (entry.elapsedTimeMs > 0) {
-                            obj.put("elapsedTimeMs", entry.elapsedTimeMs);
-                        }
-                        if (entry.modelName != null) {
-                            obj.put("modelName", entry.modelName);
-                        }
-                        obj.put("isSummaryExpanded", entry.isSummaryExpanded);
-                        obj.put("isTranscriptionExpanded", entry.isTranscriptionExpanded);
-                        array.put(obj);
-                    }
-                }
-                getTaskSharedPreferences().edit().putString(PREF_KEY_SAVED_TASKS, array.toString()).apply();
-                // Remove from legacy unencrypted prefs if present
-                SharedPreferences legacyPrefs = getApplication().getSharedPreferences(PREFS_NAME_TASKS, Context.MODE_PRIVATE);
-                if (legacyPrefs.contains(PREF_KEY_SAVED_TASKS)) {
-                    legacyPrefs.edit().remove(PREF_KEY_SAVED_TASKS).apply();
-                }
-            } catch (Exception e) {
-                Logger.e(TAG, "Failed to save task entries to disk", e);
-            }
-        });
-    }
-
+    private final TaskRepository taskRepository;
     private final java.util.Map<String, TranscriptionTaskViewModel> activeTaskViewModels = new java.util.HashMap<>();
+
+    public LiveData<List<TaskEntry>> getTasksLiveData() {
+        return taskRepository.getTasksLiveData();
+    }
 
     public synchronized TranscriptionTaskViewModel getOrCreateTaskViewModel(String taskKey) {
         TranscriptionTaskViewModel vm = activeTaskViewModels.get(taskKey);
@@ -384,118 +262,47 @@ public class MainViewModel extends AndroidViewModel implements TaskStateListener
     }
 
     public synchronized List<TaskEntry> getActiveTaskEntries() {
-        List<TaskEntry> copies = new ArrayList<>(activeTaskEntries.size());
-        for (TaskEntry entry : activeTaskEntries) {
-            copies.add(new TaskEntry(entry));
-        }
-        return copies;
+        return taskRepository.getTasksSnapshot();
     }
 
     public synchronized TaskEntry getTaskEntry(String taskKey) {
-        for (TaskEntry entry : activeTaskEntries) {
-            if (entry.taskKey.equals(taskKey)) {
-                return new TaskEntry(entry);
-            }
-        }
-        return null;
+        return taskRepository.getTask(taskKey);
     }
 
     public synchronized void addTaskEntry(File file, String taskKey) {
-        activeTaskEntries.add(new TaskEntry(file, taskKey));
-        saveTaskEntriesToDisk();
+        taskRepository.addTask(file, taskKey);
     }
 
     public synchronized void removeTaskEntry(String taskKey) {
-        for (int i = activeTaskEntries.size() - 1; i >= 0; i--) {
-            if (activeTaskEntries.get(i).taskKey.equals(taskKey)) {
-                activeTaskEntries.remove(i);
-                break;
-            }
-        }
-        saveTaskEntriesToDisk();
+        taskRepository.removeTask(taskKey);
         removeTaskViewModel(taskKey);
     }
 
     public synchronized void updateTaskEntryFile(String taskKey, File newFile) {
-        for (int i = 0; i < activeTaskEntries.size(); i++) {
-            TaskEntry old = activeTaskEntries.get(i);
-            if (old.taskKey.equals(taskKey)) {
-                old.file = newFile;
-                break;
-            }
-        }
-        saveTaskEntriesToDisk();
+        taskRepository.updateTaskFile(taskKey, newFile);
     }
 
     public synchronized void updateTaskWorkId(String taskKey, String workId) {
-        for (int i = 0; i < activeTaskEntries.size(); i++) {
-            TaskEntry entry = activeTaskEntries.get(i);
-            if (entry.taskKey.equals(taskKey)) {
-                if (!Objects.equals(entry.workId, workId)) {
-                    entry.workId = workId;
-                    saveTaskEntriesToDisk();
-                }
-                break;
-            }
-        }
+        taskRepository.updateTaskWorkId(taskKey, workId);
     }
 
     public synchronized void updateTaskModelName(String taskKey, String modelName) {
-        for (int i = 0; i < activeTaskEntries.size(); i++) {
-            TaskEntry entry = activeTaskEntries.get(i);
-            if (entry.taskKey.equals(taskKey)) {
-                if (!Objects.equals(entry.modelName, modelName)) {
-                    entry.modelName = modelName;
-                    saveTaskEntriesToDisk();
-                }
-                break;
-            }
-        }
+        taskRepository.updateTaskModelName(taskKey, modelName);
     }
 
     public synchronized void updateTaskResult(String taskKey, TaskStatus status, String resultText, long elapsedTimeMs) {
-        for (int i = 0; i < activeTaskEntries.size(); i++) {
-            TaskEntry entry = activeTaskEntries.get(i);
-            if (entry.taskKey.equals(taskKey)) {
-                boolean changed = false;
-                if (entry.status != status) {
-                    if (status == TaskStatus.SUCCEEDED && resultText != null) {
-                        checkAndAutoCopy(resultText);
-                    }
-                    entry.status = status;
-                    changed = true;
-                }
-                if (!Objects.equals(entry.resultText, resultText)) {
-                    entry.resultText = resultText;
-                    changed = true;
-                }
-                if (elapsedTimeMs > 0 && entry.elapsedTimeMs != elapsedTimeMs) {
-                    entry.elapsedTimeMs = elapsedTimeMs;
-                    changed = true;
-                }
-                if (changed) {
-                    saveTaskEntriesToDisk();
-                }
-                break;
-            }
+        if (status == TaskStatus.SUCCEEDED && resultText != null) {
+            checkAndAutoCopy(resultText);
         }
+        taskRepository.updateTaskResult(taskKey, status, resultText, null, elapsedTimeMs);
     }
 
     public synchronized void updateTaskExpandState(String taskKey, boolean isSummaryExpanded, boolean isTranscriptionExpanded) {
-        for (int i = 0; i < activeTaskEntries.size(); i++) {
-            TaskEntry entry = activeTaskEntries.get(i);
-            if (entry.taskKey.equals(taskKey)) {
-                entry.isSummaryExpanded = isSummaryExpanded;
-                entry.isTranscriptionExpanded = isTranscriptionExpanded;
-                break;
-            }
-        }
-        saveTaskEntriesToDisk();
+        taskRepository.updateTaskExpandState(taskKey, isSummaryExpanded, isTranscriptionExpanded);
     }
 
     public synchronized void clearTaskEntries() {
-        activeTaskEntries.clear();
-        saveTaskEntriesToDisk();
+        taskRepository.clearAllTasks();
         for (TranscriptionTaskViewModel vm : new ArrayList<>(activeTaskViewModels.values())) {
             if (vm != null) {
                 vm.dispose();
@@ -510,14 +317,13 @@ public class MainViewModel extends AndroidViewModel implements TaskStateListener
     public MainViewModel(@NonNull Application application) {
         super(application);
         App app = (App) application;
+        this.taskRepository = TaskRepository.getInstance(application);
         this.settingsManager = app.getSettingsManager();
         this.modelRepository = app.getModelRepository();
         this.executorService = app.getExecutorService();
         this.mainHandler = HandlerCompat.createAsync(Looper.getMainLooper());
 
         mSharedDir = StorageUtils.getSharedDir(application);
-
-        loadTaskEntriesFromDisk();
 
         // Copy sample file if not exists so it will be shown in history
         executorService.execute(() -> {

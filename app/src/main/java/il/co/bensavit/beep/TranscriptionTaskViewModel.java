@@ -93,11 +93,14 @@ public class TranscriptionTaskViewModel extends AndroidViewModel {
 
         mStartTime = System.currentTimeMillis();
 
-        Data inputData = new Data.Builder()
+        Data.Builder inputDataBuilder = new Data.Builder()
                 .putString(TranscriptionWorker.KEY_FILE_PATH, file.getAbsolutePath())
                 .putString(TranscriptionWorker.KEY_LANGUAGE, language != null ? language : "auto")
-                .putBoolean(TranscriptionWorker.KEY_USE_GEMINI, useGemini)
-                .build();
+                .putBoolean(TranscriptionWorker.KEY_USE_GEMINI, useGemini);
+        if (mTaskKey != null) {
+            inputDataBuilder.putString(TranscriptionWorker.KEY_TASK_KEY, mTaskKey);
+        }
+        Data inputData = inputDataBuilder.build();
 
         OneTimeWorkRequest workRequest = new OneTimeWorkRequest.Builder(TranscriptionWorker.class)
                 .setInputData(inputData)

@@ -194,6 +194,18 @@ This document contains the standard end-to-end manual QA test scenarios for veri
   - **Steps:** Share a long audio file (e.g., 2 minutes) -> Immediately press Home button to background Beep.
   - **Expected Result:** Foreground notification ("Background tasks running") appears. Transcription completes successfully in background. Re-opening Beep displays the completed transcription card.
 
+- [ ] **TC-BG-02: Direct TaskRepository Persistence on Worker Completion**
+  - **Steps:** Start a transcription task -> Force close / kill the app before transcription completes -> Wait for completion notification.
+  - **Expected Result:** `TranscriptionWorker` writes the completed result directly to `TaskRepository` on disk. Re-opening the app shows the finished task card restored from disk.
+
+- [ ] **TC-BG-03: Strict 1:1 UI-Database Synchronization**
+  - **Steps:** Add multiple tasks, update statuses, and delete tasks.
+  - **Expected Result:** Every entry in `TaskRepository` is represented in the UI task container and vice-versa at all times via LiveData observation.
+
+- [ ] **TC-BG-04: Large Output Payload Resilience**
+  - **Steps:** Transcribe a long audio file that produces a multi-kilobyte transcription output.
+  - **Expected Result:** Output text is persisted directly to disk without encountering WorkManager 10 KB `Data` serialization limits.
+
 ---
 
 ## 11. System Integration, Edge Cases & UI/UX Polish

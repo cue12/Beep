@@ -50,6 +50,7 @@ graph TD
     end
 
     subgraph Layer 4: Data, Storage & Utility Layer
+        TR[TaskRepository<br/>SSOT & Encrypted Task Storage]
         MR[ModelRepository]
         SM[SettingsManager & EncryptedPrefs]
         AC[AudioConverter / MediaCodec]
@@ -453,7 +454,8 @@ sequenceDiagram
         WS->>WS: Build JSON {"Transcription": "...", "Summary": "..."}
     end
     WS-->>WM: Complete future / callback
-    WM-->>VM: Result.success(KEY_RESULT)
+    WM->>TR: TaskRepository.updateTaskResult(taskKey, SUCCEEDED, result)
+    TR-->>VM: LiveData<List<TaskEntry>> update (SSOT)
     VM-->>UI: Display Structured Result (displayTaskResult: Collapsible Summary & Transcription)
 ```
 
@@ -468,28 +470,19 @@ sequenceDiagram
 The application enforces strict exception safety and state synchronization guarantees across native JNI, background `WorkManager` tasks, and the presentation layer:
 
 1. **WorkManager Terminal State Guarantee**:
-   * [TranscriptionTaskViewModel](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/TranscriptionTaskViewModel.java) observes task state updates from `WorkManager`. By evaluating `workInfo.getState().isFinished()` (which evaluates to `true` for `SUCCEEDED`, `FAILED`, and `CANCELLED` states), task completion is strictly caught:
-     ```java
-     if (workInfo.getState().isFinished()) {
-         _isProgressVisible.postValue(false);
-         if (mIsTaskRunning) {
-             mIsTaskRunning = false;
-             updateTranscriptionRunning(false); // Synchronized decrement
-         }
-     }
-     ```
-   * This guarantees that the main toolbar subtitle task counter (`activeTaskCount` LiveData) is accurately decremented and updated even if a task fails unexpectedly or is canceled.
+   * [TranscriptionTaskViewModel](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/TranscriptionTaskViewModel.java) observes task state updates from `WorkManager`. By evaluating `workInfo.getState().isFinished()` (which evaluates to `true` for `SUCCEEDED`, `FAILED`, and `CANCELLED` states), task completion is strictly caught.
 
 2. **Out Of Memory (OOM) Interception & Traps**:
-   * **Worker Level**: [TranscriptionWorker](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/services/TranscriptionWorker.java) explicitly traps `OutOfMemoryError` and generic `Throwable` exceptions during PCM audio decoding (`WaveEncoder`) or native buffer allocation, returning `Result.failure(KEY_ERROR, "OUT_OF_MEMORY")`.
+   * **Worker Level**: [TranscriptionWorker](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/services/TranscriptionWorker.java) explicitly traps `OutOfMemoryError` and generic `Throwable` exceptions during PCM audio decoding (`WaveEncoder`) or native buffer allocation, writing the failure state directly to [TaskRepository](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/data/TaskRepository.java) and returning `Result.failure(KEY_ERROR, "OUT_OF_MEMORY")`.
    * **Service Level**: [WhisperService](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/services/WhisperService.java) wraps execution callbacks with a `completed` state guard to prevent counter leaks, multiple callback dispatches, or underflow errors during decoding or Gemini API failures.
    * **UI Fallback Prompt**: When an `OUT_OF_MEMORY` error occurs, `MainActivity` displays a Snackbar offering a one-tap action to switch from local Whisper inference to cloud Gemini processing.
 
-3. **Thread-Safe Active Task Counting**:
-   * Global task counter updates (`sActiveTranscriptionCount`) are executed in `synchronized` blocks and protected against underflow using `Math.max(0, sActiveTranscriptionCount + delta)`.
+3. **Single Source of Truth (SSOT) & Single Responsibility Principle (SRP) (`TaskRepository`)**:
+   * [TaskRepository](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/data/TaskRepository.java) acts as the sole, canonical source of truth for all `TaskEntry` items, strictly isolating disk storage, encryption, JSON serialization, and thread-safe CRUD operations.
+   * Both `MainViewModel` and [TranscriptionWorker](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/services/TranscriptionWorker.java) mutate task state through `TaskRepository`. The UI binds directly to `TaskRepository.getTasksLiveData()`, maintaining a strict 1:1 state synchronization between the database and UI container at all times.
 
 4. **Process Termination & Low Memory Killer (LMK) Resilience**:
-   * `MainViewModel` loads and saves `TaskEntry` objects to disk using `EncryptedSharedPreferences` (`PREFS_NAME_TASKS_SECURE` / `beep_tasks_secure`) with automatic migration from legacy unencrypted SharedPreferences (`beep_tasks`). If the process is terminated by the Low Memory Killer (LMK) or user exit, task records—including their completion status, elapsed execution time, work ID, and transcription result text—persist. Upon app relaunch, `restoreExistingTasks()` rebuilds completed and running task cards directly from disk.
+   * `TaskRepository` loads and saves `TaskEntry` objects to disk using `EncryptedSharedPreferences` (`PREFS_NAME_TASKS_SECURE` / `beep_tasks_secure`) with automatic migration from legacy unencrypted SharedPreferences (`beep_tasks`). If the process is terminated by the Low Memory Killer (LMK) or user exit, task records—including their completion status, elapsed execution time, work ID, and transcription result text—persist. Upon app relaunch, `TaskRepository` rebuilds completed and running task cards directly from disk.
 
 5. **Activity Configuration Change & Task Persistence (`TaskEntry`)**:
    * **Purpose & Lifetime**: `TaskEntry` is a data model (`File file`, `String taskKey`, `Status status`, `String resultText`, `String workId`, `long elapsedTimeMs`, `boolean isSummaryExpanded`, `boolean isTranscriptionExpanded`) managed inside `MainViewModel` and backed by persistent storage (`EncryptedSharedPreferences`).

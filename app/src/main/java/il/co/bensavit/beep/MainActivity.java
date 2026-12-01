@@ -392,6 +392,8 @@ public class MainActivity extends AppCompatActivity {
 
         viewModel.currentModelName.observe(this, this::updateModelSubtitle);
 
+        viewModel.getTasksLiveData().observe(this, tasks -> updateTaskList());
+
         viewModel.isSortTasksNewestFirst.observe(this, newestFirst -> {
             if (newestFirst != null) {
                 updateTaskList();

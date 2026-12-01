@@ -27,6 +27,8 @@ import java.util.concurrent.atomic.AtomicReference;
 import il.co.bensavit.beep.R;
 import il.co.bensavit.beep.app.App;
 import il.co.bensavit.beep.data.SettingsManager;
+import il.co.bensavit.beep.data.TaskRepository;
+import il.co.bensavit.beep.data.TaskStatus;
 import il.co.bensavit.beep.single.LocalWhisper;
 import il.co.bensavit.beep.utils.Logger;
 import il.co.bensavit.beep.utils.ModelUtils;
@@ -38,6 +40,7 @@ public class TranscriptionWorker extends ListenableWorker {
     private final int notificationId = getId().hashCode();
     private static final String CHANNEL_ID = "transcription_channel";
 
+    public static final String KEY_TASK_KEY = "task_key";
     public static final String KEY_FILE_PATH = "file_path";
     public static final String KEY_LANGUAGE = "language";
     public static final String KEY_USE_GEMINI = "use_gemini";
@@ -119,11 +122,16 @@ public class TranscriptionWorker extends ListenableWorker {
                     Logger.w(TAG, "Failed to set foreground status: " + e.getMessage());
                 }
 
+                final String taskKey = getInputData().getString(KEY_TASK_KEY);
                 final String filePath = getInputData().getString(KEY_FILE_PATH);
                 final String language = getInputData().getString(KEY_LANGUAGE);
                 final boolean useGemini = getInputData().getBoolean(KEY_USE_GEMINI, false);
+                final long startTime = System.currentTimeMillis();
 
                 if (filePath == null) {
+                    if (taskKey != null) {
+                        TaskRepository.getInstance(getApplicationContext()).updateTaskResult(taskKey, TaskStatus.FAILED, "File path is null", null, 0);
+                    }
                     future.set(Result.failure(new Data.Builder().putString(KEY_ERROR, "File path is null").build()));
                     return;
                 }
@@ -140,6 +148,9 @@ public class TranscriptionWorker extends ListenableWorker {
                         scheduler = Executors.newSingleThreadScheduledExecutor();
                         timeoutTask = scheduler.schedule(() -> {
                             Logger.e(TAG, "Worker timed out after " + timeoutMinutes + " minutes");
+                            if (taskKey != null) {
+                                TaskRepository.getInstance(getApplicationContext()).updateTaskResult(taskKey, TaskStatus.FAILED, "Transcription timed out", actualModelSelected.get(), System.currentTimeMillis() - startTime);
+                            }
                             future.set(Result.failure(new Data.Builder().putString(KEY_ERROR, "Transcription timed out").build()));
                             WhisperService.INSTANCE.stopCurrentTranscription();
                             shutdownScheduler();
@@ -192,8 +203,13 @@ public class TranscriptionWorker extends ListenableWorker {
                     @Override
                     public void onSuccess(String result) {
                         stopScheduler();
-                        Data.Builder outputBuilder = new Data.Builder().putString(KEY_RESULT, result);
+                        long elapsedTimeMs = System.currentTimeMillis() - startTime;
                         String selectedModel = actualModelSelected.get();
+                        if (taskKey != null) {
+                            TaskRepository.getInstance(getApplicationContext()).updateTaskResult(taskKey, TaskStatus.SUCCEEDED, result, selectedModel, elapsedTimeMs);
+                        }
+
+                        Data.Builder outputBuilder = new Data.Builder().putString(KEY_RESULT, result);
                         if (selectedModel != null && !selectedModel.isEmpty()) {
                             outputBuilder.putString(KEY_MODEL_NAME, selectedModel);
                         }
@@ -204,11 +220,18 @@ public class TranscriptionWorker extends ListenableWorker {
                     @Override
                     public void onError(String error) {
                         stopSchedulerAndTranscription();
+                        long elapsedTimeMs = System.currentTimeMillis() - startTime;
+                        String selectedModel = actualModelSelected.get();
                         String errorMsg = error;
                         if (errorMsg != null && (errorMsg.contains("OutOfMemory") || errorMsg.contains("alloc"))) {
                             errorMsg = "OUT_OF_MEMORY";
                         }
-                        future.set(Result.failure(new Data.Builder().putString(KEY_ERROR, errorMsg != null ? errorMsg : "Unknown error").build()));
+                        String finalError = errorMsg != null ? errorMsg : "Unknown error";
+                        if (taskKey != null) {
+                            TaskRepository.getInstance(getApplicationContext()).updateTaskResult(taskKey, TaskStatus.FAILED, finalError, selectedModel, elapsedTimeMs);
+                        }
+
+                        future.set(Result.failure(new Data.Builder().putString(KEY_ERROR, finalError).build()));
                     }
                 };
 
