@@ -3,9 +3,6 @@ package com.whispercpp.java.whisper;
 import android.os.Build;
 import android.util.Log;
 
-import androidx.annotation.RequiresApi;
-
-@RequiresApi(api = Build.VERSION_CODES.O)
 public class WhisperLib {
   private static final String LOG_TAG = "LibWhisper";
 

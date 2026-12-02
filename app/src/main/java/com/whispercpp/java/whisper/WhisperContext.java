@@ -1,9 +1,6 @@
 package com.whispercpp.java.whisper;
 
-import android.os.Build;
 import android.util.Log;
-
-import androidx.annotation.RequiresApi;
 
 import il.co.bensavit.beep.bean.WhisperSegment;
 
@@ -16,7 +13,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 
-public class WhisperContext {
+public class WhisperContext implements AutoCloseable {
 
   private static final String LOG_TAG = "LibWhisper";
   private volatile long ptr; // Native memory pointer (struct whisper_context *) to the C/C++ whisper context instance.
@@ -41,7 +38,6 @@ public class WhisperContext {
     }
     // Relying on JNI for transcription and segment retrieval via WhisperLib
     return executorService.submit(new Callable<List<WhisperSegment>>() {
-      @RequiresApi(api = Build.VERSION_CODES.O)
       @Override
       public List<WhisperSegment> call() throws Exception {
         long currentPtr;
@@ -99,7 +95,6 @@ public class WhisperContext {
       }
     }
     return executorService.submit(new Callable<List<WhisperSegment>>() {
-      @RequiresApi(api = Build.VERSION_CODES.O)
       @Override
       public List<WhisperSegment> call() throws Exception {
         long currentPtr;
@@ -156,7 +151,6 @@ public class WhisperContext {
     }).get();
   }
 
-  @RequiresApi(api = Build.VERSION_CODES.O)
   public void release() {
     long currentPtr;
     synchronized (this) {
@@ -205,6 +199,11 @@ public class WhisperContext {
     }
   }
 
+  @Override
+  public void close() {
+    release();
+  }
+
   private void spawnCleanupThread(long contextPtr) {
     if (contextPtr == 0L) {
       return;
@@ -222,7 +221,6 @@ public class WhisperContext {
     }, "WhisperContext-Cleanup").start();
   }
 
-  @RequiresApi(api = Build.VERSION_CODES.O)
   public static WhisperContext createContextFromFile(String filePath) {
     // Initializes native context via JNI
     long ptr = WhisperLib.initContext(filePath);

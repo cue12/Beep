@@ -141,9 +141,8 @@ public class AboutDialogFragment extends DialogFragment {
     }
 
     private void showLicensesDialog() {
-        try {
-            InputStream is = requireContext().getAssets().open("NOTICE.txt");
-            Scanner s = new Scanner(is).useDelimiter("\\A");
+        try (InputStream is = requireContext().getAssets().open("NOTICE.txt");
+             Scanner s = new Scanner(is, java.nio.charset.StandardCharsets.UTF_8.name()).useDelimiter("\\A")) {
             String content = s.hasNext() ? s.next() : "";
 
             View view = getLayoutInflater().inflate(R.layout.dialog_log_window, null);

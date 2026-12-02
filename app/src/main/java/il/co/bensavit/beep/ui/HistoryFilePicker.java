@@ -13,11 +13,13 @@ import android.annotation.SuppressLint;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.fragment.app.FragmentActivity;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import com.google.android.material.snackbar.Snackbar;
 import com.google.android.material.textfield.TextInputEditText;
 import com.google.android.material.textfield.TextInputLayout;
 
@@ -117,27 +119,35 @@ public class HistoryFilePicker extends BottomSheetDialogFragment {
 
             List<HistoryItem> historyItems = new ArrayList<>();
             MediaMetadataRetriever retriever = new MediaMetadataRetriever();
-            for (File file : fileList) {
-                String duration = "Unknown";
-                try {
-                    retriever.setDataSource(file.getAbsolutePath());
-                    String time = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
-                    if (time != null) {
-                        long timeInMillis = Long.parseLong(time);
-                        long timeInSeconds = timeInMillis / 1000;
-                        duration = timeInSeconds + " sec";
-                    }
-                } catch (Exception e) {
-                    Log.e("MaterialFilePicker", "Failed to get duration: " + file.getName());
-                }
-                historyItems.add(new HistoryItem(file, duration, file.lastModified()));
-            }
             try {
-                retriever.release();
-            } catch (Exception ignored) {}
+                for (File file : fileList) {
+                    String duration = "Unknown";
+                    try {
+                        retriever.setDataSource(file.getAbsolutePath());
+                        String time = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
+                        if (time != null) {
+                            long timeInMillis = Long.parseLong(time);
+                            long timeInSeconds = timeInMillis / 1000;
+                            duration = timeInSeconds + " sec";
+                        }
+                    } catch (Exception e) {
+                        Log.e("HistoryFilePicker", "Failed to get duration: " + file.getName(), e);
+                    }
+                    historyItems.add(new HistoryItem(file, duration, file.lastModified()));
+                }
+            } finally {
+                try {
+                    retriever.release();
+                } catch (Exception ignored) {}
+            }
 
-            if (getActivity() != null) {
-                getActivity().runOnUiThread(() -> updateUI(historyItems));
+            FragmentActivity activity = getActivity();
+            if (activity != null) {
+                activity.runOnUiThread(() -> {
+                    if (isAdded() && getContext() != null) {
+                        updateUI(historyItems);
+                    }
+                });
             }
         });
     }
@@ -226,10 +236,10 @@ public class HistoryFilePicker extends BottomSheetDialogFragment {
             mSortByName = !mSortByName;
             loadFiles();
             if (getView() != null) {
-                com.google.android.material.snackbar.Snackbar.make(
+                Snackbar.make(
                         getView(),
                         mSortByName ? R.string.sort_by_name : R.string.sort_by_date,
-                        com.google.android.material.snackbar.Snackbar.LENGTH_SHORT
+                        Snackbar.LENGTH_SHORT
                 ).show();
             }
         }
@@ -319,16 +329,26 @@ public class HistoryFilePicker extends BottomSheetDialogFragment {
 
         @Override
         public void onClick(DialogInterface dialog, int which) {
-            if (file.delete()) {
-                loadFiles();
-                if (getView() != null) {
-                    com.google.android.material.snackbar.Snackbar.make(
-                            getView(),
-                            R.string.file_deleted,
-                            com.google.android.material.snackbar.Snackbar.LENGTH_SHORT
-                    ).show();
+            mExecutor.execute(() -> {
+                boolean deleted = file.delete();
+                if (deleted) {
+                    FragmentActivity activity = getActivity();
+                    if (activity != null) {
+                        activity.runOnUiThread(() -> {
+                            if (isAdded() && getContext() != null) {
+                                loadFiles();
+                                if (getView() != null) {
+                                    Snackbar.make(
+                                            getView(),
+                                            R.string.file_deleted,
+                                            Snackbar.LENGTH_LONG
+                                    ).show();
+                                }
+                            }
+                        });
+                    }
                 }
-            }
+            });
         }
     }
 

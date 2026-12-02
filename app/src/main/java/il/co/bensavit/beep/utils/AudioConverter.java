@@ -23,7 +23,6 @@ public class AudioConverter {
         
         MediaExtractor extractor = new MediaExtractor();
         MediaCodec decoder = null;
-        BufferedOutputStream bos = null;
         int totalBytesWritten = 0;
         boolean success = false;
 
@@ -53,102 +52,96 @@ public class AudioConverter {
                 throw new IOException("Mime type not found in audio track");
             }
 
-            FileOutputStream fos = new FileOutputStream(outputFile);
-            bos = new BufferedOutputStream(fos);
-            writeWavHeaderPlaceholder(bos);
+            try (BufferedOutputStream bos = new BufferedOutputStream(new FileOutputStream(outputFile))) {
+                writeWavHeaderPlaceholder(bos);
 
-            try {
-                decoder = MediaCodec.createDecoderByType(mimeType);
-                decoder.configure(inputFormat, null, null, 0);
-                decoder.start();
-            } catch (Exception e) {
-                throw new IOException("MediaCodec decoder error: Failed to initialize decoder for " + mimeType + ". Codec resources may be busy or unavailable.", e);
-            }
+                try {
+                    decoder = MediaCodec.createDecoderByType(mimeType);
+                    decoder.configure(inputFormat, null, null, 0);
+                    decoder.start();
+                } catch (Exception e) {
+                    throw new IOException("MediaCodec decoder error: Failed to initialize decoder for " + mimeType + ". Codec resources may be busy or unavailable.", e);
+                }
 
-            StatefulAudioProcessor audioProcessor = new StatefulAudioProcessor(inputSampleRate, inputChannels);
-            MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
-            boolean isExtractorDone = false;
-            boolean isDecoderDone = false;
+                StatefulAudioProcessor audioProcessor = new StatefulAudioProcessor(inputSampleRate, inputChannels);
+                MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+                boolean isExtractorDone = false;
+                boolean isDecoderDone = false;
 
-            do {
-                if (!isExtractorDone) {
-                    int inputBufferIndex = decoder.dequeueInputBuffer(10000);
-                    if (inputBufferIndex >= 0) {
-                        ByteBuffer inputBuffer = decoder.getInputBuffer(inputBufferIndex);
-                        if (inputBuffer != null) {
-                            int chunkSize = extractor.readSampleData(inputBuffer, 0);
-                            if (chunkSize < 0) {
-                                decoder.queueInputBuffer(inputBufferIndex, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM);
-                                isExtractorDone = true;
-                            } else {
-                                decoder.queueInputBuffer(inputBufferIndex, 0, chunkSize, extractor.getSampleTime(), 0);
-                                extractor.advance();
+                do {
+                    if (!isExtractorDone) {
+                        int inputBufferIndex = decoder.dequeueInputBuffer(10000);
+                        if (inputBufferIndex >= 0) {
+                            ByteBuffer inputBuffer = decoder.getInputBuffer(inputBufferIndex);
+                            if (inputBuffer != null) {
+                                int chunkSize = extractor.readSampleData(inputBuffer, 0);
+                                if (chunkSize < 0) {
+                                    decoder.queueInputBuffer(inputBufferIndex, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM);
+                                    isExtractorDone = true;
+                                } else {
+                                    decoder.queueInputBuffer(inputBufferIndex, 0, chunkSize, extractor.getSampleTime(), 0);
+                                    extractor.advance();
+                                }
                             }
                         }
                     }
+
+                    int outputBufferIndex = decoder.dequeueOutputBuffer(info, 10000);
+                    if (outputBufferIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                        MediaFormat newFormat = decoder.getOutputFormat();
+                        int newSampleRate = newFormat.containsKey(MediaFormat.KEY_SAMPLE_RATE) ? newFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE) : inputSampleRate;
+                        int newChannels = newFormat.containsKey(MediaFormat.KEY_CHANNEL_COUNT) ? newFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT) : inputChannels;
+                        if (newSampleRate > 0 && newChannels > 0) {
+                            Logger.d(TAG, "Decoder format changed: " + newSampleRate + "Hz, " + newChannels + " channels");
+                            short[] flushedChunk = audioProcessor.flush();
+                            if (flushedChunk.length > 0) {
+                                byte[] bytes = new byte[flushedChunk.length * 2];
+                                ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().put(flushedChunk);
+                                bos.write(bytes);
+                                totalBytesWritten += bytes.length;
+                            }
+                            audioProcessor = new StatefulAudioProcessor(newSampleRate, newChannels);
+                        }
+                    } else if (outputBufferIndex >= 0) {
+                        ByteBuffer outputBuffer = decoder.getOutputBuffer(outputBufferIndex);
+                        if (outputBuffer != null) {
+                            outputBuffer.position(info.offset);
+                            outputBuffer.limit(info.offset + info.size);
+                            ShortBuffer shortBuffer = outputBuffer.order(ByteOrder.LITTLE_ENDIAN).asShortBuffer();
+                            
+                            short[] chunk = new short[shortBuffer.remaining()];
+                            shortBuffer.get(chunk);
+                            
+                            // Process chunk statefully: Mono and Resample
+                            short[] processedChunk = audioProcessor.process(chunk);
+                            if (processedChunk.length > 0) {
+                                byte[] bytes = new byte[processedChunk.length * 2];
+                                ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().put(processedChunk);
+                                bos.write(bytes);
+                                totalBytesWritten += bytes.length;
+                            }
+                        }
+                        decoder.releaseOutputBuffer(outputBufferIndex, false);
+                        if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                            isDecoderDone = true;
+                        }
+                    }
+                } while (!isDecoderDone);
+
+                short[] flushedChunk = audioProcessor.flush();
+                if (flushedChunk.length > 0) {
+                    byte[] bytes = new byte[flushedChunk.length * 2];
+                    ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().put(flushedChunk);
+                    bos.write(bytes);
+                    totalBytesWritten += bytes.length;
                 }
 
-                int outputBufferIndex = decoder.dequeueOutputBuffer(info, 10000);
-                if (outputBufferIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                    MediaFormat newFormat = decoder.getOutputFormat();
-                    int newSampleRate = newFormat.containsKey(MediaFormat.KEY_SAMPLE_RATE) ? newFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE) : inputSampleRate;
-                    int newChannels = newFormat.containsKey(MediaFormat.KEY_CHANNEL_COUNT) ? newFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT) : inputChannels;
-                    if (newSampleRate > 0 && newChannels > 0) {
-                        Logger.d(TAG, "Decoder format changed: " + newSampleRate + "Hz, " + newChannels + " channels");
-                        short[] flushedChunk = audioProcessor.flush();
-                        if (flushedChunk.length > 0) {
-                            byte[] bytes = new byte[flushedChunk.length * 2];
-                            ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().put(flushedChunk);
-                            bos.write(bytes);
-                            totalBytesWritten += bytes.length;
-                        }
-                        audioProcessor = new StatefulAudioProcessor(newSampleRate, newChannels);
-                    }
-                } else if (outputBufferIndex >= 0) {
-                    ByteBuffer outputBuffer = decoder.getOutputBuffer(outputBufferIndex);
-                    if (outputBuffer != null) {
-                        outputBuffer.position(info.offset);
-                        outputBuffer.limit(info.offset + info.size);
-                        ShortBuffer shortBuffer = outputBuffer.order(ByteOrder.LITTLE_ENDIAN).asShortBuffer();
-                        
-                        short[] chunk = new short[shortBuffer.remaining()];
-                        shortBuffer.get(chunk);
-                        
-                        // Process chunk statefully: Mono and Resample
-                        short[] processedChunk = audioProcessor.process(chunk);
-                        if (processedChunk.length > 0) {
-                            byte[] bytes = new byte[processedChunk.length * 2];
-                            ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().put(processedChunk);
-                            bos.write(bytes);
-                            totalBytesWritten += bytes.length;
-                        }
-                    }
-                    decoder.releaseOutputBuffer(outputBufferIndex, false);
-                    if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
-                        isDecoderDone = true;
-                    }
-                }
-            } while (!isDecoderDone);
-
-            short[] flushedChunk = audioProcessor.flush();
-            if (flushedChunk.length > 0) {
-                byte[] bytes = new byte[flushedChunk.length * 2];
-                ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().put(flushedChunk);
-                bos.write(bytes);
-                totalBytesWritten += bytes.length;
+                bos.flush();
             }
 
-            bos.flush();
-            bos.close();
-            bos = null;
             updateWavHeader(outputFile, totalBytesWritten);
             success = true;
         } finally {
-            if (bos != null) {
-                try {
-                    bos.close();
-                } catch (Exception ignored) {}
-            }
             if (decoder != null) {
                 try {
                     decoder.stop();

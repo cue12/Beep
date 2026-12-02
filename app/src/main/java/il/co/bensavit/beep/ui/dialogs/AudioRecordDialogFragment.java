@@ -109,19 +109,25 @@ public class AudioRecordDialogFragment extends DialogFragment {
     }
 
     private void stopRecording(boolean keepFile) {
-        if (isRecording) {
-            isRecording = false;
-            timerHandler.removeCallbacks(timerRunnable);
-            if (recorder != null) {
-                try {
+        timerHandler.removeCallbacks(timerRunnable);
+        if (recorder != null) {
+            try {
+                if (isRecording) {
                     recorder.stop();
-                } catch (Exception e) {
-                    Logger.e(TAG, "Failed to stop MediaRecorder", e);
-                } finally {
-                    recorder.release();
-                    recorder = null;
                 }
+            } catch (Exception e) {
+                Logger.e(TAG, "Failed to stop MediaRecorder", e);
+            } finally {
+                try {
+                    recorder.release();
+                } catch (Exception e) {
+                    Logger.e(TAG, "Failed to release MediaRecorder", e);
+                }
+                recorder = null;
+                isRecording = false;
             }
+        } else {
+            isRecording = false;
         }
         if (!keepFile && outputFile != null && outputFile.exists()) {
             if (!outputFile.delete()) {
