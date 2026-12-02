@@ -36,4 +36,16 @@ public class ExampleUnitTest {
         assertEquals(original.isTranscriptionExpanded, snapshot.isTranscriptionExpanded);
         assertEquals(original.timestamp, snapshot.timestamp);
     }
+
+    @Test
+    public void htmlTagPattern_detectsRealHtmlTagsAndIgnoresMathComparisons() {
+        java.util.regex.Pattern htmlTagPattern = java.util.regex.Pattern.compile("<[a-zA-Z/][^>]*>");
+
+        assertTrue("Should detect standard paragraph tag", htmlTagPattern.matcher("<p>Hello</p>").find());
+        assertTrue("Should detect line break tag", htmlTagPattern.matcher("Line 1<br/>Line 2").find());
+        assertTrue("Should detect bold tag", htmlTagPattern.matcher("<b>Bold Text</b>").find());
+
+        assertFalse("Should ignore math comparison 5 < 10 and 20 > 15", htmlTagPattern.matcher("5 < 10 and 20 > 15").find());
+        assertFalse("Should ignore raw text with single angle bracket x < y", htmlTagPattern.matcher("x < y").find());
+    }
 }

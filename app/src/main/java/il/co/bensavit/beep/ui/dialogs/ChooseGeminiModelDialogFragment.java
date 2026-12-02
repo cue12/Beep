@@ -24,7 +24,17 @@ import il.co.bensavit.beep.R;
 
 public class ChooseGeminiModelDialogFragment extends DialogFragment {
 
+    public static final String KEY_REQUEST_KEY = "request_key";
+    private static final String DEFAULT_REQUEST_KEY = "ChooseGeminiModelResult";
     private static final String KEY_SELECTED_MODEL = "selected_model";
+
+    public static ChooseGeminiModelDialogFragment newInstance(String requestKey) {
+        ChooseGeminiModelDialogFragment fragment = new ChooseGeminiModelDialogFragment();
+        Bundle args = new Bundle();
+        args.putString(KEY_REQUEST_KEY, requestKey);
+        fragment.setArguments(args);
+        return fragment;
+    }
 
     private MainViewModel viewModel;
     private ArrayAdapter<String> adapter;
@@ -97,12 +107,19 @@ public class ChooseGeminiModelDialogFragment extends DialogFragment {
             viewModel.fetchGeminiModels();
         }
 
+        String requestKey = (getArguments() != null) 
+                ? getArguments().getString(KEY_REQUEST_KEY, DEFAULT_REQUEST_KEY) 
+                : DEFAULT_REQUEST_KEY;
+
         return new MaterialAlertDialogBuilder(requireContext())
                 .setTitle(R.string.dialog_choose_gemini_model_title)
                 .setView(view)
                 .setPositiveButton(R.string.dialog_gemini_config_save, (dialog, which) -> {
                     if (selectedModel != null && !selectedModel.isEmpty()) {
                         viewModel.setGeminiModel(selectedModel);
+                        Bundle result = new Bundle();
+                        result.putString("selected_model", selectedModel);
+                        getParentFragmentManager().setFragmentResult(requestKey, result);
                     }
                 })
                 .setNegativeButton(R.string.button_cancel, null)

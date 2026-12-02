@@ -230,6 +230,23 @@ public class MainViewModel extends AndroidViewModel implements TaskStateListener
         removeTaskViewModel(taskKey);
     }
 
+    public synchronized void resendTask(TaskEntry taskEntry, String modelName, boolean useGemini) {
+        if (taskEntry == null) return;
+        String taskKey = taskEntry.taskKey;
+        TranscriptionTaskViewModel vm = getOrCreateTaskViewModel(taskKey);
+        vm.initTask(taskKey, this);
+        vm.stopTranscription();
+
+        taskRepository.updateTaskResult(taskKey, TaskStatus.RUNNING, null, modelName, 0);
+        if (modelName != null && !modelName.isEmpty()) {
+            taskRepository.updateTaskModelName(taskKey, modelName);
+        }
+
+        String selectedLang = language.getValue();
+        String lang = (selectedLang != null) ? selectedLang : "auto";
+        vm.runTranscription(taskEntry.file, lang, useGemini);
+    }
+
     public synchronized void updateTaskEntryFile(String taskKey, File newFile) {
         taskRepository.updateTaskFile(taskKey, newFile);
     }

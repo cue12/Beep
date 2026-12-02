@@ -125,6 +125,11 @@ Responsible for handling user interactions, rendering system state, managing the
     * `GeminiConfigDialogFragment`: Gemini API key entry and model configuration interface.
     * `DownloadProgressDialogFragment`: Progress modal observing `MainViewModel.downloadProgress` (0-100%) and rendering a `LinearProgressIndicator` with download cancellation controls.
     * `DriveWebDownloadDialogFragment`: Embedded JavaScript- and cookie-enabled `WebView` modal used for resolving Google Drive anti-virus warning pages. Captures HTTP session cookies (`CookieManager`) and dispatches direct download links to `MainViewModel.onDriveUrlResolved()`.
+    * `Task Options Dialog (showTaskOptionsDialog)`: Contextual options dialog presented when long-pressing a task card in a final state (`SUCCEEDED`, `FAILED`, `CANCELLED`). Offers:
+      * **Translate / Share for Translation**: Shares transcription text with installed translation apps (Google Translate, DeepL, Microsoft Translator, etc.) or system share chooser.
+      * **Resend / Recover Task**: Re-enqueues transcription for the audio file with option to switch models or retry execution.
+      * **Rename File**: Renames the task's source audio file.
+      * **Remove Task**: Removes the task entry from memory and `TaskRepository`.
   * **Visual Customizations**: Custom animated drawables (`ShimmerDrawable`, `BackdropDrawable`, `BackgroundAnimator`).
 
 ---

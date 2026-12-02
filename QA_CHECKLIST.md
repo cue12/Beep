@@ -162,15 +162,27 @@ This document contains the standard end-to-end manual QA test scenarios for veri
   - **Steps:** Long-press directly on the **transcription text** within a task card.
   - **Expected Result:** Text is copied to device clipboard. A "Copied to clipboard" Snackbar appears.
 
-- [ ] **TC-CRD-02: Delete Individual Card Gesture**
-  - **Steps:** Long-press on the **card background** (outside the transcription text).
-  - **Expected Result:** The individual task card is removed from the screen with a smooth transition.
+- [ ] **TC-CRD-02: Finished Card Long-Press Task Options**
+  - **Steps:** Long-press on a task card that has reached its final state (`SUCCEEDED`, `FAILED`, `CANCELLED`).
+  - **Expected Result:** A Task Options dialog opens with options: "Translate / Share for Translation", "Resend / Recover Task", "Rename Audio File", and "Remove Task".
 
-- [ ] **TC-CRD-03: Task Sorting (Newest vs Oldest)**
+- [ ] **TC-CRD-03: Translate Option**
+  - **Steps:** Select "Translate / Share for Translation" from the Task Options dialog.
+  - **Expected Result:** Clean transcription text is shared directly to an installed translation app (Google Translate, DeepL, Microsoft Translator, etc.) or system share chooser.
+
+- [ ] **TC-CRD-04: Resend / Recover Task Option**
+  - **Steps:** Select "Resend / Recover Task" -> Choose "Resend (Current Model)" or "Choose Model & Resend".
+  - **Expected Result:** Task status resets to `RUNNING`, previous results clear, and a new transcription job is enqueued in `WorkManager`.
+
+- [ ] **TC-CRD-05: Running Task Long-Press**
+  - **Steps:** Long-press a card while transcription is currently `RUNNING`.
+  - **Expected Result:** "Cancel & Remove Task?" dialog appears to confirm canceling ongoing transcription.
+
+- [ ] **TC-CRD-06: Task Sorting (Newest vs Oldest)**
   - **Steps:** Add multiple transcription cards -> Tap **Sort Tasks** button.
   - **Expected Result:** Task list toggles between Newest First and Oldest First ordering, with confirmation Snackbar ("Newest first" / "Oldest first").
 
-- [ ] **TC-CRD-04: Clear All Tasks**
+- [ ] **TC-CRD-07: Clear All Tasks**
   - **Steps:** Tap the **Clear** button -> Confirm the "Clear Tasks" dialog.
   - **Expected Result:** Confirmation dialog appears; upon confirmation, all task cards are removed from the screen container.
 

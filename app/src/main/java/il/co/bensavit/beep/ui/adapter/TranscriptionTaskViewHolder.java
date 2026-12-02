@@ -192,25 +192,19 @@ public class TranscriptionTaskViewHolder extends RecyclerView.ViewHolder {
         }
 
         itemView.setOnLongClickListener(v -> {
-            boolean isRunning = Boolean.TRUE.equals(taskViewModel.isProgressVisible.getValue());
-            int titleRes = isRunning ? R.string.dialog_cancel_and_remove_task_title : R.string.dialog_remove_task_title;
-            int messageRes = isRunning ? R.string.dialog_cancel_and_remove_task_message : R.string.dialog_remove_task_message;
-
-            MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(context)
-                    .setTitle(titleRes)
-                    .setMessage(context.getString(messageRes, taskEntry.file.getName()))
-                    .setPositiveButton(R.string.remove, (dialog, which) -> {
-                        actionListener.onTaskRemoveRequested(taskEntry, taskViewModel);
-                    });
-
-            if (!TranscriptionTaskViewModel.isAnyTranscriptionRunning()) {
-                builder.setNeutralButton(R.string.rename, (dialog, which) -> {
-                    actionListener.onFileRenameRequested(taskEntry);
-                });
+            boolean isRunning = taskEntry.status == TaskStatus.RUNNING || Boolean.TRUE.equals(taskViewModel.isProgressVisible.getValue());
+            if (isRunning) {
+                new MaterialAlertDialogBuilder(context)
+                        .setTitle(R.string.dialog_cancel_and_remove_task_title)
+                        .setMessage(context.getString(R.string.dialog_cancel_and_remove_task_message, taskEntry.file.getName()))
+                        .setPositiveButton(R.string.remove, (dialog, which) -> {
+                            actionListener.onTaskRemoveRequested(taskEntry, taskViewModel);
+                        })
+                        .setNegativeButton(R.string.button_cancel, null)
+                        .show();
+            } else {
+                actionListener.onTaskOptionsRequested(taskEntry, taskViewModel);
             }
-
-            builder.setNegativeButton(R.string.button_cancel, null)
-                    .show();
             return true;
         });
 

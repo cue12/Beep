@@ -24,11 +24,15 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.snackbar.Snackbar;
 import uk.co.samuelwall.materialtaptargetprompt.MaterialTapTargetSequence;
 
+import org.json.JSONException;
+import org.json.JSONObject;
+
 import java.io.File;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
+import java.util.regex.Pattern;
 
 import il.co.bensavit.beep.data.TaskEntry;
 import il.co.bensavit.beep.databinding.ActivityMainBinding;
@@ -62,6 +66,7 @@ public class MainActivity extends AppCompatActivity {
     private MaterialTapTargetSequence activeTutorialSequence;
 
     private static final String TAG = "MainActivity";
+    private static final Pattern HTML_TAG_PATTERN = Pattern.compile("<[a-zA-Z/][^>]*>");
 
     private final ActivityResultLauncher<String> requestPermissionLauncher =
             registerForActivityResult(new ActivityResultContracts.RequestPermission(), isGranted -> {
@@ -192,16 +197,14 @@ public class MainActivity extends AppCompatActivity {
         binding.recyclerViewTasks.setLayoutManager(new LinearLayoutManager(this));
         taskAdapter = new TranscriptionTaskAdapter(this, viewModel, new TaskActionListener() {
             @Override
-            public void onTaskRemoveRequested(TaskEntry taskEntry, TranscriptionTaskViewModel taskViewModel) {
-                taskViewModel.stopTranscription();
-                viewModel.removeTaskEntry(taskEntry.taskKey);
+            public void onTaskOptionsRequested(TaskEntry taskEntry, TranscriptionTaskViewModel taskViewModel) {
+                showTaskOptionsDialog(taskEntry, taskViewModel);
             }
 
             @Override
-            public void onFileRenameRequested(TaskEntry taskEntry) {
-                FileUtils.showRenameDialog(MainActivity.this, taskEntry.file, newFile -> {
-                    viewModel.updateTaskEntryFile(taskEntry.taskKey, newFile);
-                });
+            public void onTaskRemoveRequested(TaskEntry taskEntry, TranscriptionTaskViewModel taskViewModel) {
+                taskViewModel.stopTranscription();
+                viewModel.removeTaskEntry(taskEntry.taskKey);
             }
 
             @Override
@@ -630,6 +633,10 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void onDownloadModelClick(View view) {
+        onDownloadModelClick(view, null);
+    }
+
+    private void onDownloadModelClick(View view, Runnable onModelLoaded) {
         ModelPickerAndDownloader.show(this, viewModel, view, new ModelPickerAndDownloader.OnModelLoadingListener() {
             @Override
             public void onLoadingStarted() {
@@ -640,6 +647,9 @@ public class MainActivity extends AppCompatActivity {
             public void onLoadingFinished() {
                 if (view != null) view.setEnabled(true);
                 updateModelSubtitle();
+                if (onModelLoaded != null) {
+                    onModelLoaded.run();
+                }
             }
 
             @Override
@@ -863,6 +873,122 @@ public class MainActivity extends AppCompatActivity {
             return false;
         });
         popup.show();
+    }
+
+    private void showTaskOptionsDialog(TaskEntry taskEntry, TranscriptionTaskViewModel taskViewModel) {
+        if (taskEntry == null) return;
+        String[] options = new String[]{
+                getString(R.string.option_translate),
+                getString(R.string.option_resend_task),
+                getString(R.string.option_rename_file),
+                getString(R.string.option_remove_task)
+        };
+
+        new MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.dialog_task_options_title)
+                .setItems(options, (dialog, which) -> {
+                    if (which == 0) {
+                        shareTextForTranslation(taskEntry);
+                    } else if (which == 1) {
+                        showResendTaskDialog(taskEntry, taskViewModel);
+                    } else if (which == 2) {
+                        FileUtils.showRenameDialog(MainActivity.this, taskEntry.file, newFile -> {
+                            viewModel.updateTaskEntryFile(taskEntry.taskKey, newFile);
+                        });
+                    } else if (which == 3) {
+                        taskViewModel.stopTranscription();
+                        viewModel.removeTaskEntry(taskEntry.taskKey);
+                    }
+                })
+                .setNegativeButton(R.string.button_cancel, null)
+                .show();
+    }
+
+    private void shareTextForTranslation(TaskEntry taskEntry) {
+        if (taskEntry == null || taskEntry.resultText == null || taskEntry.resultText.trim().isEmpty()) {
+            return;
+        }
+
+        String rawText = taskEntry.resultText;
+        String cleanText = rawText;
+        try {
+            JSONObject json = new JSONObject(rawText);
+            if (json.has("Transcription") && !json.optString("Transcription").trim().isEmpty()) {
+                cleanText = json.optString("Transcription").trim();
+            } else if (json.has("Summary") && !json.optString("Summary").trim().isEmpty()) {
+                cleanText = json.optString("Summary").trim();
+            }
+        } catch (JSONException ignored) {}
+
+        if (cleanText.contains("<") && HTML_TAG_PATTERN.matcher(cleanText).find()) {
+            cleanText = HtmlCompat.fromHtml(cleanText, HtmlCompat.FROM_HTML_MODE_LEGACY).toString().trim();
+        }
+
+        Intent sendIntent = new Intent(Intent.ACTION_SEND);
+        sendIntent.setType("text/plain");
+        sendIntent.putExtra(Intent.EXTRA_TEXT, cleanText);
+
+        List<android.content.pm.ResolveInfo> matches = getPackageManager().queryIntentActivities(sendIntent, 0);
+        String targetPackage = null;
+        for (android.content.pm.ResolveInfo info : matches) {
+            if (info.activityInfo != null && info.activityInfo.packageName != null) {
+                String pkg = info.activityInfo.packageName.toLowerCase();
+                if (pkg.contains("translate") || pkg.contains("deepl") || pkg.contains("translator")) {
+                    targetPackage = info.activityInfo.packageName;
+                    break;
+                }
+            }
+        }
+
+        if (targetPackage != null) {
+            sendIntent.setPackage(targetPackage);
+            try {
+                startActivity(sendIntent);
+            } catch (Exception e) {
+                sendIntent.setPackage(null);
+                Intent chooserIntent = Intent.createChooser(sendIntent, getString(R.string.option_translate));
+                startActivity(chooserIntent);
+            }
+        } else {
+            showSnackbar(getString(R.string.no_translation_app));
+            Intent chooserIntent = Intent.createChooser(sendIntent, getString(R.string.option_translate));
+            startActivity(chooserIntent);
+        }
+    }
+
+    private void showResendTaskDialog(TaskEntry taskEntry, TranscriptionTaskViewModel taskViewModel) {
+        if (taskEntry == null) return;
+        new MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.dialog_resend_title)
+                .setMessage(getString(R.string.dialog_resend_message, taskEntry.file.getName()))
+                .setPositiveButton(R.string.button_resend_current, (dialog, which) -> {
+                    boolean isGemini = Boolean.TRUE.equals(viewModel.isGeminiSelected.getValue());
+                    String currentModel = isGemini ? viewModel.getGeminiModelName() : viewModel.currentModelName.getValue();
+                    if (!isGemini && isModelMissing()) {
+                        return;
+                    }
+                    viewModel.resendTask(taskEntry, currentModel, isGemini);
+                })
+                .setNeutralButton(R.string.button_choose_model, (dialog, which) -> {
+                    boolean isGemini = Boolean.TRUE.equals(viewModel.isGeminiSelected.getValue());
+                    if (isGemini) {
+                        String resendRequestKey = "ChooseGeminiModelResult_resend_" + taskEntry.taskKey;
+                        getSupportFragmentManager().setFragmentResultListener(resendRequestKey, MainActivity.this, (requestKey, bundle) -> {
+                            getSupportFragmentManager().clearFragmentResultListener(resendRequestKey);
+                            String selectedModel = bundle.getString("selected_model", viewModel.getGeminiModelName());
+                            viewModel.resendTask(taskEntry, selectedModel, true);
+                        });
+                        ChooseGeminiModelDialogFragment.newInstance(resendRequestKey).show(getSupportFragmentManager(), "ChooseGeminiModel");
+                        showSnackbar(getString(R.string.action_choose_gemini_model));
+                    } else {
+                        onDownloadModelClick(null, () -> {
+                            String selectedModel = viewModel.currentModelName.getValue();
+                            viewModel.resendTask(taskEntry, selectedModel, false);
+                        });
+                    }
+                })
+                .setNegativeButton(R.string.button_cancel, null)
+                .show();
     }
 
     private void setupTaskContainerGesture() {

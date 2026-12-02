@@ -29,6 +29,14 @@
       android:name="android.hardware.vibrator"
       android:required="false" />
 
+  <!-- Package visibility queries for translation apps (Android 11+ / API 30+) -->
+  <queries>
+    <intent>
+      <action android:name="android.intent.action.SEND" />
+      <data android:mimeType="text/plain" />
+    </intent>
+  </queries>
+
   <application
       android:name=".app.App"
       android:allowBackup="true"
