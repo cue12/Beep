@@ -11,13 +11,14 @@ import androidx.annotation.NonNull;
 import androidx.core.app.NotificationCompat;
 import androidx.work.Data;
 import androidx.work.ForegroundInfo;
-import androidx.work.ListenableWorker;
+import androidx.work.Worker;
 import androidx.work.WorkerParameters;
 
 import com.google.common.util.concurrent.ListenableFuture;
-import com.google.common.util.concurrent.SettableFuture;
 
 import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -35,7 +36,7 @@ import il.co.bensavit.beep.utils.ModelUtils;
 import il.co.bensavit.beep.utils.StorageUtils;
 import il.co.bensavit.beep.utils.VibrationUtils;
 
-public class TranscriptionWorker extends ListenableWorker {
+public class TranscriptionWorker extends Worker {
     private static final String TAG = "TranscriptionWorker";
     private final int notificationId = getId().hashCode();
     private static final String CHANNEL_ID = "transcription_channel";
@@ -51,7 +52,19 @@ public class TranscriptionWorker extends ListenableWorker {
 
     private ScheduledExecutorService scheduler;
     private ScheduledFuture<?> timeoutTask;
-    private SettableFuture<Result> future;
+    private volatile CountDownLatch workLatch;
+
+    private static class TaskOutcome {
+        final TaskStatus status;
+        final String message;
+        final boolean isError;
+
+        TaskOutcome(TaskStatus status, String message, boolean isError) {
+            this.status = status;
+            this.message = message;
+            this.isError = isError;
+        }
+    }
 
     public TranscriptionWorker(@NonNull Context context, @NonNull WorkerParameters workerParams) {
         super(context, workerParams);
@@ -59,10 +72,8 @@ public class TranscriptionWorker extends ListenableWorker {
 
     @NonNull
     @Override
-    public ListenableFuture<ForegroundInfo> getForegroundInfoAsync() {
-        SettableFuture<ForegroundInfo> foregroundFuture = SettableFuture.create();
-        foregroundFuture.set(createForegroundInfo(getApplicationContext().getString(R.string.transcription_starting)));
-        return foregroundFuture;
+    public ForegroundInfo getForegroundInfo() {
+        return createForegroundInfo(getApplicationContext().getString(R.string.transcription_starting));
     }
 
     private void ensureNotificationChannel(@NonNull Context context) {
@@ -104,185 +115,213 @@ public class TranscriptionWorker extends ListenableWorker {
 
     @NonNull
     @Override
-    public ListenableFuture<Result> startWork() {
-        future = SettableFuture.create();
+    public Result doWork() {
+        final String taskKey = getInputData().getString(KEY_TASK_KEY);
+        final long startTime = System.currentTimeMillis();
+        final AtomicReference<String> actualModelSelected = new AtomicReference<>();
+        final AtomicReference<TaskOutcome> outcomeRef = new AtomicReference<>();
 
-        ((App) getApplicationContext()).getExecutorService().execute(() -> {
-            final String taskKey = getInputData().getString(KEY_TASK_KEY);
-            final long startTime = System.currentTimeMillis();
+        try {
             try {
-                try {
-                    ListenableFuture<Void> foregroundFuture = setForegroundAsync(createForegroundInfo(getApplicationContext().getString(R.string.transcription_starting)));
-                    foregroundFuture.addListener(() -> {
-                        try {
-                            foregroundFuture.get();
-                        } catch (Exception e) {
-                            Logger.w(TAG, "Failed to set foreground status: " + e.getMessage());
-                        }
-                    }, Runnable::run);
-                } catch (Exception e) {
-                    Logger.w(TAG, "Failed to set foreground status: " + e.getMessage());
-                }
-
-                final String filePath = getInputData().getString(KEY_FILE_PATH);
-                final String language = getInputData().getString(KEY_LANGUAGE);
-                final boolean useGemini = getInputData().getBoolean(KEY_USE_GEMINI, false);
-
-                if (filePath == null) {
-                    if (taskKey != null) {
-                        TaskRepository.getInstance(getApplicationContext()).updateTaskResult(taskKey, TaskStatus.FAILED, "File path is null", null, 0);
-                    }
-                    future.set(Result.failure(new Data.Builder().putString(KEY_ERROR, "File path is null").build()));
-                    return;
-                }
-
-                File file = new File(filePath);
-                final AtomicReference<String> actualModelSelected = new AtomicReference<>();
-
-                synchronized (this) {
-                    App app = (App) getApplicationContext();
-                    SettingsManager settingsManager = app.getSettingsManager();
-                    final int timeoutMinutes = settingsManager.getTranscriptionTimeoutMinutes();
-
-                    if (timeoutMinutes > 0) {
-                        scheduler = Executors.newSingleThreadScheduledExecutor();
-                        timeoutTask = scheduler.schedule(() -> {
-                            Logger.e(TAG, "Worker timed out after " + timeoutMinutes + " minutes");
-                            if (taskKey != null) {
-                                TaskRepository.getInstance(getApplicationContext()).updateTaskResult(taskKey, TaskStatus.FAILED, "Transcription timed out", actualModelSelected.get(), System.currentTimeMillis() - startTime);
-                            }
-                            future.set(Result.failure(new Data.Builder().putString(KEY_ERROR, "Transcription timed out").build()));
-                            WhisperService.INSTANCE.stopCurrentTranscription();
-                            shutdownScheduler();
-                        }, timeoutMinutes, TimeUnit.MINUTES);
-                    }
-                }
-
-                future.addListener(() -> {
-                    if (future.isCancelled()) {
-                        Logger.i(TAG, "Worker future cancelled, stopping transcription");
-                        stopSchedulerAndTranscription();
+                ListenableFuture<Void> foregroundFuture = setForegroundAsync(createForegroundInfo(getApplicationContext().getString(R.string.transcription_starting)));
+                foregroundFuture.addListener(() -> {
+                    try {
+                        foregroundFuture.get();
+                    } catch (Exception e) {
+                        Logger.w(TAG, "Failed to set foreground status: " + e.getMessage());
                     }
                 }, Runnable::run);
-
-                TranscriptionCallback callback = new TranscriptionCallback() {
-                    @Override
-                    public void onProgress(String message) {
-                        if (message != null && message.startsWith("MODEL_SELECTED:")) {
-                            actualModelSelected.set(message.substring("MODEL_SELECTED:".length()));
-                        }
-                        Data.Builder progressBuilder = new Data.Builder().putString(KEY_PROGRESS, message);
-                        String selectedModel = actualModelSelected.get();
-                        if (selectedModel != null && !selectedModel.isEmpty()) {
-                            progressBuilder.putString(KEY_MODEL_NAME, selectedModel);
-                        }
-                        try {
-                            setProgressAsync(progressBuilder.build());
-                            Context context = getApplicationContext();
-                            NotificationManager notificationManager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
-                            if (notificationManager != null) {
-                                String notificationText = message;
-                                if (message != null && message.startsWith("MODEL_SELECTED:")) {
-                                    String modelId = message.substring("MODEL_SELECTED:".length());
-                                    notificationText = context.getString(R.string.model_subtitle, ModelUtils.formatModelDisplayName(context, modelId));
-                                }
-                                Notification notification = new NotificationCompat.Builder(context, CHANNEL_ID)
-                                        .setContentTitle(context.getString(R.string.app_name) + " Transcription")
-                                        .setContentText(notificationText)
-                                        .setSmallIcon(R.mipmap.ic_launcher)
-                                        .setOngoing(true)
-                                        .setPriority(NotificationCompat.PRIORITY_LOW)
-                                        .build();
-                                notificationManager.notify(notificationId, notification);
-                            }
-                        } catch (Exception e) {
-                            // Ignore notification update error if worker is finishing or stopped
-                        }
-                    }
-
-                    @Override
-                    public void onSuccess(String result) {
-                        stopScheduler();
-                        long elapsedTimeMs = System.currentTimeMillis() - startTime;
-                        String selectedModel = actualModelSelected.get();
-                        if (taskKey != null) {
-                            TaskRepository.getInstance(getApplicationContext()).updateTaskResult(taskKey, TaskStatus.SUCCEEDED, result, selectedModel, elapsedTimeMs);
-                        }
-
-                        String dataResult = null;
-                        if (result != null) {
-                            byte[] bytes = result.getBytes(java.nio.charset.StandardCharsets.UTF_8);
-                            if (bytes.length <= 8000) {
-                                dataResult = result;
-                            }
-                        }
-                        Data.Builder outputBuilder = new Data.Builder();
-                        if (dataResult != null) {
-                            outputBuilder.putString(KEY_RESULT, dataResult);
-                        }
-                        if (selectedModel != null && !selectedModel.isEmpty()) {
-                            outputBuilder.putString(KEY_MODEL_NAME, selectedModel);
-                        }
-                        VibrationUtils.vibrateCompletion(getApplicationContext());
-                        future.set(Result.success(outputBuilder.build()));
-                    }
-
-                    @Override
-                    public void onError(String error) {
-                        stopSchedulerAndTranscription();
-                        long elapsedTimeMs = System.currentTimeMillis() - startTime;
-                        String selectedModel = actualModelSelected.get();
-                        String errorMsg = error;
-                        if (errorMsg != null && (errorMsg.contains("OutOfMemory") || errorMsg.contains("alloc"))) {
-                            errorMsg = "OUT_OF_MEMORY";
-                        }
-                        String finalError = errorMsg != null ? errorMsg : "Unknown error";
-                        if (taskKey != null) {
-                            TaskRepository.getInstance(getApplicationContext()).updateTaskResult(taskKey, TaskStatus.FAILED, finalError, selectedModel, elapsedTimeMs);
-                        }
-
-                        future.set(Result.failure(new Data.Builder().putString(KEY_ERROR, finalError).build()));
-                    }
-                };
-
-                if (useGemini) {
-                    App app = (App) getApplicationContext();
-                    SettingsManager settingsManager = app.getSettingsManager();
-                    String apiKey = settingsManager.getGeminiApiKey();
-                    String modelName = settingsManager.getGeminiModelName();
-                    GeminiService.INSTANCE.transcribeWithGemini(file, apiKey, modelName, callback, getApplicationContext());
-                } else {
-                    if (!LocalWhisper.INSTANCE.isInitialized()) {
-                        try {
-                            callback.onProgress(getApplicationContext().getString(R.string.please_wait_model_loading));
-                            App app = (App) getApplicationContext();
-                            SettingsManager settingsManager = app.getSettingsManager();
-                            String modelName = settingsManager.getModelName();
-                            LocalWhisper.INSTANCE.setModelPath(StorageUtils.MODELS_DIR + "/" + modelName);
-                            LocalWhisper.INSTANCE.init(getApplicationContext());
-                        } catch (Throwable e) {
-                            Logger.e(TAG, "Initialization failed", e);
-                            stopSchedulerAndTranscription();
-                            if (taskKey != null) {
-                                TaskRepository.getInstance(getApplicationContext()).updateTaskResult(taskKey, TaskStatus.FAILED, "Initialization failed: " + e.getMessage(), null, System.currentTimeMillis() - startTime);
-                            }
-                            future.set(Result.failure(new Data.Builder().putString(KEY_ERROR, "Initialization failed: " + e.getMessage()).build()));
-                            return;
-                        }
-                    }
-                    WhisperService.INSTANCE.transcribeSample(file, language, callback, getApplicationContext());
-                }
-            } catch (Throwable t) {
-                Logger.e(TAG, "Unexpected error in startWork background thread", t);
-                stopSchedulerAndTranscription();
-                if (taskKey != null) {
-                    TaskRepository.getInstance(getApplicationContext()).updateTaskResult(taskKey, TaskStatus.FAILED, "Error: " + t.getMessage(), null, System.currentTimeMillis() - startTime);
-                }
-                future.set(Result.failure(new Data.Builder().putString(KEY_ERROR, "Error: " + t.getMessage()).build()));
+            } catch (Exception e) {
+                Logger.w(TAG, "Failed to set foreground status: " + e.getMessage());
             }
-        });
 
-        return future;
+            final String filePath = getInputData().getString(KEY_FILE_PATH);
+            final String language = getInputData().getString(KEY_LANGUAGE);
+            final boolean useGemini = getInputData().getBoolean(KEY_USE_GEMINI, false);
+
+            if (filePath == null) {
+                return finalizeWork(taskKey, startTime, new TaskOutcome(TaskStatus.FAILED, "File path is null", true), null);
+            }
+
+            File file = new File(filePath);
+            workLatch = new CountDownLatch(1);
+            if (isStopped()) {
+                return finalizeWork(taskKey, startTime, new TaskOutcome(TaskStatus.FAILED, "Transcription cancelled", true), actualModelSelected.get());
+            }
+
+            synchronized (this) {
+                App app = (App) getApplicationContext();
+                SettingsManager settingsManager = app.getSettingsManager();
+                final int timeoutMinutes = settingsManager.getTranscriptionTimeoutMinutes();
+
+                if (timeoutMinutes > 0) {
+                    scheduler = Executors.newSingleThreadScheduledExecutor();
+                    timeoutTask = scheduler.schedule(() -> {
+                        Logger.e(TAG, "Worker timed out after " + timeoutMinutes + " minutes");
+                        outcomeRef.compareAndSet(null, new TaskOutcome(TaskStatus.FAILED, "Transcription timed out", true));
+                        WhisperService.INSTANCE.stopCurrentTranscription();
+                        shutdownScheduler();
+                        if (workLatch != null) {
+                            workLatch.countDown();
+                        }
+                    }, timeoutMinutes, TimeUnit.MINUTES);
+                }
+            }
+
+            TranscriptionCallback callback = new TranscriptionCallback() {
+                @Override
+                public void onProgress(String message) {
+                    if (message != null && message.startsWith("MODEL_SELECTED:")) {
+                        actualModelSelected.set(message.substring("MODEL_SELECTED:".length()));
+                    }
+                    Data.Builder progressBuilder = new Data.Builder().putString(KEY_PROGRESS, message);
+                    String selectedModel = actualModelSelected.get();
+                    if (selectedModel != null && !selectedModel.isEmpty()) {
+                        progressBuilder.putString(KEY_MODEL_NAME, selectedModel);
+                    }
+                    try {
+                        setProgressAsync(progressBuilder.build());
+                        Context context = getApplicationContext();
+                        NotificationManager notificationManager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+                        if (notificationManager != null) {
+                            String notificationText = message;
+                            if (message != null && message.startsWith("MODEL_SELECTED:")) {
+                                String modelId = message.substring("MODEL_SELECTED:".length());
+                                notificationText = context.getString(R.string.model_subtitle, ModelUtils.formatModelDisplayName(context, modelId));
+                            }
+                            Notification notification = new NotificationCompat.Builder(context, CHANNEL_ID)
+                                    .setContentTitle(context.getString(R.string.app_name) + " Transcription")
+                                    .setContentText(notificationText)
+                                    .setSmallIcon(R.mipmap.ic_launcher)
+                                    .setOngoing(true)
+                                    .setPriority(NotificationCompat.PRIORITY_LOW)
+                                    .build();
+                            notificationManager.notify(notificationId, notification);
+                        }
+                    } catch (Exception e) {
+                        // Ignore notification update error if worker is finishing or stopped
+                    }
+                }
+
+                @Override
+                public void onSuccess(String result) {
+                    outcomeRef.compareAndSet(null, new TaskOutcome(TaskStatus.SUCCEEDED, result, false));
+                    if (workLatch != null) {
+                        workLatch.countDown();
+                    }
+                }
+
+                @Override
+                public void onError(String error) {
+                    outcomeRef.compareAndSet(null, new TaskOutcome(TaskStatus.FAILED, error, true));
+                    if (workLatch != null) {
+                        workLatch.countDown();
+                    }
+                }
+            };
+
+            if (useGemini) {
+                App app = (App) getApplicationContext();
+                SettingsManager settingsManager = app.getSettingsManager();
+                String apiKey = settingsManager.getGeminiApiKey();
+                String modelName = settingsManager.getGeminiModelName();
+                GeminiService.INSTANCE.transcribeWithGemini(file, apiKey, modelName, callback, getApplicationContext());
+            } else {
+                if (!LocalWhisper.INSTANCE.isInitialized()) {
+                    try {
+                        callback.onProgress(getApplicationContext().getString(R.string.please_wait_model_loading));
+                        App app = (App) getApplicationContext();
+                        SettingsManager settingsManager = app.getSettingsManager();
+                        String modelName = settingsManager.getModelName();
+                        LocalWhisper.INSTANCE.setModelPath(StorageUtils.MODELS_DIR + "/" + modelName);
+                        LocalWhisper.INSTANCE.init(getApplicationContext());
+                    } catch (Throwable e) {
+                        Logger.e(TAG, "Initialization failed", e);
+                        return finalizeWork(taskKey, startTime, new TaskOutcome(TaskStatus.FAILED, "Initialization failed: " + e.getMessage(), true), actualModelSelected.get());
+                    }
+                }
+                WhisperService.INSTANCE.transcribeSample(file, language, callback, getApplicationContext());
+            }
+
+            try {
+                workLatch.await();
+            } catch (InterruptedException ie) {
+                Logger.i(TAG, "Worker interrupted, stopping transcription: " + ie.getMessage());
+                return finalizeWork(taskKey, startTime, new TaskOutcome(TaskStatus.FAILED, "Interrupted", true), actualModelSelected.get());
+            }
+
+            TaskOutcome outcome = outcomeRef.get();
+            if (outcome == null) {
+                outcome = new TaskOutcome(TaskStatus.FAILED, isStopped() ? "Transcription cancelled" : "Unknown error", true);
+            }
+            return finalizeWork(taskKey, startTime, outcome, actualModelSelected.get());
+
+        } catch (Throwable t) {
+            Logger.e(TAG, "Unexpected error in doWork background thread", t);
+            return finalizeWork(taskKey, startTime, new TaskOutcome(TaskStatus.FAILED, "Error: " + t.getMessage(), true), actualModelSelected.get());
+        }
+    }
+
+    private Result finalizeWork(String taskKey, long startTime, TaskOutcome outcome, String selectedModel) {
+        try {
+            NotificationManager notificationManager = (NotificationManager) getApplicationContext().getSystemService(Context.NOTIFICATION_SERVICE);
+            if (notificationManager != null) {
+                notificationManager.cancel(notificationId);
+            }
+        } catch (Exception e) {
+            Logger.w(TAG, "Failed to cancel notification: " + e.getMessage());
+        }
+
+        stopScheduler();
+        long elapsedTimeMs = System.currentTimeMillis() - startTime;
+        String finalOutputText = outcome.message;
+
+        if (outcome.isError) {
+            stopSchedulerAndTranscription();
+            if (finalOutputText != null && (finalOutputText.contains("OutOfMemory") || finalOutputText.contains("alloc"))) {
+                finalOutputText = "OUT_OF_MEMORY";
+            }
+            if (finalOutputText == null) {
+                finalOutputText = "Unknown error";
+            }
+        }
+
+        if (taskKey != null) {
+            try {
+                TaskRepository.getInstance(getApplicationContext()).updateTaskResult(
+                        taskKey,
+                        outcome.status,
+                        finalOutputText,
+                        selectedModel,
+                        elapsedTimeMs
+                );
+            } catch (Exception e) {
+                Logger.e(TAG, "Failed to update task repository result", e);
+            }
+        }
+
+        Data.Builder outputBuilder = new Data.Builder();
+        if (selectedModel != null && !selectedModel.isEmpty()) {
+            outputBuilder.putString(KEY_MODEL_NAME, selectedModel);
+        }
+
+        if (!outcome.isError) {
+            VibrationUtils.vibrateCompletion(getApplicationContext());
+            if (finalOutputText != null && finalOutputText.getBytes(StandardCharsets.UTF_8).length <= 8000) {
+                outputBuilder.putString(KEY_RESULT, finalOutputText);
+            }
+            return Result.success(outputBuilder.build());
+        } else {
+            if (finalOutputText.getBytes(StandardCharsets.UTF_8).length > 8000) {
+                int limit = Math.min(finalOutputText.length(), 2000);
+                if (limit > 0 && Character.isHighSurrogate(finalOutputText.charAt(limit - 1))) {
+                    limit--;
+                }
+                finalOutputText = finalOutputText.substring(0, limit) + "... [Truncated]";
+            }
+            outputBuilder.putString(KEY_ERROR, finalOutputText);
+            return Result.failure(outputBuilder.build());
+        }
     }
 
     private synchronized void stopScheduler() {
@@ -310,8 +349,9 @@ public class TranscriptionWorker extends ListenableWorker {
         super.onStopped();
         Logger.i(TAG, "onStopped called, cancelling transcription");
         stopSchedulerAndTranscription();
-        if (future != null && !future.isDone()) {
-            future.cancel(true);
+        CountDownLatch latch = workLatch;
+        if (latch != null) {
+            latch.countDown();
         }
     }
 }
