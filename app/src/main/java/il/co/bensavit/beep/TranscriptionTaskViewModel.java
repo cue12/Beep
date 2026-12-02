@@ -22,7 +22,6 @@ import java.util.UUID;
 import il.co.bensavit.beep.data.TaskEntry;
 import il.co.bensavit.beep.data.TaskStatus;
 import il.co.bensavit.beep.services.TranscriptionWorker;
-import il.co.bensavit.beep.services.WhisperService;
 import il.co.bensavit.beep.utils.Logger;
 
 /**
@@ -34,7 +33,6 @@ public class TranscriptionTaskViewModel extends AndroidViewModel {
 
     private static final String TAG = "TranscriptionTaskVM";
 
-    private final WhisperService whisperService = WhisperService.INSTANCE;
     private final Handler mainHandler;
 
     private static final MutableLiveData<Boolean> _isTranscriptionRunning = new MutableLiveData<>(false);
@@ -264,8 +262,6 @@ public class TranscriptionTaskViewModel extends AndroidViewModel {
             Logger.i(TAG, "Stopping transcription task: " + mCurrentWorkId);
             WorkManager workManager = WorkManager.getInstance(getApplication());
             workManager.cancelWorkById(mCurrentWorkId);
-
-            whisperService.stopCurrentTranscription();
 
             if (mTaskStateListener != null && mTaskKey != null) {
                 long elapsedMs = mStartTime > 0 ? System.currentTimeMillis() - mStartTime : 0;

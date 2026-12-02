@@ -164,7 +164,7 @@ public class WhisperService {
     }
   }
 
-  public void transcribeSample(File sampleFile, String language, TranscriptionCallback callback, Context context) {
+  public String transcribeSample(File sampleFile, String language, TranscriptionCallback callback, Context context) {
     String requestId = startRequest();
     TranscriptionCallback wrappedCallback = new ActiveTrackingCallback(callback, requestId);
 
@@ -273,6 +273,7 @@ public class WhisperService {
       Logger.e(TAG, "transcribeSample: Failed to submit transcription task", t);
       getMainHandler().post(() -> wrappedCallback.onError(context.getString(R.string.error_transcription_failed)));
     }
+    return requestId;
   }
 
   public void checkModelAvailability(String modelId, String apiKey, TranscriptionCallback callback) {
@@ -283,8 +284,11 @@ public class WhisperService {
     GeminiService.INSTANCE.testApiKey(context, apiKey, onSuccess, onError);
   }
 
-  public void transcribeWithGemini(File sampleFile, String apiKey, String selectedModel, TranscriptionCallback callback, Context context) {
-    GeminiService.INSTANCE.transcribeWithGemini(sampleFile, apiKey, selectedModel, callback, context);
+  public String transcribeWithGemini(File sampleFile, String apiKey, String selectedModel, TranscriptionCallback callback, Context context) {
+    String requestId = startRequest();
+    TranscriptionCallback wrappedCallback = new ActiveTrackingCallback(callback, requestId);
+    GeminiService.INSTANCE.transcribeWithGemini(sampleFile, apiKey, selectedModel, wrappedCallback, context, requestId);
+    return requestId;
   }
 
   public void fetchGeminiModels(String apiKey, Consumer<List<String>> onSuccess, Consumer<String> onError) {
@@ -310,6 +314,13 @@ public class WhisperService {
     GeminiService.INSTANCE.release();
     if (unloadNativeModel) {
       LocalWhisper.INSTANCE.release();
+    }
+  }
+
+  public synchronized void cancelRequest(String requestId) {
+    if (requestId != null) {
+      cancelledRequestIds.add(requestId);
+      GeminiService.INSTANCE.cancelRequest(requestId);
     }
   }
 

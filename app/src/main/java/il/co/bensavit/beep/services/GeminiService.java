@@ -32,6 +32,7 @@ import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Scanner;
 import java.util.Set;
 import java.util.UUID;
@@ -49,9 +50,30 @@ public class GeminiService {
   private static final String GEMINI_MODEL_PREFIX = "models/";
 
   private final Handler mainHandler = HandlerCompat.createAsync(Looper.getMainLooper());
-  private final Set<ListenableFuture<GenerateContentResponse>> activeGeminiFutures = Collections.newSetFromMap(new ConcurrentHashMap<>());
+  private final Map<String, Set<ListenableFuture<GenerateContentResponse>>> requestFuturesMap = new ConcurrentHashMap<>();
   private final Set<String> activeRequestIds = Collections.newSetFromMap(new ConcurrentHashMap<>());
   private final Set<String> cancelledRequestIds = Collections.newSetFromMap(new ConcurrentHashMap<>());
+
+  private synchronized void trackFuture(String requestId, ListenableFuture<GenerateContentResponse> future) {
+    if (requestId == null || future == null) return;
+    if (isCancelled(requestId)) {
+      future.cancel(true);
+      return;
+    }
+    requestFuturesMap.compute(requestId, (k, existingSet) -> {
+      Set<ListenableFuture<GenerateContentResponse>> set = existingSet != null ? existingSet : Collections.newSetFromMap(new ConcurrentHashMap<>());
+      set.add(future);
+      return set;
+    });
+  }
+
+  private synchronized void untrackFuture(String requestId, ListenableFuture<?> future) {
+    if (requestId == null || future == null) return;
+    requestFuturesMap.computeIfPresent(requestId, (k, set) -> {
+      set.remove(future);
+      return set.isEmpty() ? null : set;
+    });
+  }
 
   private volatile String cachedApiKey = null;
   private volatile List<String> cachedGeminiModels = Collections.emptyList();
@@ -147,19 +169,20 @@ public class GeminiService {
   }
 
   public synchronized boolean isBusy() {
-    return !activeRequestIds.isEmpty() || !activeGeminiFutures.isEmpty();
+    return !activeRequestIds.isEmpty() || !requestFuturesMap.isEmpty();
   }
 
   public synchronized String startRequest() {
     String requestId = UUID.randomUUID().toString();
     activeRequestIds.add(requestId);
+    cancelledRequestIds.remove(requestId);
     return requestId;
   }
 
   public synchronized void finishRequest(String requestId) {
     if (requestId != null) {
       activeRequestIds.remove(requestId);
-      cancelledRequestIds.remove(requestId);
+      requestFuturesMap.remove(requestId);
     }
   }
 
@@ -170,19 +193,31 @@ public class GeminiService {
   public synchronized void cancelRequest(String requestId) {
     if (requestId != null) {
       cancelledRequestIds.add(requestId);
+      Set<ListenableFuture<GenerateContentResponse>> futures = requestFuturesMap.remove(requestId);
+      if (futures != null) {
+        for (ListenableFuture<GenerateContentResponse> future : futures) {
+          if (future != null) {
+            future.cancel(true);
+          }
+        }
+      }
     }
   }
 
   public synchronized void stopCurrentTranscription() {
     cancelledRequestIds.addAll(activeRequestIds);
-    if (!activeGeminiFutures.isEmpty()) {
-      Logger.i(TAG, "Cancelling active Gemini futures (" + activeGeminiFutures.size() + ")");
-      for (ListenableFuture<GenerateContentResponse> future : activeGeminiFutures) {
-        if (future != null) {
-          future.cancel(true);
+    if (!requestFuturesMap.isEmpty()) {
+      Logger.i(TAG, "Cancelling active Gemini futures for all requests");
+      for (Set<ListenableFuture<GenerateContentResponse>> futures : requestFuturesMap.values()) {
+        if (futures != null) {
+          for (ListenableFuture<GenerateContentResponse> future : futures) {
+            if (future != null) {
+              future.cancel(true);
+            }
+          }
         }
       }
-      activeGeminiFutures.clear();
+      requestFuturesMap.clear();
     }
   }
 
@@ -269,6 +304,12 @@ public class GeminiService {
   }
 
   public void transcribeWithGemini(File sampleFile, String apiKey, String selectedModel, TranscriptionCallback callback, Context context, String requestId) {
+    synchronized (this) {
+      if (requestId != null) {
+        activeRequestIds.add(requestId);
+        cancelledRequestIds.remove(requestId);
+      }
+    }
     TranscriptionCallback wrappedCallback = new ActiveTrackingCallback(callback, requestId);
 
     wrappedCallback.onProgress(context.getString(R.string.transcribing_with_gemini, sampleFile.getName()));
@@ -417,9 +458,9 @@ public class GeminiService {
         .build();
 
     ListenableFuture<GenerateContentResponse> future1 = chat.sendMessage(content1);
-    activeGeminiFutures.add(future1);
+    trackFuture(requestId, future1);
     if (isCancelled(requestId)) {
-      activeGeminiFutures.remove(future1);
+      untrackFuture(requestId, future1);
       future1.cancel(true);
       getMainHandler().post(() -> callback.onError(context.getString(R.string.transcription_cancelled)));
       return;
@@ -428,7 +469,7 @@ public class GeminiService {
     Futures.addCallback(future1, new FutureCallback<GenerateContentResponse>() {
       @Override
       public void onSuccess(GenerateContentResponse response1) {
-        activeGeminiFutures.remove(future1);
+        untrackFuture(requestId, future1);
         String transcriptionText;
         try {
           transcriptionText = response1.getText() != null ? response1.getText() : "";
@@ -496,9 +537,9 @@ public class GeminiService {
         .build();
 
     ListenableFuture<GenerateContentResponse> future2 = chat.sendMessage(content2);
-    activeGeminiFutures.add(future2);
+    trackFuture(requestId, future2);
     if (isCancelled(requestId)) {
-      activeGeminiFutures.remove(future2);
+      untrackFuture(requestId, future2);
       future2.cancel(true);
       getMainHandler().post(() -> callback.onError(context.getString(R.string.transcription_cancelled)));
       return;
@@ -507,7 +548,7 @@ public class GeminiService {
     Futures.addCallback(future2, new FutureCallback<GenerateContentResponse>() {
       @Override
       public void onSuccess(GenerateContentResponse response2) {
-        activeGeminiFutures.remove(future2);
+        untrackFuture(requestId, future2);
         if (isCancelled(requestId)) {
           callback.onError(context.getString(R.string.transcription_cancelled));
           return;
@@ -523,7 +564,7 @@ public class GeminiService {
 
       @Override
       public void onFailure(Throwable t) {
-        activeGeminiFutures.remove(future2);
+        untrackFuture(requestId, future2);
         if (isCancelled(requestId) || t instanceof CancellationException || (t != null && t.getCause() instanceof CancellationException)) {
           Logger.i(TAG, "Gemini summary generation was cancelled");
           callback.onError(context.getString(R.string.transcription_cancelled));
@@ -598,7 +639,7 @@ public class GeminiService {
   private void handleGeminiFailure(ListenableFuture<?> future, String modelId, Throwable t, String phase,
                                    List<String> priorityList, int index, File sampleFile, byte[] fileBytes, String apiKey,
                                    TranscriptionCallback callback, Context context, String requestId) {
-    activeGeminiFutures.remove(future);
+    untrackFuture(requestId, future);
     Logger.e(TAG, "Gemini " + phase + " failed for model " + modelId, t);
 
     if (isCancelled(requestId) || t instanceof CancellationException || (t != null && t.getCause() instanceof CancellationException)) {

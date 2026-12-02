@@ -19,10 +19,7 @@ import com.google.common.util.concurrent.ListenableFuture;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.ScheduledFuture;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import il.co.bensavit.beep.R;
@@ -34,6 +31,7 @@ import il.co.bensavit.beep.single.LocalWhisper;
 import il.co.bensavit.beep.utils.Logger;
 import il.co.bensavit.beep.utils.ModelUtils;
 import il.co.bensavit.beep.utils.StorageUtils;
+import il.co.bensavit.beep.utils.TaskTimeoutScheduler;
 import il.co.bensavit.beep.utils.VibrationUtils;
 
 public class TranscriptionWorker extends Worker {
@@ -50,9 +48,9 @@ public class TranscriptionWorker extends Worker {
     public static final String KEY_ERROR = "error_msg";
     public static final String KEY_MODEL_NAME = "model_name";
 
-    private ScheduledExecutorService scheduler;
-    private ScheduledFuture<?> timeoutTask;
+    private volatile String activeRequestId;
     private volatile CountDownLatch workLatch;
+    private final AtomicBoolean isCancelledRequested = new AtomicBoolean(false);
 
     private static class TaskOutcome {
         final TaskStatus status;
@@ -146,27 +144,13 @@ public class TranscriptionWorker extends Worker {
             File file = new File(filePath);
             workLatch = new CountDownLatch(1);
             if (isStopped()) {
+                cancelActiveRequest();
                 return finalizeWork(taskKey, startTime, new TaskOutcome(TaskStatus.FAILED, "Transcription cancelled", true), actualModelSelected.get());
             }
 
-            synchronized (this) {
-                App app = (App) getApplicationContext();
-                SettingsManager settingsManager = app.getSettingsManager();
-                final int timeoutMinutes = settingsManager.getTranscriptionTimeoutMinutes();
-
-                if (timeoutMinutes > 0) {
-                    scheduler = Executors.newSingleThreadScheduledExecutor();
-                    timeoutTask = scheduler.schedule(() -> {
-                        Logger.e(TAG, "Worker timed out after " + timeoutMinutes + " minutes");
-                        outcomeRef.compareAndSet(null, new TaskOutcome(TaskStatus.FAILED, "Transcription timed out", true));
-                        WhisperService.INSTANCE.stopCurrentTranscription();
-                        shutdownScheduler();
-                        if (workLatch != null) {
-                            workLatch.countDown();
-                        }
-                    }, timeoutMinutes, TimeUnit.MINUTES);
-                }
-            }
+            App app = (App) getApplicationContext();
+            SettingsManager settingsManager = app.getSettingsManager();
+            final int timeoutMinutes = settingsManager.getTranscriptionTimeoutMinutes();
 
             TranscriptionCallback callback = new TranscriptionCallback() {
                 @Override
@@ -205,59 +189,85 @@ public class TranscriptionWorker extends Worker {
 
                 @Override
                 public void onSuccess(String result) {
-                    outcomeRef.compareAndSet(null, new TaskOutcome(TaskStatus.SUCCEEDED, result, false));
-                    if (workLatch != null) {
-                        workLatch.countDown();
+                    try {
+                        outcomeRef.compareAndSet(null, new TaskOutcome(TaskStatus.SUCCEEDED, result, false));
+                    } finally {
+                        if (workLatch != null) {
+                            workLatch.countDown();
+                        }
                     }
                 }
 
                 @Override
                 public void onError(String error) {
-                    outcomeRef.compareAndSet(null, new TaskOutcome(TaskStatus.FAILED, error, true));
-                    if (workLatch != null) {
-                        workLatch.countDown();
+                    try {
+                        boolean cancelled = isCancelledRequested();
+                        TaskStatus status = cancelled ? TaskStatus.CANCELLED : TaskStatus.FAILED;
+                        outcomeRef.compareAndSet(null, new TaskOutcome(status, error, true));
+                    } finally {
+                        if (workLatch != null) {
+                            workLatch.countDown();
+                        }
                     }
                 }
             };
 
+            if (isCancelledRequested()) {
+                cancelActiveRequest();
+                return finalizeWork(taskKey, startTime, new TaskOutcome(TaskStatus.CANCELLED, "Transcription cancelled", true), actualModelSelected.get());
+            }
+
             if (useGemini) {
-                App app = (App) getApplicationContext();
-                SettingsManager settingsManager = app.getSettingsManager();
                 String apiKey = settingsManager.getGeminiApiKey();
                 String modelName = settingsManager.getGeminiModelName();
-                GeminiService.INSTANCE.transcribeWithGemini(file, apiKey, modelName, callback, getApplicationContext());
+                activeRequestId = WhisperService.INSTANCE.transcribeWithGemini(file, apiKey, modelName, callback, app);
             } else {
                 if (!LocalWhisper.INSTANCE.isInitialized()) {
                     try {
                         callback.onProgress(getApplicationContext().getString(R.string.please_wait_model_loading));
-                        App app = (App) getApplicationContext();
-                        SettingsManager settingsManager = app.getSettingsManager();
                         String modelName = settingsManager.getModelName();
                         LocalWhisper.INSTANCE.setModelPath(StorageUtils.MODELS_DIR + "/" + modelName);
-                        LocalWhisper.INSTANCE.init(getApplicationContext());
+                        LocalWhisper.INSTANCE.init(app);
                     } catch (Throwable e) {
                         Logger.e(TAG, "Initialization failed", e);
+                        cancelActiveRequest();
                         return finalizeWork(taskKey, startTime, new TaskOutcome(TaskStatus.FAILED, "Initialization failed: " + e.getMessage(), true), actualModelSelected.get());
                     }
                 }
-                WhisperService.INSTANCE.transcribeSample(file, language, callback, getApplicationContext());
+                activeRequestId = WhisperService.INSTANCE.transcribeSample(file, language, callback, app);
             }
 
-            try {
-                workLatch.await();
-            } catch (InterruptedException ie) {
-                Logger.i(TAG, "Worker interrupted, stopping transcription: " + ie.getMessage());
-                return finalizeWork(taskKey, startTime, new TaskOutcome(TaskStatus.FAILED, "Interrupted", true), actualModelSelected.get());
+            try (TaskTimeoutScheduler.TimeoutRegistration timeoutReg = TaskTimeoutScheduler.getInstance().scheduleTimeout(
+                    activeRequestId,
+                    timeoutMinutes,
+                    () -> {
+                        Logger.e(TAG, "Worker timed out after " + timeoutMinutes + " minutes");
+                        outcomeRef.compareAndSet(null, new TaskOutcome(TaskStatus.FAILED, "Transcription timed out", true));
+                        cancelActiveRequest();
+                        if (workLatch != null) {
+                            workLatch.countDown();
+                        }
+                    })) {
+
+                try {
+                    workLatch.await();
+                } catch (InterruptedException ie) {
+                    Logger.i(TAG, "Worker interrupted, stopping transcription: " + ie.getMessage());
+                    Thread.currentThread().interrupt();
+                    cancelActiveRequest();
+                    return finalizeWork(taskKey, startTime, new TaskOutcome(TaskStatus.FAILED, "Interrupted", true), actualModelSelected.get());
+                }
             }
 
             TaskOutcome outcome = outcomeRef.get();
             if (outcome == null) {
-                outcome = new TaskOutcome(TaskStatus.FAILED, isStopped() ? "Transcription cancelled" : "Unknown error", true);
+                outcome = new TaskOutcome(isCancelledRequested() ? TaskStatus.CANCELLED : TaskStatus.FAILED, isCancelledRequested() ? "Transcription cancelled" : "Unknown error", true);
             }
             return finalizeWork(taskKey, startTime, outcome, actualModelSelected.get());
 
         } catch (Throwable t) {
             Logger.e(TAG, "Unexpected error in doWork background thread", t);
+            cancelActiveRequest();
             return finalizeWork(taskKey, startTime, new TaskOutcome(TaskStatus.FAILED, "Error: " + t.getMessage(), true), actualModelSelected.get());
         }
     }
@@ -272,12 +282,11 @@ public class TranscriptionWorker extends Worker {
             Logger.w(TAG, "Failed to cancel notification: " + e.getMessage());
         }
 
-        stopScheduler();
         long elapsedTimeMs = System.currentTimeMillis() - startTime;
         String finalOutputText = outcome.message;
 
         if (outcome.isError) {
-            stopSchedulerAndTranscription();
+            cancelActiveRequest();
             if (finalOutputText != null && (finalOutputText.contains("OutOfMemory") || finalOutputText.contains("alloc"))) {
                 finalOutputText = "OUT_OF_MEMORY";
             }
@@ -288,9 +297,13 @@ public class TranscriptionWorker extends Worker {
 
         if (taskKey != null) {
             try {
+                TaskStatus statusToSave = outcome.status;
+                if (outcome.isError && (statusToSave == TaskStatus.CANCELLED || isCancelledRequested())) {
+                    statusToSave = TaskStatus.CANCELLED;
+                }
                 TaskRepository.getInstance(getApplicationContext()).updateTaskResult(
                         taskKey,
-                        outcome.status,
+                        statusToSave,
                         finalOutputText,
                         selectedModel,
                         elapsedTimeMs
@@ -324,31 +337,24 @@ public class TranscriptionWorker extends Worker {
         }
     }
 
-    private synchronized void stopScheduler() {
-        if (timeoutTask != null) {
-            timeoutTask.cancel(true);
-            timeoutTask = null;
-        }
-        shutdownScheduler();
+    private boolean isCancelledRequested() {
+        return isStopped() || isCancelledRequested.get() || (activeRequestId != null && WhisperService.INSTANCE.isCancelled(activeRequestId));
     }
 
-    private synchronized void stopSchedulerAndTranscription() {
-        stopScheduler();
-        WhisperService.INSTANCE.stopCurrentTranscription();
-    }
-
-    private synchronized void shutdownScheduler() {
-        if (scheduler != null && !scheduler.isShutdown()) {
-            scheduler.shutdownNow();
-            scheduler = null;
+    private void cancelActiveRequest() {
+        isCancelledRequested.set(true);
+        String reqId = activeRequestId;
+        if (reqId != null) {
+            WhisperService.INSTANCE.cancelRequest(reqId);
         }
     }
 
     @Override
     public void onStopped() {
         super.onStopped();
+        isCancelledRequested.set(true);
         Logger.i(TAG, "onStopped called, cancelling transcription");
-        stopSchedulerAndTranscription();
+        cancelActiveRequest();
         CountDownLatch latch = workLatch;
         if (latch != null) {
             latch.countDown();
