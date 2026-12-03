@@ -79,7 +79,8 @@
     <string name="error_failed_to_read_audio">Error: No se pudo leer el archivo de audio.</string>
     <string name="error_gemini_response_code">Error de Gemini (%1$d): %2$s</string>
     <string name="please_wait_model_loading">Por favor, espere a que se cargue el modelo</string>
-    <string name="handling_shared_file">Procesando archivo compartido...</string>
+    <string name="copying_shared_file">Copiando archivo compartido...</string>
+    <string name="converting_shared_file">Convirtiendo formato de audio...</string>
     <string name="transcription_starting">Iniciando transcripción...</string>
     <string name="transcription_cancelled">Transcripción cancelada.</string>
     <string name="error_conversion_failed">Error: No se pudo convertir el audio a WAV. El formato podría no ser compatible.</string>

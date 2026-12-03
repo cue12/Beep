@@ -8,6 +8,7 @@ import androidx.core.os.HandlerCompat;
 
 import il.co.bensavit.beep.R;
 import il.co.bensavit.beep.app.App;
+import il.co.bensavit.beep.utils.FileUtils;
 import il.co.bensavit.beep.utils.Logger;
 
 import com.google.ai.client.generativeai.GenerativeModel;
@@ -147,8 +148,9 @@ public class GeminiService {
         return;
       }
       getMainHandler().post(() -> callback.onProgress("MODEL_SELECTED:" + modelId));
+      Runnable task = () -> transcribeWithModel(sampleFile, existingBytes, modelId, apiKey, priorityList, index, callback, context, requestId);
       try {
-        App.getInstance().getExecutorService().execute(() -> transcribeWithModel(sampleFile, existingBytes, modelId, apiKey, priorityList, index, callback, context, requestId));
+        App.getInstance().getExecutorService().execute(task);
       } catch (Throwable t) {
         Logger.e(TAG, "Failed to submit transcription task for model " + modelId, t);
         getMainHandler().post(() -> {
@@ -182,6 +184,7 @@ public class GeminiService {
   public synchronized void finishRequest(String requestId) {
     if (requestId != null) {
       activeRequestIds.remove(requestId);
+      cancelledRequestIds.remove(requestId);
       requestFuturesMap.remove(requestId);
     }
   }
@@ -306,6 +309,13 @@ public class GeminiService {
   public void transcribeWithGemini(File sampleFile, String apiKey, String selectedModel, TranscriptionCallback callback, Context context, String requestId) {
     synchronized (this) {
       if (requestId != null) {
+        if (isCancelled(requestId)) {
+          Logger.i(TAG, "transcribeWithGemini: Request " + requestId + " was cancelled before start");
+          if (callback != null) {
+            getMainHandler().post(() -> callback.onError(context.getString(R.string.transcription_cancelled)));
+          }
+          return;
+        }
         activeRequestIds.add(requestId);
         cancelledRequestIds.remove(requestId);
       }
@@ -350,13 +360,21 @@ public class GeminiService {
     }
 
     wrappedCallback.onProgress("MODEL_SELECTED:" + modelToUse);
+    Runnable task = () -> transcribeWithModel(sampleFile, modelToUse, cleanKey, wrappedCallback, context, requestId);
     try {
-      App.getInstance().getExecutorService().execute(() ->
-          transcribeWithModel(sampleFile, modelToUse, cleanKey, wrappedCallback, context, requestId));
+      App.getInstance().getExecutorService().execute(task);
     } catch (Throwable t) {
       Logger.e(TAG, "Failed to submit transcription task", t);
       getMainHandler().post(() -> wrappedCallback.onError(context.getString(R.string.error_transcription_failed)));
     }
+  }
+
+  /**
+   * @deprecated Execution is now strictly asynchronous. Use {@link #transcribeWithGemini(File, String, String, TranscriptionCallback, Context, String)} instead.
+   */
+  @Deprecated
+  public void transcribeWithGemini(File sampleFile, String apiKey, String selectedModel, TranscriptionCallback callback, Context context, String requestId, boolean runAsync) {
+    transcribeWithGemini(sampleFile, apiKey, selectedModel, callback, context, requestId);
   }
 
   public List<String> getPrioritizedModels(List<String> models) {
@@ -396,20 +414,6 @@ public class GeminiService {
 
     String modelId = priorityList.get(index);
     checkModelAvailability(modelId, apiKey, new ModelAvailabilityCallback(sampleFile, existingBytes, priorityList, index, modelId, apiKey, callback, context, requestId));
-  }
-
-  private String getMimeType(File file) {
-    String name = file.getName().toLowerCase();
-    if (name.endsWith(".wav")) return "audio/wav";
-    if (name.endsWith(".mp3")) return "audio/mpeg";
-    if (name.endsWith(".aac")) return "audio/aac";
-    if (name.endsWith(".ogg")) return "audio/ogg";
-    if (name.endsWith(".flac")) return "audio/flac";
-    if (name.endsWith(".m4a")) return "audio/m4a";
-    if (name.endsWith(".mp4")) return "audio/mp4";
-    if (name.endsWith(".opus")) return "audio/opus";
-    if (name.endsWith(".webm")) return "audio/webm";
-    return "audio/wav";
   }
 
   private void transcribeWithModel(File sampleFile, String modelId, String apiKey, TranscriptionCallback callback, Context context, String requestId) {
@@ -454,7 +458,7 @@ public class GeminiService {
   private void executeTranscriptionPhase(ChatFutures chat, File sampleFile, byte[] fileBytes, String modelId, String apiKey, List<String> priorityList, int index, TranscriptionCallback callback, Context context, String requestId) {
     Content content1 = new Content.Builder()
         .addText(readAssetTextFile(context, "gemini_prompt.txt"))
-        .addBlob(getMimeType(sampleFile), fileBytes)
+        .addBlob(FileUtils.getMimeType(sampleFile), fileBytes)
         .build();
 
     ListenableFuture<GenerateContentResponse> future1 = chat.sendMessage(content1);
@@ -484,31 +488,16 @@ public class GeminiService {
         }
 
         try {
-          App.getInstance().getExecutorService().execute(() -> {
-            try {
-              if (isCancelled(requestId)) {
-                getMainHandler().post(() -> callback.onError(context.getString(R.string.transcription_cancelled)));
-                return;
-              }
-              App app = App.getInstance();
-              boolean summaryEnabled = app == null || app.getSettingsManager() == null || app.getSettingsManager().isGeminiSummaryEnabled();
-              if (!summaryEnabled) {
-                deliverResult(transcriptionText, null, callback);
-                return;
-              }
+          App app = App.getInstance();
+          boolean summaryEnabled = app == null || app.getSettingsManager() == null || app.getSettingsManager().isGeminiSummaryEnabled();
+          if (!summaryEnabled) {
+            deliverResult(transcriptionText, null, callback);
+            return;
+          }
 
-              executeSummaryPhase(chat, transcriptionText, modelId, callback, context, requestId);
-            } catch (Throwable t) {
-              Logger.e(TAG, "Error executing summary phase", t);
-              if (isCancelled(requestId)) {
-                getMainHandler().post(() -> callback.onError(context.getString(R.string.transcription_cancelled)));
-              } else {
-                deliverResult(transcriptionText, null, callback);
-              }
-            }
-          });
+          executeSummaryPhase(chat, transcriptionText, modelId, callback, context, requestId);
         } catch (Throwable t) {
-          Logger.e(TAG, "Failed to submit summary task", t);
+          Logger.e(TAG, "Error executing summary phase", t);
           if (isCancelled(requestId)) {
             getMainHandler().post(() -> callback.onError(context.getString(R.string.transcription_cancelled)));
           } else {
@@ -521,7 +510,7 @@ public class GeminiService {
       public void onFailure(Throwable t) {
         handleGeminiFailure(future1, modelId, t, "transcription", priorityList, index, sampleFile, fileBytes, apiKey, callback, context, requestId);
       }
-    }, r -> getMainHandler().post(r));
+    }, App.getInstance().getExecutorService());
   }
 
   private void executeSummaryPhase(ChatFutures chat, String transcriptionText, String modelId, TranscriptionCallback callback, Context context, String requestId) {
@@ -550,7 +539,7 @@ public class GeminiService {
       public void onSuccess(GenerateContentResponse response2) {
         untrackFuture(requestId, future2);
         if (isCancelled(requestId)) {
-          callback.onError(context.getString(R.string.transcription_cancelled));
+          getMainHandler().post(() -> callback.onError(context.getString(R.string.transcription_cancelled)));
           return;
         }
         String summaryText = null;
@@ -567,13 +556,13 @@ public class GeminiService {
         untrackFuture(requestId, future2);
         if (isCancelled(requestId) || t instanceof CancellationException || (t != null && t.getCause() instanceof CancellationException)) {
           Logger.i(TAG, "Gemini summary generation was cancelled");
-          callback.onError(context.getString(R.string.transcription_cancelled));
+          getMainHandler().post(() -> callback.onError(context.getString(R.string.transcription_cancelled)));
           return;
         }
         Logger.w(TAG, "Gemini summary generation failed for model " + modelId + ", falling back to transcription only: " + t.getMessage());
         deliverResult(transcriptionText, null, callback);
       }
-    }, r -> getMainHandler().post(r));
+    }, App.getInstance().getExecutorService());
   }
 
   private void deliverResult(String transcription, String summary, TranscriptionCallback callback) {
@@ -644,7 +633,7 @@ public class GeminiService {
 
     if (isCancelled(requestId) || t instanceof CancellationException || (t != null && t.getCause() instanceof CancellationException)) {
       Logger.i(TAG, "Gemini " + phase + " was cancelled for model " + modelId);
-      callback.onError(context.getString(R.string.transcription_cancelled));
+      getMainHandler().post(() -> callback.onError(context.getString(R.string.transcription_cancelled)));
       return;
     }
 
@@ -657,9 +646,9 @@ public class GeminiService {
     String message = t != null ? t.getMessage() : "";
     String handledError = getGeminiErrorMessage(message, modelId, context);
     if (handledError != null) {
-      callback.onError(handledError);
+      getMainHandler().post(() -> callback.onError(handledError));
     } else {
-      callback.onError(context.getString(R.string.error_gemini_general, message));
+      getMainHandler().post(() -> callback.onError(context.getString(R.string.error_gemini_general, message)));
     }
   }
 

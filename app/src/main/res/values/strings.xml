@@ -78,7 +78,8 @@
     <string name="error_failed_to_read_audio">Error: Failed to read audio file.</string>
     <string name="error_gemini_response_code">Gemini Error (%1$d): %2$s</string>
     <string name="please_wait_model_loading">Please wait while the model is loading...</string>
-    <string name="handling_shared_file">Handling shared file...</string>
+    <string name="copying_shared_file">Copying shared file...</string>
+    <string name="converting_shared_file">Converting audio format...</string>
     <string name="transcription_starting">Starting transcription...</string>
     <string name="transcribing_progress">Transcribing...</string>
     <string name="transcription_cancelled">Transcription cancelled.</string>

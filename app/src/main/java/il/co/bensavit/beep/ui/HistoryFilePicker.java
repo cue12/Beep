@@ -102,10 +102,10 @@ public class HistoryFilePicker extends BottomSheetDialogFragment {
     }
 
     private void loadFiles() {
-        if (mDirectory == null) return;
+        if (mDirectory == null || mExecutor.isShutdown()) return;
         
         mExecutor.execute(() -> {
-            File[] files = mDirectory.listFiles(new AudioFileFilter());
+            File[] files = mDirectory.listFiles(FileUtils.AUDIO_FILE_FILTER);
             List<File> fileList = new ArrayList<>();
             if (files != null) {
                 fileList.addAll(Arrays.asList(files));
@@ -118,27 +118,20 @@ public class HistoryFilePicker extends BottomSheetDialogFragment {
             }
 
             List<HistoryItem> historyItems = new ArrayList<>();
-            MediaMetadataRetriever retriever = new MediaMetadataRetriever();
-            try {
-                for (File file : fileList) {
-                    String duration = "Unknown";
-                    try {
-                        retriever.setDataSource(file.getAbsolutePath());
-                        String time = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
-                        if (time != null) {
-                            long timeInMillis = Long.parseLong(time);
-                            long timeInSeconds = timeInMillis / 1000;
-                            duration = timeInSeconds + " sec";
-                        }
-                    } catch (Exception e) {
-                        Log.e("HistoryFilePicker", "Failed to get duration: " + file.getName(), e);
+            for (File file : fileList) {
+                String duration = "Unknown";
+                try (MediaMetadataRetriever retriever = new MediaMetadataRetriever()) {
+                    retriever.setDataSource(file.getAbsolutePath());
+                    String time = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
+                    if (time != null) {
+                        long timeInMillis = Long.parseLong(time);
+                        long timeInSeconds = timeInMillis / 1000;
+                        duration = timeInSeconds + " sec";
                     }
-                    historyItems.add(new HistoryItem(file, duration, file.lastModified()));
+                } catch (Exception e) {
+                    Log.e("HistoryFilePicker", "Failed to get duration: " + file.getName(), e);
                 }
-            } finally {
-                try {
-                    retriever.release();
-                } catch (Exception ignored) {}
+                historyItems.add(new HistoryItem(file, duration, file.lastModified()));
             }
 
             FragmentActivity activity = getActivity();
@@ -245,15 +238,7 @@ public class HistoryFilePicker extends BottomSheetDialogFragment {
         }
     }
 
-    private static class AudioFileFilter implements FilenameFilter {
-        @Override
-        public boolean accept(File dir, String name) {
-            String lower = name.toLowerCase();
-            return lower.endsWith(".wav") || lower.endsWith(".mp3") || lower.endsWith(".aac")
-                    || lower.endsWith(".ogg") || lower.endsWith(".flac") || lower.endsWith(".m4a")
-                    || lower.endsWith(".opus") || lower.endsWith(".webm") || lower.endsWith(".mp4");
-        }
-    }
+
 
     private static class FileNameComparator implements Comparator<File> {
         @Override
@@ -329,6 +314,7 @@ public class HistoryFilePicker extends BottomSheetDialogFragment {
 
         @Override
         public void onClick(DialogInterface dialog, int which) {
+            if (mExecutor.isShutdown()) return;
             mExecutor.execute(() -> {
                 boolean deleted = file.delete();
                 if (deleted) {

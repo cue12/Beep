@@ -3,6 +3,7 @@ package il.co.bensavit.beep.services;
 import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.Process;
 
 import androidx.core.os.HandlerCompat;
 
@@ -92,7 +93,13 @@ public class WhisperService {
   }
 
   private synchronized String startRequest() {
-    String requestId = UUID.randomUUID().toString();
+    return startRequest(null);
+  }
+
+  private synchronized String startRequest(String requestId) {
+    if (requestId == null) {
+      requestId = UUID.randomUUID().toString();
+    }
     activeRequestIds.add(requestId);
     nativeTranscriptionCancelled = false;
     activeTranscriptions++;
@@ -165,115 +172,152 @@ public class WhisperService {
   }
 
   public String transcribeSample(File sampleFile, String language, TranscriptionCallback callback, Context context) {
-    String requestId = startRequest();
-    TranscriptionCallback wrappedCallback = new ActiveTrackingCallback(callback, requestId);
+    return transcribeSample(sampleFile, language, callback, context, null, true);
+  }
+
+  public String transcribeSample(File sampleFile, String language, TranscriptionCallback callback, Context context, boolean runAsync) {
+    return transcribeSample(sampleFile, language, callback, context, null, runAsync);
+  }
+
+  public String transcribeSample(File sampleFile, String language, TranscriptionCallback callback, Context context, String requestId, boolean runAsync) {
+    if (!runAsync && Looper.myLooper() == Looper.getMainLooper()) {
+      Logger.w(TAG, "transcribeSample: Synchronous execution requested on Main Thread! Forcing runAsync=true to prevent ANR.");
+      runAsync = true;
+    }
+    final boolean executeAsync = runAsync;
+    final String finalRequestId = startRequest(requestId);
+    TranscriptionCallback wrappedCallback = new ActiveTrackingCallback(callback, finalRequestId);
+
+    Runnable task = () -> executeTranscriptionInternal(sampleFile, language, wrappedCallback, context, finalRequestId);
+
+    if (executeAsync) {
+      try {
+        App.getInstance().getExecutorService().execute(task);
+      } catch (Throwable t) {
+        Logger.e(TAG, "transcribeSample: Failed to submit transcription task", t);
+        getMainHandler().post(() -> wrappedCallback.onError(context.getString(R.string.error_transcription_failed)));
+      }
+    } else {
+      task.run();
+    }
+    return finalRequestId;
+  }
+
+  private void executeTranscriptionInternal(File sampleFile, String language, TranscriptionCallback wrappedCallback, Context context, String requestId) {
+    int originalPriority = Process.THREAD_PRIORITY_DEFAULT;
+    boolean priorityCaptured = false;
+    try {
+      originalPriority = Process.getThreadPriority(Process.myTid());
+      Process.setThreadPriority(Process.THREAD_PRIORITY_MORE_FAVORABLE);
+      priorityCaptured = true;
+    } catch (Throwable t) {
+      Logger.w(TAG, "Failed to set thread priority for transcription execution: " + t.getMessage());
+    }
 
     try {
-      App.getInstance().getExecutorService().execute(() -> {
-        try {
-          if (!sampleFile.exists()) {
-            Logger.e(TAG, "transcribeSample: Audio file does not exist: " + sampleFile.getAbsolutePath());
+      if (!sampleFile.exists()) {
+        Logger.e(TAG, "transcribeSample: Audio file does not exist: " + sampleFile.getAbsolutePath());
+        getMainHandler().post(() -> wrappedCallback.onError(context.getString(R.string.error_failed_to_decode)));
+        return;
+      }
+
+      File fileToTranscribe = sampleFile;
+      File tempWavFile = null;
+      try {
+        if (!is16kHzMonoWav(sampleFile)) {
+          try {
+            Logger.i(TAG, "Converting non-16kHz/non-mono audio file to 16kHz mono WAV...");
+            tempWavFile = File.createTempFile("converted_16k_", ".wav", context.getCacheDir());
+            fileToTranscribe = AudioConverter.convertToWav(sampleFile, tempWavFile);
+          } catch (Exception e) {
+            Logger.e(TAG, "transcribeSample: Error converting audio to 16kHz WAV", e);
             getMainHandler().post(() -> wrappedCallback.onError(context.getString(R.string.error_failed_to_decode)));
             return;
           }
+        }
 
-          File fileToTranscribe = sampleFile;
-          File tempWavFile = null;
-          try {
-            if (!is16kHzMonoWav(sampleFile)) {
-              try {
-                Logger.i(TAG, "Converting non-16kHz/non-mono audio file to 16kHz mono WAV...");
-                tempWavFile = File.createTempFile("converted_16k_", ".wav", context.getCacheDir());
-                fileToTranscribe = AudioConverter.convertToWav(sampleFile, tempWavFile);
-              } catch (Exception e) {
-                Logger.e(TAG, "transcribeSample: Error converting audio to 16kHz WAV", e);
-                getMainHandler().post(() -> wrappedCallback.onError(context.getString(R.string.error_failed_to_decode)));
-                return;
-              }
-            }
+        if (isCancelled(requestId)) {
+          Logger.i(TAG, "transcribeSample: Cancelled after audio conversion");
+          getMainHandler().post(() -> wrappedCallback.onError(context.getString(R.string.transcription_cancelled)));
+          return;
+        }
 
-            if (isCancelled(requestId)) {
-              Logger.i(TAG, "transcribeSample: Cancelled after audio conversion");
-              getMainHandler().post(() -> wrappedCallback.onError(context.getString(R.string.transcription_cancelled)));
-              return;
-            }
+        String modelName = LocalWhisper.INSTANCE.getCurrentModelName();
+        if (modelName == null || modelName.isEmpty()) {
+          SettingsManager settingsManager = new SettingsManager(context);
+          modelName = settingsManager.getModelName();
+        }
+        final String selectedModel = modelName;
+        getMainHandler().post(() -> wrappedCallback.onProgress("MODEL_SELECTED:" + selectedModel));
 
-            String modelName = LocalWhisper.INSTANCE.getCurrentModelName();
-            if (modelName == null || modelName.isEmpty()) {
-              SettingsManager settingsManager = new SettingsManager(context);
-              modelName = settingsManager.getModelName();
-            }
-            final String selectedModel = modelName;
-            getMainHandler().post(() -> wrappedCallback.onProgress("MODEL_SELECTED:" + selectedModel));
-
-            long transcriptionStart = System.currentTimeMillis();
-            List<WhisperSegment> transcription;
-            try {
-              if (!LocalWhisper.INSTANCE.isInitialized()) {
-                Logger.i(TAG, "Initializing LocalWhisper model prior to transcription...");
-                LocalWhisper.INSTANCE.init(context);
-              }
-              if (isCancelled(requestId)) {
-                Logger.i(TAG, "transcribeSample: Cancelled prior to native transcription");
-                getMainHandler().post(() -> wrappedCallback.onError(context.getString(R.string.transcription_cancelled)));
-                return;
-              }
-              transcription = LocalWhisper.INSTANCE.transcribeFileWithTime(context, fileToTranscribe, language, progress -> {
-                if (!isCancelled(requestId)) {
-                  getMainHandler().post(() -> wrappedCallback.onProgress(progress + "%"));
-                }
-              });
-            } catch (Throwable t) {
-              Logger.e(TAG, "transcription error", t);
-              if (isCancelled(requestId)) {
-                getMainHandler().post(() -> wrappedCallback.onError(context.getString(R.string.transcription_cancelled)));
-                return;
-              }
-              String errorMsg = t.getMessage();
-              if (t instanceof OutOfMemoryError || (t != null && t.getCause() instanceof OutOfMemoryError) || (errorMsg != null && errorMsg.contains("OutOfMemory"))) {
-                getMainHandler().post(() -> wrappedCallback.onError("OUT_OF_MEMORY"));
-              } else {
-                getMainHandler().post(() -> wrappedCallback.onError(context.getString(R.string.error_transcription_failed)));
-              }
-              return;
-            }
-
-            if (isCancelled(requestId)) {
-              Logger.i(TAG, "transcribeSample: Cancelled after native transcription");
-              getMainHandler().post(() -> wrappedCallback.onError(context.getString(R.string.transcription_cancelled)));
-              return;
-            }
-
-            long transcriptionEnd = System.currentTimeMillis();
-            if (transcription != null) {
-              StringBuilder sb = new StringBuilder();
-              for (WhisperSegment segment : transcription) {
-                sb.append(segment.getSentence());
-              }
-              String finalMsg1 = sb.toString();
-              logOnly("Transcript successful:" + (transcriptionEnd - transcriptionStart) + "ms");
-              getMainHandler().post(() -> wrappedCallback.onSuccess(finalMsg1));
-            } else {
-              logOnly("Transcript failed:" + (transcriptionEnd - transcriptionStart) + "ms");
-              getMainHandler().post(() -> wrappedCallback.onError(context.getString(R.string.error_transcription_failed)));
-            }
-          } finally {
-            if (tempWavFile != null && tempWavFile.exists()) {
-              if (!tempWavFile.delete()) {
-                Logger.w(TAG, "Failed to delete temp WAV file: " + tempWavFile.getAbsolutePath());
-              }
-            }
+        long transcriptionStart = System.currentTimeMillis();
+        List<WhisperSegment> transcription;
+        try {
+          if (!LocalWhisper.INSTANCE.isInitialized()) {
+            Logger.i(TAG, "Initializing LocalWhisper model prior to transcription...");
+            LocalWhisper.INSTANCE.init(context);
           }
+          if (isCancelled(requestId)) {
+            Logger.i(TAG, "transcribeSample: Cancelled prior to native transcription");
+            getMainHandler().post(() -> wrappedCallback.onError(context.getString(R.string.transcription_cancelled)));
+            return;
+          }
+          transcription = LocalWhisper.INSTANCE.transcribeFileWithTime(context, fileToTranscribe, language, progress -> {
+            if (!isCancelled(requestId)) {
+              getMainHandler().post(() -> wrappedCallback.onProgress(progress + "%"));
+            }
+          });
         } catch (Throwable t) {
-          Logger.e(TAG, "transcribeSample: Unhandled exception during transcription execution", t);
+          Logger.e(TAG, "transcription error", t);
+          if (isCancelled(requestId)) {
+            getMainHandler().post(() -> wrappedCallback.onError(context.getString(R.string.transcription_cancelled)));
+            return;
+          }
+          String errorMsg = t.getMessage();
+          if (t instanceof OutOfMemoryError || (t != null && t.getCause() instanceof OutOfMemoryError) || (errorMsg != null && errorMsg.contains("OutOfMemory"))) {
+            getMainHandler().post(() -> wrappedCallback.onError("OUT_OF_MEMORY"));
+          } else {
+            getMainHandler().post(() -> wrappedCallback.onError(context.getString(R.string.error_transcription_failed)));
+          }
+          return;
+        }
+
+        if (isCancelled(requestId)) {
+          Logger.i(TAG, "transcribeSample: Cancelled after native transcription");
+          getMainHandler().post(() -> wrappedCallback.onError(context.getString(R.string.transcription_cancelled)));
+          return;
+        }
+
+        long transcriptionEnd = System.currentTimeMillis();
+        if (transcription != null) {
+          StringBuilder sb = new StringBuilder();
+          for (WhisperSegment segment : transcription) {
+            sb.append(segment.getSentence());
+          }
+          String finalMsg1 = sb.toString();
+          logOnly("Transcript successful:" + (transcriptionEnd - transcriptionStart) + "ms");
+          getMainHandler().post(() -> wrappedCallback.onSuccess(finalMsg1));
+        } else {
+          logOnly("Transcript failed:" + (transcriptionEnd - transcriptionStart) + "ms");
           getMainHandler().post(() -> wrappedCallback.onError(context.getString(R.string.error_transcription_failed)));
         }
-      });
+      } finally {
+        if (tempWavFile != null && tempWavFile.exists()) {
+          if (!tempWavFile.delete()) {
+            Logger.w(TAG, "Failed to delete temp WAV file: " + tempWavFile.getAbsolutePath());
+          }
+        }
+      }
     } catch (Throwable t) {
-      Logger.e(TAG, "transcribeSample: Failed to submit transcription task", t);
+      Logger.e(TAG, "transcribeSample: Unhandled exception during transcription execution", t);
       getMainHandler().post(() -> wrappedCallback.onError(context.getString(R.string.error_transcription_failed)));
+    } finally {
+      if (priorityCaptured) {
+        try {
+          Process.setThreadPriority(originalPriority);
+        } catch (Throwable ignored) {}
+      }
     }
-    return requestId;
   }
 
   public void checkModelAvailability(String modelId, String apiKey, TranscriptionCallback callback) {
@@ -285,10 +329,30 @@ public class WhisperService {
   }
 
   public String transcribeWithGemini(File sampleFile, String apiKey, String selectedModel, TranscriptionCallback callback, Context context) {
-    String requestId = startRequest();
-    TranscriptionCallback wrappedCallback = new ActiveTrackingCallback(callback, requestId);
-    GeminiService.INSTANCE.transcribeWithGemini(sampleFile, apiKey, selectedModel, wrappedCallback, context, requestId);
-    return requestId;
+    return transcribeWithGemini(sampleFile, apiKey, selectedModel, callback, context, null);
+  }
+
+  /**
+   * @deprecated Execution is now strictly asynchronous. Use {@link #transcribeWithGemini(File, String, String, TranscriptionCallback, Context)} instead.
+   */
+  @Deprecated
+  public String transcribeWithGemini(File sampleFile, String apiKey, String selectedModel, TranscriptionCallback callback, Context context, boolean runAsync) {
+    return transcribeWithGemini(sampleFile, apiKey, selectedModel, callback, context, null);
+  }
+
+  public String transcribeWithGemini(File sampleFile, String apiKey, String selectedModel, TranscriptionCallback callback, Context context, String requestId) {
+    final String finalRequestId = startRequest(requestId);
+    TranscriptionCallback wrappedCallback = new ActiveTrackingCallback(callback, finalRequestId);
+    GeminiService.INSTANCE.transcribeWithGemini(sampleFile, apiKey, selectedModel, wrappedCallback, context, finalRequestId);
+    return finalRequestId;
+  }
+
+  /**
+   * @deprecated Execution is now strictly asynchronous. Use {@link #transcribeWithGemini(File, String, String, TranscriptionCallback, Context, String)} instead.
+   */
+  @Deprecated
+  public String transcribeWithGemini(File sampleFile, String apiKey, String selectedModel, TranscriptionCallback callback, Context context, String requestId, boolean runAsync) {
+    return transcribeWithGemini(sampleFile, apiKey, selectedModel, callback, context, requestId);
   }
 
   public void fetchGeminiModels(String apiKey, Consumer<List<String>> onSuccess, Consumer<String> onError) {

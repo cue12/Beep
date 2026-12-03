@@ -79,7 +79,8 @@
     <string name="error_failed_to_read_audio">שגיאה: קריאת קובץ האודיו נכשלה.</string>
     <string name="error_gemini_response_code">שגיאת Gemini (%1$d): %2$s</string>
     <string name="please_wait_model_loading">אנא המתן לטעינת המודל</string>
-    <string name="handling_shared_file">מטפל בקובץ ששותף...</string>
+    <string name="copying_shared_file">מעתיק קובץ ששותף...</string>
+    <string name="converting_shared_file">ממיר פורמט שמע...</string>
     <string name="transcription_starting">מתחיל תמלול...</string>
     <string name="transcription_cancelled">התמלול בוטל.</string>
     <string name="error_conversion_failed">שגיאה: המרת האודיו ל-WAV נכשלה. ייתכן שהפורמט אינו נתמך.</string>

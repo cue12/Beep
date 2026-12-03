@@ -6,6 +6,7 @@ import android.app.NotificationManager;
 import android.content.Context;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
+import android.os.Process;
 
 import androidx.annotation.NonNull;
 import androidx.core.app.NotificationCompat;
@@ -18,6 +19,7 @@ import com.google.common.util.concurrent.ListenableFuture;
 
 import java.io.File;
 import java.nio.charset.StandardCharsets;
+import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -114,6 +116,12 @@ public class TranscriptionWorker extends Worker {
     @NonNull
     @Override
     public Result doWork() {
+        try {
+            Process.setThreadPriority(Process.THREAD_PRIORITY_MORE_FAVORABLE);
+        } catch (Throwable t) {
+            Logger.w(TAG, "Failed to set thread priority for transcription worker: " + t.getMessage());
+        }
+
         final String taskKey = getInputData().getString(KEY_TASK_KEY);
         final long startTime = System.currentTimeMillis();
         final AtomicReference<String> actualModelSelected = new AtomicReference<>();
@@ -217,10 +225,13 @@ public class TranscriptionWorker extends Worker {
                 return finalizeWork(taskKey, startTime, new TaskOutcome(TaskStatus.CANCELLED, "Transcription cancelled", true), actualModelSelected.get());
             }
 
+            String reqId = UUID.randomUUID().toString();
+            activeRequestId = reqId;
+
             if (useGemini) {
                 String apiKey = settingsManager.getGeminiApiKey();
                 String modelName = settingsManager.getGeminiModelName();
-                activeRequestId = WhisperService.INSTANCE.transcribeWithGemini(file, apiKey, modelName, callback, app);
+                WhisperService.INSTANCE.transcribeWithGemini(file, apiKey, modelName, callback, app, reqId);
             } else {
                 if (!LocalWhisper.INSTANCE.isInitialized()) {
                     try {
@@ -234,7 +245,7 @@ public class TranscriptionWorker extends Worker {
                         return finalizeWork(taskKey, startTime, new TaskOutcome(TaskStatus.FAILED, "Initialization failed: " + e.getMessage(), true), actualModelSelected.get());
                     }
                 }
-                activeRequestId = WhisperService.INSTANCE.transcribeSample(file, language, callback, app);
+                WhisperService.INSTANCE.transcribeSample(file, language, callback, app, reqId, false);
             }
 
             try (TaskTimeoutScheduler.TimeoutRegistration timeoutReg = TaskTimeoutScheduler.getInstance().scheduleTimeout(

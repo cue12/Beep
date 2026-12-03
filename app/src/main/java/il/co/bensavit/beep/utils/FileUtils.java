@@ -5,6 +5,7 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.provider.OpenableColumns;
 import android.util.TypedValue;
+import android.webkit.MimeTypeMap;
 import android.widget.FrameLayout;
 import android.widget.Toast;
 
@@ -13,11 +14,88 @@ import com.google.android.material.textfield.TextInputEditText;
 import com.google.android.material.textfield.TextInputLayout;
 
 import java.io.File;
+import java.io.FilenameFilter;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 
 import il.co.bensavit.beep.R;
 
 public class FileUtils {
     private static final String TAG = "FileUtils";
+
+    private static final Map<String, String> EXTENSION_TO_MIME_TYPE;
+    static {
+        Map<String, String> map = new HashMap<>();
+        map.put("wav", "audio/wav");
+        map.put("mp3", "audio/mpeg");
+        map.put("aac", "audio/aac");
+        map.put("ogg", "audio/ogg");
+        map.put("flac", "audio/flac");
+        map.put("m4a", "audio/mp4");
+        map.put("opus", "audio/opus");
+        map.put("mp4", "video/mp4");
+        map.put("m4v", "video/mp4");
+        map.put("mkv", "video/x-matroska");
+        map.put("avi", "video/x-msvideo");
+        map.put("mov", "video/quicktime");
+        map.put("3gp", "video/3gpp");
+        map.put("3g2", "video/3gpp");
+        map.put("webm", "video/webm");
+        map.put("flv", "video/x-flv");
+        map.put("wmv", "video/x-ms-wmv");
+        map.put("ogv", "video/ogg");
+        map.put("divx", "video/divx");
+        EXTENSION_TO_MIME_TYPE = Collections.unmodifiableMap(map);
+    }
+
+    public static final Set<String> SUPPORTED_MEDIA_EXTENSIONS;
+    static {
+        Set<String> set = new HashSet<>();
+        for (String ext : EXTENSION_TO_MIME_TYPE.keySet()) {
+            set.add("." + ext);
+        }
+        SUPPORTED_MEDIA_EXTENSIONS = Collections.unmodifiableSet(set);
+    }
+
+    public static final FilenameFilter AUDIO_FILE_FILTER = (dir, name) -> isSupportedMediaFile(name);
+
+    public static boolean isSupportedMediaFile(String name) {
+        if (name == null) return false;
+        String fileName = new File(name).getName();
+        String lower = fileName.toLowerCase(Locale.ROOT);
+        int lastDot = lower.lastIndexOf('.');
+        if (lastDot == -1) return false;
+        String ext = lower.substring(lastDot + 1);
+        return EXTENSION_TO_MIME_TYPE.containsKey(ext);
+    }
+
+    public static String getMimeType(File file) {
+        if (file == null) return "audio/wav";
+        return getMimeType(file.getName());
+    }
+
+    public static String getMimeType(String fileName) {
+        if (fileName == null) return "audio/wav";
+        String simpleName = new File(fileName).getName();
+        String lower = simpleName.toLowerCase(Locale.ROOT);
+        int lastDot = lower.lastIndexOf('.');
+        if (lastDot == -1 || lastDot == lower.length() - 1) {
+            return "audio/wav";
+        }
+        String ext = lower.substring(lastDot + 1);
+
+        String mime = EXTENSION_TO_MIME_TYPE.get(ext);
+        if (mime != null) {
+            return mime;
+        }
+
+        String systemMime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
+        return systemMime != null ? systemMime : "audio/wav";
+    }
 
     public interface OnFileRenamedListener {
         void onFileRenamed(File newFile);

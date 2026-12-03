@@ -67,10 +67,14 @@ This document contains the standard end-to-end manual QA test scenarios for veri
   - **Steps:** Select multiple audio files in a File Manager or Messaging app -> Tap **Share** -> Select **Beep**.
   - **Expected Result:** Beep handles `ACTION_SEND_MULTIPLE`, inflates task cards for each file, and executes concurrent transcriptions.
 
-### 2.2 Audio Formats & Conversions
-- [ ] **TC-SHR-03: Diverse Audio Extensions**
-  - **Steps:** Share `.m4a`, `.ogg`, `.mp3`, `.aac`, `.flac`, and `.wav` audio files to Beep.
-  - **Expected Result:** `AudioConverter` & `WaveEncoder` successfully convert all non-16kHz WAV files to 16kHz mono WAV without error before feeding into the engine.
+### 2.2 Media Formats, Video Extraction & Background Resilience
+- [ ] **TC-SHR-03: Diverse Audio & Video Extensions**
+  - **Steps:** Share `.mp4`, `.mkv`, `.avi`, `.mov`, `.3gp`, `.webm`, `.m4a`, `.ogg`, `.mp3`, `.flac` files to Beep.
+  - **Expected Result:** `AudioConverter` successfully extracts the audio track from video files, converts all media to 16kHz mono WAV format, and immediately deletes raw video files so only `.wav` files remain in history.
+
+- [ ] **TC-SHR-04: Activity Closure & Background Persistence**
+  - **Steps:** Share a video or audio file to Beep and immediately swipe away / close `MainActivity` from Recents.
+  - **Expected Result:** Media conversion and `TranscriptionWorker` continue running in the background with elevated OS thread priority. Re-opening Beep displays the completed transcription task in history.
 
 ---
 

@@ -9,6 +9,7 @@ import android.media.MediaCodec;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.Process;
 import android.widget.Toast;
 import android.annotation.SuppressLint;
 
@@ -50,6 +51,7 @@ import il.co.bensavit.beep.services.WhisperService;
 import il.co.bensavit.beep.single.LocalWhisper;
 import il.co.bensavit.beep.utils.AssetUtils;
 import il.co.bensavit.beep.utils.AudioConverter;
+import il.co.bensavit.beep.utils.FileUtils;
 import il.co.bensavit.beep.utils.Logger;
 import il.co.bensavit.beep.utils.StorageUtils;
 
@@ -73,9 +75,7 @@ public class MainViewModel extends AndroidViewModel implements TaskStateListener
     private final Handler mainHandler;
     private final ViewModelStore taskViewModelStore = new ViewModelStore();
 
-    private static final Set<String> SUPPORTED_EXTENSIONS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
-            ".wav", ".mp3", ".aac", ".ogg", ".flac", ".m4a", ".opus", ".webm", ".mp4"
-    )));
+    public static final Set<String> SUPPORTED_EXTENSIONS = FileUtils.SUPPORTED_MEDIA_EXTENSIONS;
 
     private final AtomicInteger activeProgressCount = new AtomicInteger(0);
     private final MutableLiveData<Boolean> _isProgressVisible = new MutableLiveData<>(false);
@@ -316,7 +316,7 @@ public class MainViewModel extends AndroidViewModel implements TaskStateListener
 
     private void cleanupHistory() {
         executorService.execute(() -> {
-            File[] files = mSharedDir.listFiles(new AudioFileFilter());
+            File[] files = mSharedDir.listFiles(FileUtils.AUDIO_FILE_FILTER);
             if (files != null && files.length > MAX_HISTORY_FILES) {
                 Arrays.sort(files, (f1, f2) -> Long.compare(f2.lastModified(), f1.lastModified()));
                 for (int index = MAX_HISTORY_FILES; index < files.length; index++) {
@@ -499,15 +499,30 @@ public class MainViewModel extends AndroidViewModel implements TaskStateListener
     }
 
     public void handleSharedUri(Uri uri, String originalFileName, boolean autoTranscribe) {
-        showUserMessage(getApplication().getString(R.string.handling_shared_file));
         incrementProgress();
-        executorService.execute(new ProcessSharedUriTask(uri, originalFileName, autoTranscribe));
+        executorService.execute(() -> {
+            int originalPriority = Process.THREAD_PRIORITY_DEFAULT;
+            try {
+                originalPriority = Process.getThreadPriority(Process.myTid());
+                Process.setThreadPriority(Process.THREAD_PRIORITY_DEFAULT);
+            } catch (Throwable t) {
+                Logger.w(TAG, "Failed to set thread priority for media handling: " + t.getMessage());
+            }
+            try {
+                processSharedUri(uri, originalFileName, autoTranscribe);
+            } finally {
+                try {
+                    Process.setThreadPriority(originalPriority);
+                } catch (Throwable ignored) {}
+                decrementProgress();
+            }
+        });
     }
 
     private void processSharedUri(Uri uri, String originalFileName, boolean autoTranscribe) {
+        showUserMessage(getApplication().getString(R.string.copying_shared_file));
         File copiedFile = copyUriToSharedDir(uri, originalFileName);
         if (copiedFile == null) {
-            decrementProgress();
             Logger.e(TAG, "handleSharedUri: copy failed for uri=" + uri);
             showUserMessage(getApplication().getString(R.string.error_stream_read_failed),
                     getApplication().getString(R.string.action_view_logs_short),
@@ -516,15 +531,16 @@ public class MainViewModel extends AndroidViewModel implements TaskStateListener
         }
 
         try {
+            if (!isWavFile(copiedFile)) {
+                showUserMessage(getApplication().getString(R.string.converting_shared_file));
+            }
             File finalFile = prepareAudioFile(copiedFile);
-            decrementProgress();
             if (autoTranscribe) {
                 _onFileReadyForTranscription.postValue(finalFile);
             } else {
-                mainHandler.post(new ShowSavedToastTask());
+                showUserMessage(getApplication().getString(R.string.shared_file_saved_load_offline_model));
             }
         } catch (Exception e) {
-            decrementProgress();
             Logger.e(TAG, "handleSharedUri: processing failed", e);
             String errorMsg;
             if (isMediaCodecError(e)) {
@@ -599,30 +615,6 @@ public class MainViewModel extends AndroidViewModel implements TaskStateListener
             if (!file.delete()) {
                 Logger.w(TAG, "Failed to delete temporary file: " + file);
             }
-        }
-    }
-
-    private class ProcessSharedUriTask implements Runnable {
-        private final Uri uri;
-        private final String originalFileName;
-        private final boolean autoTranscribe;
-
-        ProcessSharedUriTask(Uri uri, String originalFileName, boolean autoTranscribe) {
-            this.uri = uri;
-            this.originalFileName = originalFileName;
-            this.autoTranscribe = autoTranscribe;
-        }
-
-        @Override
-        public void run() {
-            processSharedUri(uri, originalFileName, autoTranscribe);
-        }
-    }
-
-    private class ShowSavedToastTask implements Runnable {
-        @Override
-        public void run() {
-            showUserMessage(getApplication().getString(R.string.shared_file_saved_load_offline_model));
         }
     }
 
@@ -762,19 +754,6 @@ public class MainViewModel extends AndroidViewModel implements TaskStateListener
         taskViewModelStore.clear();
         if (mainHandler != null) {
             mainHandler.removeCallbacksAndMessages(null);
-        }
-    }
-
-    private static class AudioFileFilter implements java.io.FilenameFilter {
-        @Override
-        public boolean accept(File dir, String name) {
-            String lower = name.toLowerCase();
-            for (String extension : SUPPORTED_EXTENSIONS) {
-                if (lower.endsWith(extension)) {
-                    return true;
-                }
-            }
-            return false;
         }
     }
 }

@@ -13,7 +13,7 @@
 * **Privacy & Offline First:** Local transcription powered by `whisper.cpp` native binaries runs completely on-device without internet access or data transmission.
 * **Hybrid Processing:** Users can seamlessly toggle between lightweight/medium local models (GGML binaries) and Google Gemini AI cloud models depending on connectivity and accuracy requirements.
 * **Hardware Acceleration:** Native C++ JNI bridge dynamically selects CPU SIMD-optimized binaries (`ARM64 FP16`, `ARMv7 VFPv4/NEON`, `x86_64`) based on runtime CPU feature detection.
-* **Seamless System Integration:** Supports intent filters (`android.intent.action.SEND` / `SEND_MULTIPLE`) for audio files shared from external apps (`audio/*` and `application/octet-stream` MIME types), in-app audio recording from device microphone, background execution resilience via Android `WorkManager`, and in-app software updates via Google Play App Update API (`InAppUpdateManager`).
+* **Seamless System Integration:** Supports intent filters (`android.intent.action.SEND` / `SEND_MULTIPLE`) for audio and video files shared from external apps (`audio/*`, `video/*`, and `application/octet-stream` MIME types), in-app audio recording from device microphone, background execution resilience via Android `WorkManager`, and in-app software updates via Google Play App Update API (`InAppUpdateManager`).
 
 ---
 
@@ -102,13 +102,13 @@ Responsible for handling user interactions, rendering system state, managing the
 
 * **[MainActivity](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/MainActivity.java)**:
   * Single Activity layout host utilizing `ActivityMainBinding` (ViewBinding).
-  * Handles incoming share intents (`SEND`, `SEND_MULTIPLE` with `audio/*` and `application/octet-stream` MIME types).
+  * Handles incoming share intents (`SEND`, `SEND_MULTIPLE` with `audio/*`, `video/*`, and `application/octet-stream` MIME types).
   * Integrates `InAppUpdateManager` to perform flexible in-app software updates via Google Play (silent check on startup/resume, and manual update trigger).
   * Hosts toolbar menu actions (Select Audio Language, Model Downloader, Log Window, Gemini Configuration, Check for Updates, About, Record Audio).
   * Orchestrates interactive user onboarding prompts via `MaterialTapTargetPrompt`.
 * **[MainViewModel](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/MainViewModel.java)**:
   * Application-scoped ViewModel providing `LiveData` for UI state (`isProgressVisible`, `isGeminiSelected`, `currentModelName`, `downloadProgress`, `userMessage`).
-  * Manages audio file conversion and preparation pipelines (`prepareAudioFile`), standardizing all incoming non-WAV audio files to 16kHz mono WAV format using `AudioConverter` and `WaveEncoder` prior to task dispatching for both Gemini and Whisper engines.
+  * Manages audio/video file conversion and preparation pipelines (`prepareAudioFile`), extracting audio tracks from video containers and standardizing all incoming non-WAV media files to 16kHz mono WAV format using `AudioConverter` with elevated OS thread priority (`THREAD_PRIORITY_MORE_FAVORABLE`) prior to task dispatching for both Gemini and Whisper engines. Deletes original raw video stream files immediately after conversion so only `.wav` files remain in history.
   * Maintains `activeTaskEntries` (`List<TaskEntry>`), tracking active transcription task handles (`file`, `taskKey`, `status`, `resultText`, `workId`, `elapsedTimeMs`, `isSummaryExpanded`, `isTranscriptionExpanded`) across Activity configuration changes and persisting task states to `EncryptedSharedPreferences` (`PREFS_NAME_TASKS_SECURE` / `beep_tasks_secure`) with automatic migration from legacy unencrypted SharedPreferences (`beep_tasks`).
   * Exposes `getTaskEntry(taskKey)` and `updateTaskExpandState()` to manage and persist collapsible view section preferences for task cards.
 * **[TranscriptionTaskViewModel](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/TranscriptionTaskViewModel.java)**:
