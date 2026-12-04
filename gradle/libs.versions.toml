@@ -1,5 +1,5 @@
 [versions]
-agp = "9.5.2"
+agp = "9.5.3"
 gpp = "4.1.1"
 errorpronePlugin = "4.1.0"
 errorproneCore = "2.36.0"
