@@ -1,0 +1,42 @@
+package il.co.bensavit.beep.services.gemini;
+
+import android.content.Context;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.Scanner;
+
+import il.co.bensavit.beep.utils.Logger;
+
+/**
+ * Single Source of Truth for reading and supplying Gemini prompt templates from assets.
+ */
+public class GeminiPromptRepository {
+
+  public static final GeminiPromptRepository INSTANCE = new GeminiPromptRepository();
+  private static final String TAG = "GeminiPromptRepository";
+
+  public String getTranscriptionPrompt(Context context) {
+    return readAssetTextFile(context, "gemini_prompt.txt");
+  }
+
+  public String getSummaryPrompt(Context context) {
+    String summaryPrompt = readAssetTextFile(context, "gemini_summary_prompt.txt");
+    if (summaryPrompt.isEmpty()) {
+      return "Create a concise summary of the aforementioned transcription in the language of the transcription.";
+    }
+    return summaryPrompt;
+  }
+
+  private String readAssetTextFile(Context context, String fileName) {
+    if (context == null) return "";
+    try (InputStream is = context.getAssets().open(fileName);
+         Scanner s = new Scanner(is, StandardCharsets.UTF_8.name()).useDelimiter("\\A")) {
+      return s.hasNext() ? s.next() : "";
+    } catch (IOException e) {
+      Logger.e(TAG, "Error reading asset file: " + fileName, e);
+      return "";
+    }
+  }
+}

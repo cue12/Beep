@@ -138,25 +138,25 @@ Responsible for handling user interactions, rendering system state, managing the
 
 Acts as the operational core, routing requests between offline C++ inference and online Gemini cloud services, managing native model lifecycles, and scheduling background jobs.
 
-* **[WhisperService](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/services/WhisperService.java)** (Singleton):
-  * Central engine router. Accepts audio input files and routes requests to either `LocalWhisper` or Google Gemini AI (`GenerativeModelFutures` & `ChatFutures`).
-  * **Stateless Execution Strategy**: Designed to be strictly stateless regarding execution configuration (`apiKey`, `selectedModel`). `WhisperService` does **not** hold mutable state fields for API keys or selected models; all configuration is explicitly passed per-request directly from `SettingsManager` (the Single Source of Truth). This eliminates race conditions across threads, state desynchronization, and duplicate memory state.
-  * **Model Cache Lifecycle (`cachedGeminiModels` & `cachedApiKey`)**: Ephemeral, in-memory RAM cache for remote Gemini model lists. Pre-warmed asynchronously during app initialization in `App.onCreate()`. Tied directly to `cachedApiKey` and invalidated automatically if `checkModelAvailability()` or `fetchGeminiModels()` is invoked with a different API key, or when `WhisperService.release()` (or `MainViewModel.clearAllResources()`) is called. Never persisted to disk.
-  * Supports Gemini **Auto Mode** (`"auto"` default), dynamically fetching available online models from `https://generativelanguage.googleapis.com/v1beta/models` (`fetchGeminiModels`), filtering `generateContent` models, caching them (`cachedGeminiModels`), and prioritizing flash models (`gemini-3.5-flash`, `gemini-3.5-flash-lite`, etc.) with automatic fallback if availability checks fail.
-  * Provides API key validation (`testApiKey`) by fetching available models (`fetchGeminiModels`) off the main thread without requiring a specific model name.
-  * Executes multi-turn Gemini chat workflows: **Turn 1** transcribes audio with speaker identification (`gemini_prompt.txt`); **Turn 2** requests summarization (`gemini_summary_prompt.txt`). Returns a structured JSON payload (`{"Transcription": "...", "Summary": "..."}`).
-  * Handles Gemini 404/retired model errors with structured user-friendly notifications.
-  * Emits status and progress updates via `TranscriptionCallback`.
-  * Exposes `release(boolean unloadNativeModel)` overload allowing clearing active task handlers without unloading the C++ native model from RAM.
+* **[WhisperService](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/services/WhisperService.java)** (Singleton Facade):
+  * Central engine router delegating offline transcription to `LocalWhisper` and online cloud transcription to `GeminiService`.
+* **[GeminiService](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/services/GeminiService.java)** (Singleton Facade):
+  * Public entry-point facade for online Gemini features, delegating specific responsibilities to focused sub-components in `il.co.bensavit.beep.services.gemini`.
+* **`il.co.bensavit.beep.services.gemini` Subpackage (Single Responsibility Architecture)**:
+  * **[GeminiRequestManager](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/services/gemini/GeminiRequestManager.java)**: Single Source of Truth (SSOT) for lock-free request lifecycle management, cancellation tracking, and active `ListenableFuture` cancellation.
+  * **[GeminiApiClient](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/services/gemini/GeminiApiClient.java)**: SSOT for REST API model fetching (`https://generativelanguage.googleapis.com/v1beta/models`), model caching (`AtomicReference`), API key testing, and `GenerativeModel` / `ChatFutures` creation.
+  * **[GeminiPromptRepository](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/services/gemini/GeminiPromptRepository.java)**: SSOT for reading prompt template assets (`gemini_prompt.txt`, `gemini_summary_prompt.txt`).
+  * **[GeminiModelFallbackPolicy](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/services/gemini/GeminiModelFallbackPolicy.java)**: SSOT for model priority ordering (`getPrioritizedModels`), quota/rate-limit error classification (`isQuotaOrRateLimitError`), and user-facing error message localization.
+  * **[TranscribeWithGeminiUseCase](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/services/gemini/TranscribeWithGeminiUseCase.java)**: Stateless domain pipeline orchestrating 2-phase Gemini audio transcription + summary generation and priority model retries.
 * **[LocalWhisper](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/single/LocalWhisper.java)** (Singleton):
   * Manages the lifecycle of the native Whisper context (`WhisperContext`).
-  * Handles dynamic model file path changes, native resource allocations/releases, and thread configuration.
 * **[TranscriptionWorker](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/services/TranscriptionWorker.java)** (`WorkManager` Worker):
-  * Executes transcription jobs in a persistent background worker thread with a 10-minute completion timeout safeguard (`CompletableFuture.get(10, TimeUnit.MINUTES)`).
-  * Implements `onStopped()` to cancel active futures/subscriptions immediately when WorkManager stops the worker.
-  * Auto-initializes `LocalWhisper` if uninitialized when executing offline tasks.
+  * **Engine Branching Decision Point**: Reads `KEY_USE_GEMINI` from WorkManager input data:
+    - If `true`: Invokes `WhisperService.transcribeWithGemini(...)` (`TranscribeWithGeminiUseCase`).
+    - If `false`: Auto-initializes `LocalWhisper` (if uninitialized) and invokes `WhisperService.transcribeSample(...)`.
+  * Executes transcription jobs in a persistent background worker thread with task timeout safeguards.
 * **[CleanupWorker](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/workers/CleanupWorker.java)** (`WorkManager` PeriodicWorker):
-  * Scheduled daily via `WorkManager` to clean up temporary audio files and shared cache data in `shared_files/` older than 7 days (`MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000L`), preserving the sample file (`jfk.wav`).
+  * Scheduled daily via `WorkManager` to clean up temporary audio files and shared cache data in `shared_files/` older than 7 days (`MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000L`).
 
 ---
 
@@ -431,14 +431,15 @@ sequenceDiagram
     participant WM as WorkManager / TranscriptionWorker
     participant WS as WhisperService
     participant LW as LocalWhisper / JNI
+    participant GS as GeminiService / TranscribeWithGeminiUseCase
     participant Gemini as Google Gemini AI SDK
 
     User->>UI: Select Audio File & Share/Transcribe
     UI->>VM: handleSharedUri() -> processSharedUri()
     VM->>VM: copyUriToSharedDir() & prepareAudioFile() (Convert non-WAV to 16kHz WAV)
     VM->>WM: Enqueue OneTimeWorkRequest(TranscriptionWorker)
-    WM->>WS: doWork() -> transcribeSample()
-    alt Offline Mode (Whisper)
+    alt Offline Mode (KEY_USE_GEMINI = false)
+        WM->>WS: doWork() -> transcribeSample()
         WS->>WS: Read 16kHz PCM WAV buffer
         WS->>LW: init(Context) & transcribeDataWithTime()
         LW->>JNI: Call JNI WhisperLib.fullTranscribe()
@@ -451,12 +452,14 @@ sequenceDiagram
         end
         JNI-->>LW: Native transcription complete
         LW-->>WS: Return complete text result
-    else Online Mode (Gemini)
-        WS->>Gemini: Turn 1: Transcribe Audio (gemini_prompt.txt) via ChatFutures
-        Gemini-->>WS: Return transcription response
-        WS->>Gemini: Turn 2: Generate Summary (gemini_summary_prompt.txt) via ChatFutures
-        Gemini-->>WS: Return summary response
-        WS->>WS: Build JSON {"Transcription": "...", "Summary": "..."}
+    else Online Mode (KEY_USE_GEMINI = true)
+        WM->>WS: doWork() -> transcribeWithGemini()
+        WS->>GS: Delegate to TranscribeWithGeminiUseCase.execute()
+        GS->>Gemini: Phase 1: Transcribe Audio (gemini_prompt.txt) via ChatFutures
+        Gemini-->>GS: Return transcription response
+        GS->>Gemini: Phase 2: Generate Summary (gemini_summary_prompt.txt) via ChatFutures
+        Gemini-->>GS: Return summary response
+        GS->>GS: Build JSON {"Transcription": "...", "Summary": "..."}
     end
     WS-->>WM: Complete future / callback
     WM->>TR: TaskRepository.updateTaskResult(taskKey, SUCCEEDED, result)
