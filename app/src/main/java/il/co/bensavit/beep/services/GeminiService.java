@@ -28,6 +28,10 @@ public class GeminiService {
     return GeminiRequestManager.INSTANCE.startRequest();
   }
 
+  public String startRequest(String requestId) {
+    return GeminiRequestManager.INSTANCE.startRequest(requestId);
+  }
+
   public void finishRequest(String requestId) {
     GeminiRequestManager.INSTANCE.finishRequest(requestId);
   }

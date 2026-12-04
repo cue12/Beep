@@ -114,6 +114,17 @@ This document contains the standard end-to-end manual QA test scenarios for veri
   - **Steps:** Complete an offline transcription -> Long-press the **Clear** button -> Confirm the "Clear All & Unload Model" dialog.
   - **Expected Result:** Confirmation dialog appears; upon confirmation, task cards are removed from screen AND native Whisper model memory is safely unloaded from RAM.
 
+### 4.3 SRP Architecture & Pure Functional Verification
+- [ ] **TC-OFF-05: Pure Audio Header Validation Unit Test Suite**
+  - **Steps:** Run `./gradlew test --tests il.co.bensavit.beep.utils.WavHeaderValidatorTest`.
+  - **Expected Result:** All test cases pass (valid 16kHz mono WAV returns true, 44.1kHz stereo returns false, truncated headers return false).
+- [ ] **TC-OFF-06: Pure Result Formatter Unit Test Suite**
+  - **Steps:** Run `./gradlew test --tests il.co.bensavit.beep.services.TranscriptionResultFormatterTest`.
+  - **Expected Result:** All test cases pass (empty segment lists return empty string, multi-segment lists concatenate correctly, null elements are handled safely).
+- [ ] **TC-OFF-07: Request Tracker Lifecycle Unit Test Suite**
+  - **Steps:** Run `./gradlew test --tests il.co.bensavit.beep.services.TranscriptionRequestTrackerTest`.
+  - **Expected Result:** All test cases pass (request start generates unique IDs, cancellation flags update properly, callback tracking functions as intended).
+
 ---
 
 ## 5. Online Engine (Gemini Cloud API)

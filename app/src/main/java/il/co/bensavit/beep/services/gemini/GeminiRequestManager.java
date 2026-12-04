@@ -95,6 +95,7 @@ public class GeminiRequestManager {
 
   public void stopCurrentTranscription() {
     cancelledRequestIds.addAll(activeRequestIds);
+    activeRequestIds.clear();
     if (!requestFuturesMap.isEmpty()) {
       Logger.i(TAG, "Cancelling active Gemini futures for all requests");
       for (Set<ListenableFuture<GenerateContentResponse>> futures : requestFuturesMap.values()) {
@@ -112,7 +113,5 @@ public class GeminiRequestManager {
 
   public void release() {
     stopCurrentTranscription();
-    activeRequestIds.clear();
-    cancelledRequestIds.clear();
   }
 }

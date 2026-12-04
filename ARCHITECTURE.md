@@ -138,8 +138,13 @@ Responsible for handling user interactions, rendering system state, managing the
 
 Acts as the operational core, routing requests between offline C++ inference and online Gemini cloud services, managing native model lifecycles, and scheduling background jobs.
 
-* **[WhisperService](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/services/WhisperService.java)** (Singleton Facade):
-  * Central engine router delegating offline transcription to `LocalWhisper` and online cloud transcription to `GeminiService`.
+* **[WhisperService](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/services/WhisperService.java)** (Singleton Facade & Task Routing SSOT):
+  * Central engine router delegating offline native transcription and online Gemini cloud transcription to focused single-purpose components.
+  * **[WavHeaderValidator](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/utils/WavHeaderValidator.java)**: Pure functional component with zero side effects for binary WAV header inspection (validates 16kHz mono 16-bit PCM format).
+  * **[TranscriptionResultFormatter](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/services/TranscriptionResultFormatter.java)**: Pure functional component with zero side effects for segment concatenation (`List<WhisperSegment> -> String`).
+  * **[AudioPreparer](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/audio/AudioPreparer.java)**: Encapsulates audio inspection, format conversion via `AudioConverter`, and temporary WAV cache file lifecycle cleanup.
+  * **[TranscriptionRequestTracker](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/services/TranscriptionRequestTracker.java)**: Thread-safe manager for request ID sets, cancellation flags, active counters, and callback wrapping.
+  * **[NativeWhisperExecutor](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/services/NativeWhisperExecutor.java)**: Encapsulates native JNI inference execution, thread priority configuration (`Process.setThreadPriority`), progress updates, and OOM exception handling.
 * **[GeminiService](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/services/GeminiService.java)** (Singleton Facade):
   * Public entry-point facade for online Gemini features, delegating specific responsibilities to focused sub-components in `il.co.bensavit.beep.services.gemini`.
 * **`il.co.bensavit.beep.services.gemini` Subpackage (Single Responsibility Architecture)**:
