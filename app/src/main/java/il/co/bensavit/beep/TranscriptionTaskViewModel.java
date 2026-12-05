@@ -18,6 +18,7 @@ import androidx.work.WorkManager;
 
 import java.io.File;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import il.co.bensavit.beep.data.TaskEntry;
 import il.co.bensavit.beep.data.TaskStatus;
@@ -49,7 +50,7 @@ public class TranscriptionTaskViewModel extends AndroidViewModel {
     private static final MutableLiveData<Integer> _activeTaskCount = new MutableLiveData<>(0);
     public static final LiveData<Integer> activeTaskCount = _activeTaskCount;
 
-    private static int sActiveTranscriptionCount = 0;
+    private static volatile int sActiveTranscriptionCount = 0;
 
     private static synchronized void updateTranscriptionRunning(boolean increment) {
         sActiveTranscriptionCount = Math.max(0, sActiveTranscriptionCount + (increment ? 1 : -1));
@@ -71,14 +72,15 @@ public class TranscriptionTaskViewModel extends AndroidViewModel {
     private final MutableLiveData<Boolean> _isProgressVisible = new MutableLiveData<>(false);
     public final LiveData<Boolean> isProgressVisible = _isProgressVisible;
 
-    private UUID mCurrentWorkId;
-    private Observer<WorkInfo> mWorkInfoObserver;
-    private LiveData<WorkInfo> mWorkInfoLiveData;
-    private boolean mIsTaskRunning = false;
+    private final Object mObserverLock = new Object();
+    private volatile UUID mCurrentWorkId;
+    private volatile Observer<WorkInfo> mWorkInfoObserver;
+    private volatile LiveData<WorkInfo> mWorkInfoLiveData;
+    private final AtomicBoolean mIsTaskRunning = new AtomicBoolean(false);
 
-    private String mTaskKey;
-    private TaskStateListener mTaskStateListener;
-    private long mStartTime = 0;
+    private volatile String mTaskKey;
+    private volatile TaskStateListener mTaskStateListener;
+    private volatile long mStartTime = 0;
 
     public TranscriptionTaskViewModel(@NonNull Application application) {
         super(application);
@@ -115,32 +117,22 @@ public class TranscriptionTaskViewModel extends AndroidViewModel {
 
         WorkManager workManager = WorkManager.getInstance(getApplication());
         workManager.enqueue(workRequest);
-        mCurrentWorkId = workRequest.getId();
+
+        final UUID workId = workRequest.getId();
 
         if (mTaskStateListener != null && mTaskKey != null) {
-            mTaskStateListener.updateTaskWorkId(mTaskKey, mCurrentWorkId.toString());
+            mTaskStateListener.updateTaskWorkId(mTaskKey, workId.toString());
         }
 
-        mIsTaskRunning = true;
-        updateTranscriptionRunning(true);
+        if (!mIsTaskRunning.getAndSet(true)) {
+            updateTranscriptionRunning(true);
+        }
 
         _transcriptionText.postValue(getApplication().getString(R.string.transcription_starting));
         _isProgressVisible.postValue(true);
 
-        ensureWorkInfoObserver();
-
-        mWorkInfoLiveData = workManager.getWorkInfoByIdLiveData(mCurrentWorkId);
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            mWorkInfoLiveData.observeForever(mWorkInfoObserver);
-        } else {
-            final UUID workId = mCurrentWorkId;
-            mainHandler.post(() -> {
-                if (mCurrentWorkId != null && mCurrentWorkId.equals(workId)) {
-                    mWorkInfoLiveData = workManager.getWorkInfoByIdLiveData(workId);
-                    mWorkInfoLiveData.observeForever(mWorkInfoObserver);
-                }
-            });
-        }
+        ensureWorkInfoObserver(workId);
+        bindWorkInfoObserver(workManager, workId);
     }
 
     public void observeExistingWork(String workIdStr) {
@@ -148,144 +140,176 @@ public class TranscriptionTaskViewModel extends AndroidViewModel {
         try {
             cleanupObserver();
             final UUID workId = UUID.fromString(workIdStr);
-            mCurrentWorkId = workId;
             if (mStartTime == 0) {
                 mStartTime = System.currentTimeMillis();
             }
             WorkManager workManager = WorkManager.getInstance(getApplication());
 
-            if (!mIsTaskRunning) {
-                mIsTaskRunning = true;
+            if (mIsTaskRunning.compareAndSet(false, true)) {
                 updateTranscriptionRunning(true);
             }
             _isProgressVisible.postValue(true);
 
-            ensureWorkInfoObserver();
-
-            mWorkInfoLiveData = workManager.getWorkInfoByIdLiveData(workId);
-            if (Looper.myLooper() == Looper.getMainLooper()) {
-                mWorkInfoLiveData.observeForever(mWorkInfoObserver);
-            } else {
-                mainHandler.post(() -> {
-                    if (mCurrentWorkId != null && mCurrentWorkId.equals(workId)) {
-                        mWorkInfoLiveData = workManager.getWorkInfoByIdLiveData(workId);
-                        mWorkInfoLiveData.observeForever(mWorkInfoObserver);
-                    }
-                });
-            }
+            ensureWorkInfoObserver(workId);
+            bindWorkInfoObserver(workManager, workId);
         } catch (Exception e) {
             Logger.e(TAG, "Failed to parse work ID: " + workIdStr, e);
+            if (mIsTaskRunning.compareAndSet(true, false)) {
+                updateTranscriptionRunning(false);
+            }
+            _isProgressVisible.postValue(false);
+            cleanupObserver();
         }
     }
 
-    private void ensureWorkInfoObserver() {
-        if (mWorkInfoObserver != null) return;
-        mWorkInfoObserver = new Observer<WorkInfo>() {
-            @Override
-            public void onChanged(WorkInfo workInfo) {
-                if (workInfo != null) {
-                    Data progress = workInfo.getProgress();
-                    String progressMsg = progress.getString(TranscriptionWorker.KEY_PROGRESS);
-                    String progressModel = progress.getString(TranscriptionWorker.KEY_MODEL_NAME);
-                    if (progressModel != null && !progressModel.isEmpty() && mTaskStateListener != null && mTaskKey != null) {
-                        mTaskStateListener.updateTaskModelName(mTaskKey, progressModel);
-                    }
-                    if (progressMsg != null) {
-                        _transcriptionText.postValue(progressMsg);
-                    }
-
-                    if (workInfo.getState().isFinished()) {
-                        _isProgressVisible.postValue(false);
-                        if (mIsTaskRunning) {
-                            mIsTaskRunning = false;
-                            updateTranscriptionRunning(false);
-                        }
-                        long elapsedMs = mStartTime > 0 ? System.currentTimeMillis() - mStartTime : 0;
-                        if (workInfo.getState() == WorkInfo.State.SUCCEEDED) {
-                            String result = workInfo.getOutputData().getString(TranscriptionWorker.KEY_RESULT);
-                            String actualModel = workInfo.getOutputData().getString(TranscriptionWorker.KEY_MODEL_NAME);
-                            if (actualModel != null && !actualModel.isEmpty() && mTaskStateListener != null && mTaskKey != null) {
-                                mTaskStateListener.updateTaskModelName(mTaskKey, actualModel);
-                            }
-                            if (result == null && mTaskStateListener != null && mTaskKey != null) {
-                                TaskEntry entry = mTaskStateListener.getTaskEntry(mTaskKey);
-                                if (entry != null) {
-                                    result = entry.resultText;
-                                }
-                            }
-                            if (result != null) {
-                                _transcriptionText.postValue(result);
-                                if (mTaskStateListener != null && mTaskKey != null) {
-                                    mTaskStateListener.updateTaskResult(mTaskKey, TaskStatus.SUCCEEDED, result, elapsedMs);
-                                }
-                            }
-                        } else if (workInfo.getState() == WorkInfo.State.FAILED) {
-                            String error = workInfo.getOutputData().getString(TranscriptionWorker.KEY_ERROR);
-                            if (error == null) error = "Unknown error";
-                            String errorText;
-                            if ("OUT_OF_MEMORY".equals(error)) {
-                                errorText = getApplication().getString(R.string.error_low_memory);
-                            } else if (error.startsWith(getApplication().getString(R.string.error_transcription_failed)) || error.startsWith("Error")) {
-                                errorText = error;
-                            } else {
-                                errorText = getApplication().getString(R.string.error_transcription_failed) + ": " + error;
-                            }
-                            _transcriptionText.postValue(errorText);
-                            if (mTaskStateListener != null && mTaskKey != null) {
-                                mTaskStateListener.updateTaskResult(mTaskKey, TaskStatus.FAILED, errorText, elapsedMs);
-                            }
-                        } else if (workInfo.getState() == WorkInfo.State.CANCELLED) {
-                            String cancelText = getApplication().getString(R.string.transcription_cancelled);
-                            _transcriptionText.postValue(cancelText);
-                            if (mTaskStateListener != null && mTaskKey != null && mIsTaskRunning) {
-                                mTaskStateListener.updateTaskResult(mTaskKey, TaskStatus.CANCELLED, cancelText, elapsedMs);
-                            }
-                        }
-
-                        // Clean up observer on the stored LiveData reference
-                        mainHandler.post(() -> cleanupObserver());
-                    }
+    private void bindWorkInfoObserver(WorkManager workManager, UUID workId) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            synchronized (mObserverLock) {
+                if (mWorkInfoObserver != null && mCurrentWorkId != null && mCurrentWorkId.equals(workId)) {
+                    mWorkInfoLiveData = workManager.getWorkInfoByIdLiveData(workId);
+                    mWorkInfoLiveData.observeForever(mWorkInfoObserver);
                 }
             }
-        };
+        } else {
+            mainHandler.post(() -> bindWorkInfoObserver(workManager, workId));
+        }
     }
 
-    private void cleanupObserver() {
-        if (mWorkInfoLiveData != null && mWorkInfoObserver != null) {
-            final LiveData<WorkInfo> liveData = mWorkInfoLiveData;
-            final Observer<WorkInfo> observer = mWorkInfoObserver;
+    private void ensureWorkInfoObserver(UUID workId) {
+        synchronized (mObserverLock) {
+            cleanupObserver();
+            mCurrentWorkId = workId;
+            mWorkInfoObserver = new Observer<WorkInfo>() {
+                @Override
+                public void onChanged(WorkInfo workInfo) {
+                    if (workInfo != null) {
+                        Data progress = workInfo.getProgress();
+                        String progressMsg = progress.getString(TranscriptionWorker.KEY_PROGRESS);
+                        String progressModel = progress.getString(TranscriptionWorker.KEY_MODEL_NAME);
+                        if (progressModel != null && !progressModel.isEmpty() && mTaskStateListener != null && mTaskKey != null) {
+                            mTaskStateListener.updateTaskModelName(mTaskKey, progressModel);
+                        }
+                        if (progressMsg != null) {
+                            _transcriptionText.postValue(progressMsg);
+                        }
+
+                        if (workInfo.getState().isFinished()) {
+                            _isProgressVisible.postValue(false);
+                            boolean wasRunning = mIsTaskRunning.compareAndSet(true, false);
+                            if (wasRunning) {
+                                updateTranscriptionRunning(false);
+                            }
+                            long elapsedMs = mStartTime > 0 ? System.currentTimeMillis() - mStartTime : 0;
+                            if (workInfo.getState() == WorkInfo.State.SUCCEEDED) {
+                                String result = workInfo.getOutputData().getString(TranscriptionWorker.KEY_RESULT);
+                                String actualModel = workInfo.getOutputData().getString(TranscriptionWorker.KEY_MODEL_NAME);
+                                if (actualModel != null && !actualModel.isEmpty() && mTaskStateListener != null && mTaskKey != null) {
+                                    mTaskStateListener.updateTaskModelName(mTaskKey, actualModel);
+                                }
+                                if (result == null && mTaskStateListener != null && mTaskKey != null) {
+                                    TaskEntry entry = mTaskStateListener.getTaskEntry(mTaskKey);
+                                    if (entry != null) {
+                                        result = entry.resultText;
+                                    }
+                                }
+                                if (result != null) {
+                                    _transcriptionText.postValue(result);
+                                    if (mTaskStateListener != null && mTaskKey != null && wasRunning) {
+                                        mTaskStateListener.updateTaskResult(mTaskKey, TaskStatus.SUCCEEDED, result, elapsedMs);
+                                    }
+                                }
+                            } else if (workInfo.getState() == WorkInfo.State.FAILED) {
+                                String error = workInfo.getOutputData().getString(TranscriptionWorker.KEY_ERROR);
+                                if (error == null) error = "Unknown error";
+                                String errorText;
+                                if ("OUT_OF_MEMORY".equals(error)) {
+                                    errorText = getApplication().getString(R.string.error_low_memory);
+                                } else if (error.startsWith(getApplication().getString(R.string.error_transcription_failed)) || error.startsWith("Error")) {
+                                    errorText = error;
+                                } else {
+                                    errorText = getApplication().getString(R.string.error_transcription_failed) + ": " + error;
+                                }
+                                _transcriptionText.postValue(errorText);
+                                if (mTaskStateListener != null && mTaskKey != null && wasRunning) {
+                                    mTaskStateListener.updateTaskResult(mTaskKey, TaskStatus.FAILED, errorText, elapsedMs);
+                                }
+                            } else if (workInfo.getState() == WorkInfo.State.CANCELLED) {
+                                String cancelText = getApplication().getString(R.string.transcription_cancelled);
+                                _transcriptionText.postValue(cancelText);
+                                if (mTaskStateListener != null && mTaskKey != null && wasRunning) {
+                                    mTaskStateListener.updateTaskResult(mTaskKey, TaskStatus.CANCELLED, cancelText, elapsedMs);
+                                }
+                            }
+
+                            LiveData<WorkInfo> targetLiveData = mWorkInfoLiveData;
+                            cleanupObserver(targetLiveData, this);
+                        }
+                    }
+                }
+            };
+        }
+    }
+
+    private void dispatchRemoveObserver(LiveData<WorkInfo> liveData, Observer<WorkInfo> observer) {
+        if (liveData != null && observer != null) {
             if (Looper.myLooper() == Looper.getMainLooper()) {
                 liveData.removeObserver(observer);
             } else {
                 mainHandler.post(() -> liveData.removeObserver(observer));
             }
+        }
+    }
+
+    private void cleanupObserver() {
+        LiveData<WorkInfo> liveData;
+        Observer<WorkInfo> observer;
+        synchronized (mObserverLock) {
+            liveData = mWorkInfoLiveData;
+            observer = mWorkInfoObserver;
             mWorkInfoObserver = null;
             mWorkInfoLiveData = null;
             mCurrentWorkId = null;
         }
+        dispatchRemoveObserver(liveData, observer);
+    }
+
+    private void cleanupObserver(LiveData<WorkInfo> targetLiveData, Observer<WorkInfo> targetObserver) {
+        dispatchRemoveObserver(targetLiveData, targetObserver);
+        synchronized (mObserverLock) {
+            if (targetLiveData != null && targetLiveData == mWorkInfoLiveData && targetObserver == mWorkInfoObserver) {
+                mWorkInfoObserver = null;
+                mWorkInfoLiveData = null;
+                mCurrentWorkId = null;
+            }
+        }
     }
 
     public void stopTranscription() {
-        if (mCurrentWorkId != null) {
-            Logger.i(TAG, "Stopping transcription task: " + mCurrentWorkId);
-            WorkManager workManager = WorkManager.getInstance(getApplication());
-            workManager.cancelWorkById(mCurrentWorkId);
-
-            if (mTaskStateListener != null && mTaskKey != null) {
-                long elapsedMs = mStartTime > 0 ? System.currentTimeMillis() - mStartTime : 0;
-                String cancelText = getApplication().getString(R.string.transcription_cancelled);
-                _transcriptionText.postValue(cancelText);
-                mTaskStateListener.updateTaskResult(mTaskKey, TaskStatus.CANCELLED, cancelText, elapsedMs);
-            }
-
-            cleanupObserver();
-
-            if (mIsTaskRunning) {
-                mIsTaskRunning = false;
-                updateTranscriptionRunning(false);
-            }
-            _isProgressVisible.postValue(false);
+        UUID workIdToCancel;
+        synchronized (mObserverLock) {
+            workIdToCancel = mCurrentWorkId;
         }
+        cleanupObserver();
+
+        if (workIdToCancel != null) {
+            Logger.i(TAG, "Stopping transcription task: " + workIdToCancel);
+            WorkManager workManager = WorkManager.getInstance(getApplication());
+            workManager.cancelWorkById(workIdToCancel);
+        }
+
+        boolean wasRunning = mIsTaskRunning.compareAndSet(true, false);
+        if (wasRunning) {
+            updateTranscriptionRunning(false);
+        }
+
+        if (mTaskStateListener != null && mTaskKey != null && wasRunning) {
+            long elapsedMs = mStartTime > 0 ? System.currentTimeMillis() - mStartTime : 0;
+            String cancelText = getApplication().getString(R.string.transcription_cancelled);
+            _transcriptionText.postValue(cancelText);
+            mTaskStateListener.updateTaskResult(mTaskKey, TaskStatus.CANCELLED, cancelText, elapsedMs);
+        }
+
+        _isProgressVisible.postValue(false);
     }
 
     public void clearTranscription() {
@@ -294,11 +318,12 @@ public class TranscriptionTaskViewModel extends AndroidViewModel {
     }
 
     public void dispose() {
-        stopTranscription();
-        mTaskStateListener = null;
-        mTaskKey = null;
-        if (mainHandler != null) {
-            mainHandler.removeCallbacksAndMessages(null);
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            stopTranscription();
+            mTaskStateListener = null;
+            mTaskKey = null;
+        } else {
+            mainHandler.post(this::dispose);
         }
     }
 

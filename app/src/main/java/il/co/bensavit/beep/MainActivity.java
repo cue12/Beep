@@ -19,6 +19,7 @@ import androidx.core.content.IntentCompat;
 import androidx.core.text.HtmlCompat;
 import androidx.lifecycle.ViewModelProvider;
 import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.RecyclerView;
 
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.snackbar.Snackbar;
@@ -77,6 +78,7 @@ public class MainActivity extends AppCompatActivity {
     private TranscriptionTaskAdapter taskAdapter;
     private Snackbar activeSnackbar;
     private MaterialTapTargetSequence activeTutorialSequence;
+    private boolean isTutorialRunning = false;
 
     private static final String TAG = "MainActivity";
     private static final Pattern HTML_TAG_PATTERN = Pattern.compile("<[a-zA-Z/][^>]*>");
@@ -101,6 +103,33 @@ public class MainActivity extends AppCompatActivity {
     private ShimmerDrawable cardShimmer;
     private final Runnable showTutorialRunnable = this::showTutorialPrompt;
 
+    private final RecyclerView.AdapterDataObserver adapterDataObserver = new RecyclerView.AdapterDataObserver() {
+        @Override
+        public void onChanged() {
+            checkEmptyState();
+        }
+
+        @Override
+        public void onItemRangeInserted(int positionStart, int itemCount) {
+            checkEmptyState();
+        }
+
+        @Override
+        public void onItemRangeRemoved(int positionStart, int itemCount) {
+            checkEmptyState();
+        }
+
+        @Override
+        public void onItemRangeChanged(int positionStart, int itemCount) {
+            checkEmptyState();
+        }
+
+        @Override
+        public void onItemRangeMoved(int fromPosition, int toPosition, int itemCount) {
+            checkEmptyState();
+        }
+    };
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -113,6 +142,7 @@ public class MainActivity extends AppCompatActivity {
         inAppUpdateManager.checkForUpdates(false);
 
         setupRecyclerView();
+        cardShimmer = ShimmerDrawable.attachTo(binding.outputCard, BackgroundAnimator.getModeAccentColor(viewModel.isGeminiSelected.getValue()));
         setupObservers();
         setupFragmentResultListeners();
         restoreExistingTasks();
@@ -188,7 +218,6 @@ public class MainActivity extends AppCompatActivity {
 
         updateToggleAllButtonState();
 
-        cardShimmer = ShimmerDrawable.attachTo(binding.outputCard, BackgroundAnimator.getModeAccentColor(viewModel.isGeminiSelected.getValue()));
         binding.toolbar.setOnLongClickListener(v -> {
             viewModel.setTutorialShown(false);
             showSnackbar("Tutorial state reset!");
@@ -198,8 +227,6 @@ public class MainActivity extends AppCompatActivity {
         updateModeMenuTitle(viewModel.isGeminiSelected.getValue());
 
         setupToolbarSwipeGestures();
-
-        backgroundAnimator.start(binding.getRoot(), viewModel.isGeminiSelected.getValue());
 
         if (savedInstanceState == null) {
             handleIntent(getIntent());
@@ -240,8 +267,31 @@ public class MainActivity extends AppCompatActivity {
                 setAllTasksMinimized(minimize);
             }
         });
+
+        taskAdapter.registerAdapterDataObserver(adapterDataObserver);
         binding.recyclerViewTasks.setAdapter(taskAdapter);
         setupTaskContainerGesture();
+        checkEmptyState();
+    }
+
+    private void checkEmptyState() {
+        if (binding == null || taskAdapter == null) return;
+        boolean isEmpty = taskAdapter.getItemCount() == 0;
+        binding.containerEmptyState.setVisibility(isEmpty ? View.VISIBLE : View.GONE);
+        updateLottieAnimationState(isEmpty);
+    }
+
+    private void updateLottieAnimationState(boolean isEmpty) {
+        if (binding == null) return;
+        if (isEmpty && !isTutorialRunning) {
+            if (!binding.lottieEmptyState.isAnimating()) {
+                binding.lottieEmptyState.playAnimation();
+            }
+        } else {
+            if (binding.lottieEmptyState.isAnimating()) {
+                binding.lottieEmptyState.pauseAnimation();
+            }
+        }
     }
 
     private void updateTaskList() {
@@ -393,11 +443,7 @@ public class MainActivity extends AppCompatActivity {
 
     private void setupObservers() {
         viewModel.isGeminiSelected.observe(this, selected -> {
-            if (Boolean.TRUE.equals(TranscriptionTaskViewModel.isAnyTranscriptionRunning())) {
-                backgroundAnimator.pause(binding.getRoot(), selected);
-            } else {
-                backgroundAnimator.start(binding.getRoot(), selected);
-            }
+            updateBackgroundAnimatorState();
             if (cardShimmer != null) {
                 cardShimmer.setHighlightColor(BackgroundAnimator.getModeAccentColor(selected));
             }
@@ -472,6 +518,7 @@ public class MainActivity extends AppCompatActivity {
             if (modeItem != null) {
                 modeItem.setEnabled(!running);
             }
+            updateBackgroundAnimatorState();
         });
 
         TranscriptionTaskViewModel.activeTaskCount.observe(this, count -> updateModelSubtitle());
@@ -585,8 +632,10 @@ public class MainActivity extends AppCompatActivity {
         if (activeTutorialSequence != null) {
             activeTutorialSequence.dismiss();
             activeTutorialSequence = null;
+            isTutorialRunning = false;
         }
-        activeTutorialSequence = TutorialManager.showTutorialPrompt(
+
+        MaterialTapTargetSequence sequence = TutorialManager.showTutorialPrompt(
                 this,
                 binding,
                 viewModel,
@@ -595,16 +644,30 @@ public class MainActivity extends AppCompatActivity {
                     @Override
                     public void onTutorialCompleted() {
                         activeTutorialSequence = null;
+                        isTutorialRunning = false;
+                        checkEmptyState();
                         showSnackbar(getString(R.string.tutorial_completed));
                     }
 
                     @Override
                     public void onTutorialSkipped() {
                         activeTutorialSequence = null;
+                        isTutorialRunning = false;
+                        checkEmptyState();
                         showSnackbar(getString(R.string.tutorial_skipped));
                     }
                 }
         );
+
+        if (sequence != null) {
+            activeTutorialSequence = sequence;
+            isTutorialRunning = true;
+            updateLottieAnimationState(taskAdapter != null && taskAdapter.getItemCount() == 0);
+        } else {
+            activeTutorialSequence = null;
+            isTutorialRunning = false;
+            checkEmptyState();
+        }
     }
 
     private void handleSharedUri(android.net.Uri uri) {
@@ -754,7 +817,13 @@ public class MainActivity extends AppCompatActivity {
                 return true;
             }
         } else {
-            if (!il.co.bensavit.beep.single.LocalWhisper.INSTANCE.isInitialized()) {
+            String modelName = viewModel.currentModelName.getValue();
+            if (modelName == null || modelName.isEmpty()) {
+                modelName = viewModel.getSettingsManager().getModelName();
+            }
+            boolean modelOnDisk = il.co.bensavit.beep.data.ModelRepository.verifyModel(this, modelName);
+            boolean isInitialized = il.co.bensavit.beep.single.LocalWhisper.INSTANCE.isInitialized();
+            if (!modelOnDisk && !isInitialized) {
                 showSnackbar(getString(R.string.model_not_loaded_message), getString(R.string.button_load_model),
                         v -> onDownloadModelClick(null));
                 new MaterialAlertDialogBuilder(this)
@@ -1036,16 +1105,44 @@ public class MainActivity extends AppCompatActivity {
         if (inAppUpdateManager != null) {
             inAppUpdateManager.checkOnResume();
         }
+        checkEmptyState();
         updateModelSubtitle();
+        updateBackgroundAnimatorState();
+    }
+
+    private void updateBackgroundAnimatorState() {
+        if (backgroundAnimator != null && binding != null && viewModel != null) {
+            if (Boolean.TRUE.equals(TranscriptionTaskViewModel.isAnyTranscriptionRunning())) {
+                backgroundAnimator.pause(binding.getRoot());
+            } else {
+                backgroundAnimator.start(binding.getRoot());
+            }
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        if (binding != null && binding.lottieEmptyState.isAnimating()) {
+            binding.lottieEmptyState.pauseAnimation();
+        }
+        if (activeTutorialSequence != null) {
+            activeTutorialSequence.dismiss();
+            activeTutorialSequence = null;
+            isTutorialRunning = false;
+        }
+        if (backgroundAnimator != null) {
+            backgroundAnimator.pause(binding != null ? binding.getRoot() : null);
+        }
     }
 
     @Override
     protected void onDestroy() {
-        super.onDestroy();
         dismissActiveSnackbar();
         if (activeTutorialSequence != null) {
             activeTutorialSequence.dismiss();
             activeTutorialSequence = null;
+            isTutorialRunning = false;
         }
         if (binding != null) {
             binding.toolbar.removeCallbacks(showTutorialRunnable);
@@ -1053,7 +1150,11 @@ public class MainActivity extends AppCompatActivity {
         if (inAppUpdateManager != null) {
             inAppUpdateManager.unregister();
         }
+        if (taskAdapter != null) {
+            taskAdapter.unregisterAdapterDataObserver(adapterDataObserver);
+        }
         backgroundAnimator.stop();
         binding = null;
+        super.onDestroy();
     }
 }

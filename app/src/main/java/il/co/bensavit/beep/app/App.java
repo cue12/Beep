@@ -12,10 +12,13 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
+import il.co.bensavit.beep.TranscriptionTaskViewModel;
 import il.co.bensavit.beep.data.ModelRepository;
 import il.co.bensavit.beep.data.SettingsManager;
 import il.co.bensavit.beep.services.GeminiService;
 import il.co.bensavit.beep.services.WhisperService;
+import android.os.Process;
+import il.co.bensavit.beep.utils.Logger;
 import il.co.bensavit.beep.utils.StorageUtils;
 import il.co.bensavit.beep.workers.CleanupWorker;
 
@@ -47,6 +50,7 @@ public class App extends Application {
   public void onCreate() {
     super.onCreate();
     instance = this;
+    setupUncaughtExceptionHandler();
     DynamicColors.applyToActivitiesIfAvailable(this);
     StorageUtils.ensureDirectoriesExist(this);
 
@@ -66,8 +70,8 @@ public class App extends Application {
   public void onTrimMemory(int level) {
     super.onTrimMemory(level);
     if (level == TRIM_MEMORY_RUNNING_CRITICAL || level == TRIM_MEMORY_COMPLETE) {
-      if (il.co.bensavit.beep.TranscriptionTaskViewModel.isAnyTranscriptionRunning()) {
-        il.co.bensavit.beep.utils.Logger.w("App", "Critical system memory level: " + level + " while transcription tasks are active!");
+      if (TranscriptionTaskViewModel.isAnyTranscriptionRunning()) {
+        Logger.w("App", "Critical system memory level: " + level + " while transcription tasks are active!");
       }
     }
     // Release native resources if memory is low, we are in background, and NOT busy
@@ -86,6 +90,23 @@ public class App extends Application {
 
   public ExecutorService getExecutorService() {
     return executorService;
+  }
+
+  private void setupUncaughtExceptionHandler() {
+    Thread.UncaughtExceptionHandler defaultHandler = Thread.getDefaultUncaughtExceptionHandler();
+    Thread.setDefaultUncaughtExceptionHandler((thread, throwable) -> {
+      try {
+        Logger.e("UncaughtException", "Fatal uncaught exception on thread: " + thread.getName(), throwable);
+      } catch (Throwable t) {
+        // Ignore secondary errors during crash handling
+      } finally {
+        if (defaultHandler != null) {
+          defaultHandler.uncaughtException(thread, throwable);
+        } else {
+          Process.killProcess(Process.myPid());
+        }
+      }
+    });
   }
 
   private void scheduleCleanup() {

@@ -310,10 +310,13 @@ public class MainViewModel extends AndroidViewModel implements TaskStateListener
 
         mSharedDir = StorageUtils.getSharedDir(application);
 
-        // Copy sample file if not exists so it will be shown in history
+        // Copy sample file if not exists or is empty so it will be shown in history
         executorService.execute(() -> {
             File sampleFile = new File(mSharedDir, "jfk.wav");
-            if (!sampleFile.exists()) {
+            if (!sampleFile.exists() || sampleFile.length() == 0) {
+                if (sampleFile.exists() && !sampleFile.delete()) {
+                    Logger.w(TAG, "Failed to delete corrupted or empty sample file before re-copying");
+                }
                 AssetUtils.copyFileFromAssets(application, "samples/jfk.wav", sampleFile);
             }
         });
@@ -628,6 +631,10 @@ public class MainViewModel extends AndroidViewModel implements TaskStateListener
 
     public File getSharedFilesDir() {
         return mSharedDir;
+    }
+
+    public SettingsManager getSettingsManager() {
+        return settingsManager;
     }
 
     public boolean isTutorialShown() {

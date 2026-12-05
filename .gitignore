@@ -24,6 +24,7 @@ local.properties
 .idea/modules.xml
 .idea/vcs.xml
 .idea/jarRepositories.xml
+.idea/deploymentTargetSelector.xml
 *.iml
 *.iws
 

@@ -42,15 +42,32 @@ public class WhisperLib {
       }
     }
 
+    boolean loaded = false;
     if (loadVfpv4) {
-      Log.d(LOG_TAG, "Loading libwhisper_vfpv4.so");
-      System.loadLibrary("whisper_vfpv4");
+      try {
+        Log.d(LOG_TAG, "Loading libwhisper_vfpv4.so");
+        System.loadLibrary("whisper_vfpv4");
+        loaded = true;
+      } catch (Throwable t) {
+        Log.w(LOG_TAG, "Failed to load libwhisper_vfpv4.so, falling back to libwhisper.so", t);
+      }
     } else if (loadV8fp16) {
-      Log.d(LOG_TAG, "Loading libwhisper_v8fp16_va.so");
-      System.loadLibrary("whisper_v8fp16_va");
-    } else {
-      Log.d(LOG_TAG, "Loading libwhisper.so");
-      System.loadLibrary("whisper");
+      try {
+        Log.d(LOG_TAG, "Loading libwhisper_v8fp16_va.so");
+        System.loadLibrary("whisper_v8fp16_va");
+        loaded = true;
+      } catch (Throwable t) {
+        Log.w(LOG_TAG, "Failed to load libwhisper_v8fp16_va.so, falling back to libwhisper.so", t);
+      }
+    }
+
+    if (!loaded) {
+      try {
+        Log.d(LOG_TAG, "Loading libwhisper.so");
+        System.loadLibrary("whisper");
+      } catch (Throwable t) {
+        Log.e(LOG_TAG, "Failed to load primary libwhisper.so", t);
+      }
     }
   }
 

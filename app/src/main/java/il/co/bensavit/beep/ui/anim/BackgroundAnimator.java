@@ -5,7 +5,7 @@ import android.animation.ValueAnimator;
 import android.view.View;
 
 /**
- * Controller for animating canvas backdrop colors dynamically based on engine mode selection.
+ * Controller for animating canvas backdrop colors dynamically.
  *
  * <p><b>Architecture Metadata:</b></p>
  * <ul>
@@ -41,19 +41,22 @@ public class BackgroundAnimator {
     /**
      * Starts the background flicker animation.
      *
-     * @param root               The root view whose background will be animated.
-     * @param isGeminiSelected   True if Online (Gemini) mode is active, false for Local.
+     * @param root The root view whose background will be animated.
      */
-    public void start(View root, Boolean isGeminiSelected) {
+    public void start(View root) {
         if (root == null) return;
         ensureBackdropDrawable(root);
+
+        if (animator != null && animator.isRunning()) {
+            return;
+        }
 
         if (animator != null) {
             animator.cancel();
         }
 
-        final int[] baseColors = getBaseColors(false);
-        final int[] flickColors = getFlickColors(false);
+        final int[] baseColors = getBaseColors();
+        final int[] flickColors = getFlickColors();
 
         animator = ValueAnimator.ofFloat(0f, 1f);
         animator.setDuration(ANIMATION_DURATION_MS);
@@ -77,18 +80,40 @@ public class BackgroundAnimator {
     }
 
     /**
-     * Pauses the animation and sets the backdrop to the stable base colors.
+     * Starts the background flicker animation.
+     *
+     * @param root               The root view whose background will be animated.
+     * @param isGeminiSelected   Unused mode flag (retained for backward compatibility).
      */
-    public void pause(View root, Boolean isGeminiSelected) {
+    public void start(View root, Boolean isGeminiSelected) {
+        start(root);
+    }
+
+    /**
+     * Pauses the animation and sets the backdrop to the stable base colors.
+     *
+     * @param root The root view whose background will be animated.
+     */
+    public void pause(View root) {
         cancelAnimator();
         if (root == null) return;
         ensureBackdropDrawable(root);
 
-        final int[] baseColors = getBaseColors(false);
+        final int[] baseColors = getBaseColors();
         if (backdropDrawable != null) {
             backdropDrawable.setColors(baseColors);
         }
         ShimmerDrawable.setGlobalProgress(0f);
+    }
+
+    /**
+     * Pauses the animation and sets the backdrop to the stable base colors.
+     *
+     * @param root               The root view whose background will be animated.
+     * @param isGeminiSelected   Unused mode flag (retained for backward compatibility).
+     */
+    public void pause(View root, Boolean isGeminiSelected) {
+        pause(root);
     }
 
     /**
@@ -116,11 +141,11 @@ public class BackgroundAnimator {
         }
     }
 
-    private int[] getBaseColors(boolean isGeminiSelected) {
+    private int[] getBaseColors() {
         return NEUTRAL_BASE_COLORS;
     }
 
-    private int[] getFlickColors(boolean isGeminiSelected) {
+    private int[] getFlickColors() {
         return NEUTRAL_FLICK_COLORS;
     }
 }
