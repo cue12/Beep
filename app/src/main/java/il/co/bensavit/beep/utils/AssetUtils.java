@@ -10,6 +10,17 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 
+/**
+ * Utility class for reading asset files and copying static assets to app private storage.
+ *
+ * <p><b>Architecture Metadata:</b></p>
+ * <ul>
+ *   <li><b>Threading Model:</b> Thread-Safe / Utility - Pure static helper functions</li>
+ *   <li><b>Singleton / Scope:</b> N/A (Utility Class)</li>
+ *   <li><b>Architectural Role:</b> Utility / Asset Reader Helper</li>
+ *   <li><b>Statefulness:</b> Stateless</li>
+ * </ul>
+ */
 public class AssetUtils {
   private static final String TAG = "AssetUtils";
 

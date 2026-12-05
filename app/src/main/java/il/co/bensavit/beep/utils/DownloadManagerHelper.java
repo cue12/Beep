@@ -5,6 +5,17 @@ import android.content.Context;
 import android.net.Uri;
 import android.os.Environment;
 
+/**
+ * Utility helper for configuring and enqueuing direct URL file downloads via system DownloadManager.
+ *
+ * <p><b>Architecture Metadata:</b></p>
+ * <ul>
+ *   <li><b>Threading Model:</b> Thread-Safe / Utility</li>
+ *   <li><b>Singleton / Scope:</b> N/A (Utility Class)</li>
+ *   <li><b>Architectural Role:</b> Utility / System DownloadManager Helper</li>
+ *   <li><b>Statefulness:</b> Stateless</li>
+ * </ul>
+ */
 public class DownloadManagerHelper {
     private static final String TAG = "DownloadManagerHelper";
 

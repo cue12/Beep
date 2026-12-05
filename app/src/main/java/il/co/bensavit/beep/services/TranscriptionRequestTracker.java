@@ -7,6 +7,14 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Thread-safe manager for tracking active transcription requests, active counters, and cancellation states.
+ *
+ * <p><b>Architecture Metadata:</b></p>
+ * <ul>
+ *   <li><b>Threading Model:</b> Multiple Threads / Thread-Safe - Uses ConcurrentHashMap for lock-free set operations</li>
+ *   <li><b>Singleton / Scope:</b> Not a Singleton (Request state manager instance)</li>
+ *   <li><b>Architectural Role:</b> Domain Service / Request Lifecycle Manager</li>
+ *   <li><b>Statefulness:</b> Stateful (Manages set of active and cancelled request IDs)</li>
+ * </ul>
  */
 public class TranscriptionRequestTracker {
 

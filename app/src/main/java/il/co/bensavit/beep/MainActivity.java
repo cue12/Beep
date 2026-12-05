@@ -56,6 +56,19 @@ import il.co.bensavit.beep.utils.InAppUpdateManager;
 import il.co.bensavit.beep.utils.Logger;
 import il.co.bensavit.beep.utils.ModelUtils;
 
+/**
+ * Main Activity host and primary presentation view for Beep.
+ * Manages UI view bindings, incoming share intents, engine mode toggles, dialog displays,
+ * and user onboarding sequences.
+ *
+ * <p><b>Architecture Metadata:</b></p>
+ * <ul>
+ *   <li><b>Threading Model:</b> Main Thread (UI Thread)</li>
+ *   <li><b>Singleton / Scope:</b> Not a Singleton (Android Activity Component lifecycle managed by OS)</li>
+ *   <li><b>Architectural Role:</b> Presentation View / UI Host</li>
+ *   <li><b>Statefulness:</b> Stateful (Manages ViewBinding, dialog instances, and layout state)</li>
+ * </ul>
+ */
 public class MainActivity extends AppCompatActivity {
 
     private ActivityMainBinding binding;

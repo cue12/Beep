@@ -19,6 +19,14 @@ import androidx.annotation.Nullable;
  * A custom Drawable that renders a light-colored surface with a subtle, fine textured
  * pattern (diagonal cross-hatch weave, micro dot grid, and soft rounded border)
  * for the task view backdrop.
+ *
+ * <p><b>Architecture Metadata:</b></p>
+ * <ul>
+ *   <li><b>Threading Model:</b> Main Thread (UI Thread) - Canvas rendering on Main Thread</li>
+ *   <li><b>Singleton / Scope:</b> Not a Singleton (Custom Drawable instance)</li>
+ *   <li><b>Architectural Role:</b> Presentation View / Visual Component</li>
+ *   <li><b>Statefulness:</b> Stateful (Manages canvas paints and bounds)</li>
+ * </ul>
  */
 public class LightTextureDrawable extends Drawable {
 

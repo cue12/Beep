@@ -8,6 +8,17 @@ import android.os.VibratorManager;
 
 import il.co.bensavit.beep.data.SettingsManager;
 
+/**
+ * Utility class providing system haptics and completion vibration feedback.
+ *
+ * <p><b>Architecture Metadata:</b></p>
+ * <ul>
+ *   <li><b>Threading Model:</b> Main Thread / Thread-Safe Utility - Called from UI/Worker threads</li>
+ *   <li><b>Singleton / Scope:</b> N/A (Utility Class)</li>
+ *   <li><b>Architectural Role:</b> Utility / System Haptics Utility</li>
+ *   <li><b>Statefulness:</b> Stateless</li>
+ * </ul>
+ */
 public class VibrationUtils {
     private static final String TAG = "VibrationUtils";
 

@@ -476,6 +476,66 @@ sequenceDiagram
 * **UI Dispatching**: Main thread updates are explicitly handled using `HandlerCompat.createAsync(Looper.getMainLooper())` or `LiveData.postValue()`.
 * **Native Memory Management**: `App.onTrimMemory()` triggers `WhisperService.release()` when system memory is low and no active transcriptions are running.
 
+### Class Threading, Concurrency & Singleton Architecture Matrix
+
+| Package & Class Name | Threading Model | Singleton Status / Scope | Architectural Role | Statefulness | Synchronization / Thread Guarantee |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **`il.co.bensavit.beep.MainActivity`** | Main Thread (UI Thread) | Not a Singleton (Activity) | Presentation View / UI Host | Stateful | Main Looper / ViewBinding |
+| **`il.co.bensavit.beep.MainViewModel`** | Main Thread (State Owner) | ViewModel-Scoped (Activity) | Presentation ViewModel / State Holder | Stateful | Main Thread / LiveData observers |
+| **`il.co.bensavit.beep.TranscriptionTaskViewModel`** | Main Thread (State Owner) | ViewModel-Scoped (Task) | Task ViewModel / Work Observer | Stateful | Main Thread / WorkManager LiveData |
+| **`il.co.bensavit.beep.TaskStateListener`** | Main Thread / Callback | N/A (Interface) | UI Event Listener Interface | Stateless | Main Looper callback |
+| **`il.co.bensavit.beep.app.App`** | Multiple Threads | Application Singleton | Application Host & Executor Pool | Stateful | Android Application lifecycle |
+| **`il.co.bensavit.beep.audio.AudioPreparer`** | Background Thread | Not a Singleton (Helper) | Audio Converter & Cache Helper | Stateless | Background Executor |
+| **`il.co.bensavit.beep.bean.WhisperSegment`** | Thread-Safe / Data | Not a Singleton (Data Model) | Audio Segment Data Model | Immutable | Read-only value object |
+| **`il.co.bensavit.beep.data.TaskEntry`** | Main Thread / Guarded by Repository | Not a Singleton (Data Model) | Encrypted Task Data Entity | Stateful | Guarded by TaskRepository synchronized access |
+| **`il.co.bensavit.beep.data.HistoryItem`** | Thread-Safe / Data | Not a Singleton (Data Model) | Audio File History Item | Immutable | Read-only value object |
+| **`il.co.bensavit.beep.data.TaskStatus`** | Thread-Safe / Enum | N/A (Enum) | Task Execution State Enum | Immutable | Thread-safe JVM Enum |
+| **`il.co.bensavit.beep.data.TaskRepository`** | Multiple Threads | Singleton (`getInstance()`) | Task Persistence Repository (SSOT) | Stateful | Synchronized methods & EncryptedPrefs |
+| **`il.co.bensavit.beep.data.ModelRepository`** | Multiple Threads | Application-Scoped | Model Catalog & Download SSOT | Stateful | ExecutorService & CountDownLatch |
+| **`il.co.bensavit.beep.data.SettingsManager`** | Multiple Threads | Application-Scoped | Encrypted User Preferences SSOT | Stateful | EncryptedSharedPreferences thread-safe |
+| **`il.co.bensavit.beep.services.WhisperService`** | Multiple Threads | Singleton (`WhisperService.INSTANCE`) | Offline/Online Transcription Router | Stateful | Synchronized blocks & atomic state |
+| **`il.co.bensavit.beep.services.GeminiService`** | Multiple Threads | Singleton (`GeminiService.INSTANCE`) | Cloud Gemini AI Facade | Stateful | Thread-safe delegation & futures |
+| **`il.co.bensavit.beep.services.NativeWhisperExecutor`** | Background Thread | Not a Singleton (Task Executor) | Native C++ Whisper Inference Runner | Stateful | Background Executor & OS Thread Priority |
+| **`il.co.bensavit.beep.services.ServiceUtils`** | Thread-Safe / Utility | N/A (Utility Class) | Service Layer Helper | Stateless | Pure static functions |
+| **`il.co.bensavit.beep.services.TranscriptionCallback`** | Thread-Safe / Callback | N/A (Interface) | Transcription Event Callback | Stateless | Interface contract |
+| **`il.co.bensavit.beep.services.TranscriptionRequestTracker`** | Multiple Threads | Not a Singleton (Manager) | Task ID & Cancellation Tracker | Stateful | ConcurrentHashMap & AtomicInteger |
+| **`il.co.bensavit.beep.services.TranscriptionResultFormatter`** | Thread-Safe / Functional | N/A (Utility Class) | Result Text Formatter | Stateless | Pure static functional helpers |
+| **`il.co.bensavit.beep.services.TranscriptionWorker`** | Background Thread | Not a Singleton (Worker) | WorkManager Task Execution Worker | Stateful | Background Worker thread |
+| **`il.co.bensavit.beep.services.gemini.GeminiApiClient`** | Multiple Threads | Singleton (Static Instance) | Gemini REST & Model Client | Stateful | AtomicReference & background futures |
+| **`il.co.bensavit.beep.services.gemini.GeminiModelFallbackPolicy`** | Thread-Safe / Policy | Singleton (Static Instance) | Gemini Retry & Fallback Policy | Stateless | Pure functional evaluation |
+| **`il.co.bensavit.beep.services.gemini.GeminiPromptRepository`** | Thread-Safe / Asset | Singleton (Static Instance) | Gemini Prompt Asset Manager | Stateful | In-memory prompt cache |
+| **`il.co.bensavit.beep.services.gemini.GeminiRequestManager`** | Multiple Threads | Singleton (Static Instance) | Lock-Free Request & Cancel Tracker | Stateful | ConcurrentHashMap & ListenableFuture cancel |
+| **`il.co.bensavit.beep.services.gemini.TranscribeWithGeminiUseCase`** | Background Thread | Singleton (Static Instance) | Gemini 2-Phase Pipeline UseCase | Stateless | ChatFutures background execution |
+| **`il.co.bensavit.beep.single.LocalWhisper`** | Multiple Threads | Singleton (`LocalWhisper.INSTANCE`) | Native C++ Whisper Context Host | Stateful | Synchronized JNI context pointer (`long`) |
+| **`il.co.bensavit.beep.workers.CleanupWorker`** | Background Thread | Not a Singleton (Worker) | WorkManager Cache Cleanup Worker | Stateful | Background Worker thread |
+| **`il.co.bensavit.beep.ui.HistoryFilePicker`** | Main Thread (UI Thread) | Not a Singleton (BottomSheet) | Audio History File Picker UI | Stateful | Main Looper / BottomSheet UI |
+| **`il.co.bensavit.beep.ui.ModelDownloadListAdapter`** | Main Thread (UI Thread) | Not a Singleton (Adapter) | Model Catalog List Adapter | Stateful | RecyclerView UI thread |
+| **`il.co.bensavit.beep.ui.ModelPickerAndDownloader`** | Main Thread (UI Thread) | N/A (Utility Class) | Model Selection Dialog Controller | Stateless | Main Looper / Dialog UI |
+| **`il.co.bensavit.beep.ui.TutorialManager`** | Main Thread (UI Thread) | Not a Singleton (Controller) | Material Onboarding Prompt Controller| Stateful | Main Looper / TapTargetSequence |
+| **`il.co.bensavit.beep.ui.adapter.TaskActionListener`** | Main Thread / Callback | N/A (Interface) | Task Action Callback Interface | Stateless | UI event contract |
+| **`il.co.bensavit.beep.ui.adapter.TranscriptionTaskAdapter`** | Main Thread (UI Thread) | Not a Singleton (Adapter) | Task Card RecyclerView Adapter | Stateful | RecyclerView UI thread |
+| **`il.co.bensavit.beep.ui.adapter.TranscriptionTaskViewHolder`** | Main Thread (UI Thread) | Not a Singleton (ViewHolder) | Task Card View Holder & UI Bindings | Stateful | ViewBinding & layout animations |
+| **`il.co.bensavit.beep.ui.anim.*`** | Main Thread (UI Thread) | Not a Singleton (Drawables) | Custom Drawables & Animators | Stateful | Canvas rendering on Main Thread |
+| **`il.co.bensavit.beep.ui.dialogs.*`** | Main Thread (UI Thread) | Not a Singleton (Dialogs) | Modal UI Dialog Fragments | Stateful | Fragment lifecycle on Main Thread |
+| **`il.co.bensavit.beep.utils.AssetUtils`** | Thread-Safe / Utility | N/A (Utility Class) | Asset Reader Helper | Stateless | Pure static functions |
+| **`il.co.bensavit.beep.utils.AudioConverter`** | Background Thread | N/A (Utility Class) | MediaCodec PCM Audio Converter | Stateful | Background thread & OS thread priority |
+| **`il.co.bensavit.beep.utils.DownloadManagerHelper`** | Thread-Safe / Utility | N/A (Utility Class) | System DownloadManager Helper | Stateless | Pure static functions |
+| **`il.co.bensavit.beep.utils.DriveDownloadManagerHelper`** | Background Thread | N/A (Utility Class) | Google Drive Download Resolver | Stateless | HttpURLConnection background thread |
+| **`il.co.bensavit.beep.utils.FileUtils`** | Thread-Safe / Utility | N/A (Utility Class) | File System Utilities | Stateless | Pure static functions |
+| **`il.co.bensavit.beep.utils.InAppUpdateManager`** | Main Thread (UI Thread) | Not a Singleton (Manager) | Google Play App Update Manager | Stateful | Play Core AppUpdateManager |
+| **`il.co.bensavit.beep.utils.Logger`** | Multiple Threads | Singleton (Static Log Buffer) | System Log Buffer & Observers | Stateful | CopyOnWriteArrayList & synchronized |
+| **`il.co.bensavit.beep.utils.ModelUtils`** | Thread-Safe / Utility | N/A (Utility Class) | Model Name, Checksum & Format Helper| Stateless | Pure static functions |
+| **`il.co.bensavit.beep.utils.StorageUtils`** | Thread-Safe / Utility | N/A (Utility Class) | App Storage Path Resolver | Stateless | Pure static functions |
+| **`il.co.bensavit.beep.utils.TaskTimeoutScheduler`** | Multiple Threads | Singleton (`getInstance()`) | Task Timeout Monitor | Stateful | ScheduledExecutorService |
+| **`il.co.bensavit.beep.utils.VibrationUtils`** | Main Thread / Utility | N/A (Utility Class) | Haptics & Vibration Utility | Stateless | System Vibrator service |
+| **`il.co.bensavit.beep.utils.WavHeaderValidator`** | Thread-Safe / Functional | N/A (Utility Class) | Binary WAV Header Inspection | Stateless | Pure functional binary inspection |
+| **`il.co.bensavit.beep.utils.WaveEncoder`** | Background Thread | N/A (Utility Class) | PCM to WAV Binary Encoder | Stateless | Off-main PCM array encoding |
+| **`com.whispercpp.java.whisper.CpuInfo`** | Thread-Safe / Utility | Not a Singleton (Helper) | Hardware CPU Feature Detector | Stateful | Holds CPU info string lines |
+| **`com.whispercpp.java.whisper.WhisperContext`** | Multiple Threads | Not a Singleton (Context) | Native C++ Context Handle (`long`) | Stateful | Synchronized native memory access |
+| **`com.whispercpp.java.whisper.WhisperCpuConfig`** | Thread-Safe / Utility | N/A (Utility Class) | Native JNI Bridge / CPU Thread Configurator | Stateless | Pure static functions |
+| **`com.whispercpp.java.whisper.WhisperLib`** | Multiple Threads | N/A (JNI Bridge) | Static JNI Native Library Wrapper | Stateful | Static `System.loadLibrary` & JNI |
+| **`com.whispercpp.java.whisper.WhisperUtils`** | Thread-Safe / Utility | N/A (Utility Class) | Native Architecture Helper | Stateless | Pure static functions |
+
 ---
 
 ### Exception Safety, OOM Mitigation & Fault Tolerance

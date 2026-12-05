@@ -8,6 +8,17 @@ import java.security.MessageDigest;
 
 import il.co.bensavit.beep.R;
 
+/**
+ * Utility functions for formatting model display names, computing SHA-1 checksums, and language conflict detection.
+ *
+ * <p><b>Architecture Metadata:</b></p>
+ * <ul>
+ *   <li><b>Threading Model:</b> Thread-Safe / Utility</li>
+ *   <li><b>Singleton / Scope:</b> N/A (Utility Class)</li>
+ *   <li><b>Architectural Role:</b> Utility / Model Metadata & Format Helper</li>
+ *   <li><b>Statefulness:</b> Stateless</li>
+ * </ul>
+ */
 public class ModelUtils {
   public static String formatModelDisplayName(Context context, String modelId) {
     if (modelId == null || modelId.isEmpty()) return "";

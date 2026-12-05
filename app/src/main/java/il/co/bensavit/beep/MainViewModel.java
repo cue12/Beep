@@ -61,7 +61,15 @@ import il.co.bensavit.beep.utils.StorageUtils;
  *
  * <p>Architectural Role: Reactive bridge following the Single Source of Truth (SSOT) pattern.
  * Consumes persistent state from SSOT data authorities ({@link SettingsManager} and {@link ModelRepository})
- * and exposes read-only {@link LiveData} streams to the UI layer ({@link MainActivity}).
+ * and exposes read-only {@link LiveData} streams to the UI layer ({@link MainActivity}).</p>
+ *
+ * <p><b>Architecture Metadata:</b></p>
+ * <ul>
+ *   <li><b>Threading Model:</b> Main Thread (UI Thread / State Owner) - Dispatches background tasks and posts LiveData</li>
+ *   <li><b>Singleton / Scope:</b> ViewModel-Scoped (Activity ViewModel store scope)</li>
+ *   <li><b>Architectural Role:</b> Presentation ViewModel / UI State Holder</li>
+ *   <li><b>Statefulness:</b> Stateful (Holds active LiveData streams, task entries, and ViewModelStores)</li>
+ * </ul>
  */
 @Keep
 public class MainViewModel extends AndroidViewModel implements TaskStateListener {

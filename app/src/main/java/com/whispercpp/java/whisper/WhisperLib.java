@@ -3,6 +3,17 @@ package com.whispercpp.java.whisper;
 import android.os.Build;
 import android.util.Log;
 
+/**
+ * Static JNI library loader and native interface wrapper for prebuilt binary libraries (`libwhisper.so`, `libwhisper_vfpv4.so`, `libwhisper_v8fp16_va.so`).
+ *
+ * <p><b>Architecture Metadata:</b></p>
+ * <ul>
+ *   <li><b>Threading Model:</b> Multiple Threads / Thread-Safe - Static native method signatures invoked from background inference threads</li>
+ *   <li><b>Singleton / Scope:</b> N/A (Static JNI Library Wrapper)</li>
+ *   <li><b>Architectural Role:</b> Native JNI Bridge Layer / Native C++ Interface</li>
+ *   <li><b>Statefulness:</b> Stateful (Static native binary library loading)</li>
+ * </ul>
+ */
 public class WhisperLib {
   private static final String LOG_TAG = "LibWhisper";
 

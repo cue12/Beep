@@ -22,6 +22,17 @@ import java.util.regex.Pattern;
 import il.co.bensavit.beep.MainViewModel;
 import il.co.bensavit.beep.R;
 
+/**
+ * Modal DialogFragment allowing selection of available Google Gemini cloud models.
+ *
+ * <p><b>Architecture Metadata:</b></p>
+ * <ul>
+ *   <li><b>Threading Model:</b> Main Thread (UI Thread)</li>
+ *   <li><b>Singleton / Scope:</b> Not a Singleton (DialogFragment UI instance)</li>
+ *   <li><b>Architectural Role:</b> Presentation View / Gemini Model Picker Dialog</li>
+ *   <li><b>Statefulness:</b> Stateful (Manages model list view items)</li>
+ * </ul>
+ */
 public class ChooseGeminiModelDialogFragment extends DialogFragment {
 
     public static final String KEY_REQUEST_KEY = "request_key";

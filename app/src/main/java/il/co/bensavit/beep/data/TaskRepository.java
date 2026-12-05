@@ -26,6 +26,14 @@ import il.co.bensavit.beep.utils.Logger;
 /**
  * Single Source of Truth (SSOT) and Single Responsibility Principle (SRP) repository
  * for managing persistence, thread-safe access, and real-time LiveData updates for task entries.
+ *
+ * <p><b>Architecture Metadata:</b></p>
+ * <ul>
+ *   <li><b>Threading Model:</b> Multiple Threads / Thread-Safe - Synchronized methods and thread-safe LiveData updates</li>
+ *   <li><b>Singleton / Scope:</b> Singleton (Static Instance `TaskRepository.getInstance(...)`)</li>
+ *   <li><b>Architectural Role:</b> Data Layer / Encrypted Task Storage Repository (SSOT)</li>
+ *   <li><b>Statefulness:</b> Stateful (Manages in-memory TaskEntry list and disk persistence)</li>
+ * </ul>
  */
 public class TaskRepository {
     private static final String TAG = "TaskRepository";

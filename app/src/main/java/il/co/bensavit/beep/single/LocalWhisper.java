@@ -18,6 +18,18 @@ import java.util.List;
 import java.util.concurrent.ExecutionException;
 
 
+/**
+ * Host component managing the lifecycle of the native Whisper context (WhisperContext).
+ * Holds native C++ pointer handles and provides thread-safe initialization and transcription calls.
+ *
+ * <p><b>Architecture Metadata:</b></p>
+ * <ul>
+ *   <li><b>Threading Model:</b> Multiple Threads / Thread-Safe - Synchronizes native context pointer initialization</li>
+ *   <li><b>Singleton / Scope:</b> Singleton (Static Instance `LocalWhisper.INSTANCE`)</li>
+ *   <li><b>Architectural Role:</b> Execution Engine / Native Whisper Context Host</li>
+ *   <li><b>Statefulness:</b> Stateful (Holds native WhisperContext pointer handle and active model path)</li>
+ * </ul>
+ */
 public class LocalWhisper {
   public static final LocalWhisper INSTANCE = new LocalWhisper();
 

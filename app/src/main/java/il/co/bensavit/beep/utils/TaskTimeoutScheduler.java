@@ -8,7 +8,15 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Single-responsibility manager for scheduling and auto-closing task timeouts.
+ * Single-responsibility manager for scheduling and auto-closing task timeouts using ScheduledExecutorService.
+ *
+ * <p><b>Architecture Metadata:</b></p>
+ * <ul>
+ *   <li><b>Threading Model:</b> Multiple Threads / Thread-Safe - Driven by daemon ScheduledExecutorService</li>
+ *   <li><b>Singleton / Scope:</b> Singleton (`TaskTimeoutScheduler.getInstance()`)</li>
+ *   <li><b>Architectural Role:</b> Utility / Task Timeout Scheduler</li>
+ *   <li><b>Statefulness:</b> Stateful (Manages active ScheduledFuture map)</li>
+ * </ul>
  */
 public class TaskTimeoutScheduler {
 

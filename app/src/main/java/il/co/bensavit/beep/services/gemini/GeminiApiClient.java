@@ -32,6 +32,14 @@ import il.co.bensavit.beep.utils.Logger;
 /**
  * Single Source of Truth for low-level Gemini API REST calls,
  * model list discovery/caching, and GenerativeModel SDK chat initialization.
+ *
+ * <p><b>Architecture Metadata:</b></p>
+ * <ul>
+ *   <li><b>Threading Model:</b> Multiple Threads / Thread-Safe - Uses AtomicReference for model cache and background futures</li>
+ *   <li><b>Singleton / Scope:</b> Singleton (Static Instance `GeminiApiClient.INSTANCE`)</li>
+ *   <li><b>Architectural Role:</b> Domain Service / Gemini REST & Model Client</li>
+ *   <li><b>Statefulness:</b> Stateful (Caches discovered Gemini model lists in AtomicReference)</li>
+ * </ul>
  */
 public class GeminiApiClient {
 

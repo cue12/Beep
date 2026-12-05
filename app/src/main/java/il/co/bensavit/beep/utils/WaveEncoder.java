@@ -9,6 +9,17 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.ShortBuffer;
 
+/**
+ * Binary encoder decoding WAV files to PCM float arrays and encoding raw float audio data into valid WAV headers/bytes.
+ *
+ * <p><b>Architecture Metadata:</b></p>
+ * <ul>
+ *   <li><b>Threading Model:</b> Background Thread - Executes binary PCM conversions off main thread</li>
+ *   <li><b>Singleton / Scope:</b> N/A (Utility Class)</li>
+ *   <li><b>Architectural Role:</b> Utility / PCM Wave Encoder & Decoder</li>
+ *   <li><b>Statefulness:</b> Stateless</li>
+ * </ul>
+ */
 public class WaveEncoder {
 
   public static float[] decodeWaveFile(File file) throws IOException {

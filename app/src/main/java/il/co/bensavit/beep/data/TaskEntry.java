@@ -2,6 +2,18 @@ package il.co.bensavit.beep.data;
 
 import java.io.File;
 
+/**
+ * Persistent data entity representing a transcription task, tracking status, result text,
+ * WorkManager work ID, model name, and section expansion preferences across app relaunches.
+ *
+ * <p><b>Architecture Metadata:</b></p>
+ * <ul>
+ *   <li><b>Threading Model:</b> Main Thread / Guarded by TaskRepository - Plain mutable data entity</li>
+ *   <li><b>Singleton / Scope:</b> Not a Singleton (Data Entity instance)</li>
+ *   <li><b>Architectural Role:</b> Encrypted Task Data Entity</li>
+ *   <li><b>Statefulness:</b> Stateful (Mutable task state fields serialized to EncryptedSharedPreferences)</li>
+ * </ul>
+ */
 public class TaskEntry {
     @Deprecated
     public enum Status { RUNNING, SUCCEEDED, FAILED, CANCELLED }

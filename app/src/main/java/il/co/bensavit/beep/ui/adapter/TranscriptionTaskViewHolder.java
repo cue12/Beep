@@ -41,6 +41,18 @@ import il.co.bensavit.beep.ui.anim.ShimmerDrawable;
 import il.co.bensavit.beep.utils.FileUtils;
 import il.co.bensavit.beep.utils.ModelUtils;
 
+/**
+ * ViewHolder class responsible for binding transcription task entries to their card UI views.
+ * Handles layout animations, collapsible summary/transcription sections, and context menu options.
+ *
+ * <p><b>Architecture Metadata:</b></p>
+ * <ul>
+ *   <li><b>Threading Model:</b> Main Thread (UI Thread)</li>
+ *   <li><b>Singleton / Scope:</b> Not a Singleton (RecyclerView ViewHolder)</li>
+ *   <li><b>Architectural Role:</b> Presentation View Component / ViewHolder</li>
+ *   <li><b>Statefulness:</b> Stateful (Manages ViewBinding elements, observers, and expansion animations)</li>
+ * </ul>
+ */
 public class TranscriptionTaskViewHolder extends RecyclerView.ViewHolder {
 
     private final View taskCard;

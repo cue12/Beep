@@ -20,6 +20,17 @@ import il.co.bensavit.beep.MainViewModel;
 import il.co.bensavit.beep.R;
 import il.co.bensavit.beep.utils.Logger;
 
+/**
+ * Modal DialogFragment for configuring and validating the Google Gemini API key.
+ *
+ * <p><b>Architecture Metadata:</b></p>
+ * <ul>
+ *   <li><b>Threading Model:</b> Main Thread (UI Thread) - Dispatches API key test to background via MainViewModel</li>
+ *   <li><b>Singleton / Scope:</b> Not a Singleton (DialogFragment UI instance)</li>
+ *   <li><b>Architectural Role:</b> Presentation View / Gemini Config Dialog</li>
+ *   <li><b>Statefulness:</b> Stateful (Manages input field views and validation state)</li>
+ * </ul>
+ */
 public class GeminiConfigDialogFragment extends DialogFragment {
 
     private MainViewModel viewModel;

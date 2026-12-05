@@ -15,6 +15,17 @@ import il.co.bensavit.beep.MainViewModel;
 import il.co.bensavit.beep.R;
 import il.co.bensavit.beep.data.TaskEntry;
 
+/**
+ * RecyclerView ListAdapter managing transcription task item view binding and payload updates.
+ *
+ * <p><b>Architecture Metadata:</b></p>
+ * <ul>
+ *   <li><b>Threading Model:</b> Main Thread (UI Thread)</li>
+ *   <li><b>Singleton / Scope:</b> Not a Singleton (RecyclerView ListAdapter)</li>
+ *   <li><b>Architectural Role:</b> Presentation View / List Adapter</li>
+ *   <li><b>Statefulness:</b> Stateful (Manages task list items and diffing payloads)</li>
+ * </ul>
+ */
 public class TranscriptionTaskAdapter extends ListAdapter<TaskEntry, TranscriptionTaskViewHolder> {
 
     public static final String PAYLOAD_EXPANSION_CHANGED = "payload_expansion_changed";

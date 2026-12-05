@@ -11,6 +11,17 @@ import java.net.URL;
 import java.util.List;
 import java.util.Map;
 
+/**
+ * Utility helper resolving Google Drive file URLs, HTTP session cookies, and anti-virus warning pages.
+ *
+ * <p><b>Architecture Metadata:</b></p>
+ * <ul>
+ *   <li><b>Threading Model:</b> Background Thread - Executes HttpURLConnection network inspections off main thread</li>
+ *   <li><b>Singleton / Scope:</b> N/A (Utility Class)</li>
+ *   <li><b>Architectural Role:</b> Utility / Google Drive Download Resolver</li>
+ *   <li><b>Statefulness:</b> Stateless</li>
+ * </ul>
+ */
 public class DriveDownloadManagerHelper {
     private static final String TAG = "DriveDownloadHelper";
 

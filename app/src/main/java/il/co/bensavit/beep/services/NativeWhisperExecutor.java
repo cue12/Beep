@@ -20,6 +20,14 @@ import java.util.function.Consumer;
 
 /**
  * Handles execution of offline Whisper native C++ transcription on background threads.
+ *
+ * <p><b>Architecture Metadata:</b></p>
+ * <ul>
+ *   <li><b>Threading Model:</b> Background Thread / Native JNI Inference - Configures OS thread priority</li>
+ *   <li><b>Singleton / Scope:</b> Not a Singleton (Task executor instance)</li>
+ *   <li><b>Architectural Role:</b> Execution Engine / Native Whisper Task Executor</li>
+ *   <li><b>Statefulness:</b> Stateful (Manages AudioPreparer instance and execution handlers)</li>
+ * </ul>
  */
 public class NativeWhisperExecutor {
 

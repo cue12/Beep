@@ -15,6 +15,14 @@ import il.co.bensavit.beep.R;
 /**
  * Single Source of Truth for Gemini model fallback ranking, rate limit error detection,
  * and user-facing error message localization.
+ *
+ * <p><b>Architecture Metadata:</b></p>
+ * <ul>
+ *   <li><b>Threading Model:</b> Thread-Safe / Policy - Pure functional evaluation functions</li>
+ *   <li><b>Singleton / Scope:</b> Singleton (Static Instance `GeminiModelFallbackPolicy.INSTANCE`)</li>
+ *   <li><b>Architectural Role:</b> Domain Service / Model Retry & Fallback Policy</li>
+ *   <li><b>Statefulness:</b> Stateless Policy</li>
+ * </ul>
  */
 public class GeminiModelFallbackPolicy {
 

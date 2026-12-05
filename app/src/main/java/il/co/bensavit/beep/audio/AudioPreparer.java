@@ -11,6 +11,14 @@ import java.io.IOException;
 
 /**
  * Encapsulates audio file format inspection, conversion, and temporary WAV file lifecycle management.
+ *
+ * <p><b>Architecture Metadata:</b></p>
+ * <ul>
+ *   <li><b>Threading Model:</b> Background Thread - Executes format validation and conversion off main thread</li>
+ *   <li><b>Singleton / Scope:</b> Not a Singleton (Helper instance)</li>
+ *   <li><b>Architectural Role:</b> Audio Pipeline / Preparation & Formatting Helper</li>
+ *   <li><b>Statefulness:</b> Stateless</li>
+ * </ul>
  */
 public class AudioPreparer {
 

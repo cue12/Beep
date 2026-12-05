@@ -13,6 +13,18 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 
+/**
+ * Java wrapper holding a native C memory pointer (`long ptr`) to the C++ `whisper_context`.
+ * Manages native inference execution using a single-thread ExecutorService.
+ *
+ * <p><b>Architecture Metadata:</b></p>
+ * <ul>
+ *   <li><b>Threading Model:</b> Multiple Threads / Thread-Safe - Synchronizes native pointer access and executes native calls on dedicated SingleThreadExecutor</li>
+ *   <li><b>Singleton / Scope:</b> Not a Singleton (Context instance managing native C memory pointer)</li>
+ *   <li><b>Architectural Role:</b> Native JNI Bridge / Native C++ Memory Pointer Wrapper</li>
+ *   <li><b>Statefulness:</b> Stateful (Holds native C memory pointer handle and single-thread executor)</li>
+ * </ul>
+ */
 public class WhisperContext implements AutoCloseable {
 
   private static final String LOG_TAG = "LibWhisper";

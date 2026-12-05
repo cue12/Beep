@@ -8,6 +8,17 @@ import androidx.annotation.RequiresApi;
 import java.io.File;
 import java.nio.file.Path;
 
+/**
+ * Utility class providing primary CPU ABI detection and `/proc/cpuinfo` parsing for native binary selection.
+ *
+ * <p><b>Architecture Metadata:</b></p>
+ * <ul>
+ *   <li><b>Threading Model:</b> Thread-Safe / Utility</li>
+ *   <li><b>Singleton / Scope:</b> N/A (Utility Class)</li>
+ *   <li><b>Architectural Role:</b> Native JNI Bridge / System ABI & CPU Feature Resolver</li>
+ *   <li><b>Statefulness:</b> Stateless</li>
+ * </ul>
+ */
 public class WhisperUtils {
   private static final String LOG_TAG = "LibWhisper";
 

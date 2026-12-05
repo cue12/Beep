@@ -36,6 +36,17 @@ import il.co.bensavit.beep.utils.StorageUtils;
 import il.co.bensavit.beep.utils.TaskTimeoutScheduler;
 import il.co.bensavit.beep.utils.VibrationUtils;
 
+/**
+ * WorkManager background worker managing persistent execution of offline Whisper or online Gemini transcription tasks.
+ *
+ * <p><b>Architecture Metadata:</b></p>
+ * <ul>
+ *   <li><b>Threading Model:</b> Background Thread - Executes inside WorkManager background worker thread</li>
+ *   <li><b>Singleton / Scope:</b> Not a Singleton (Instantiated per WorkManager execution job)</li>
+ *   <li><b>Architectural Role:</b> Background Execution / WorkManager Worker Task</li>
+ *   <li><b>Statefulness:</b> Stateful (Manages job parameters, foreground notifications, and task completion)</li>
+ * </ul>
+ */
 public class TranscriptionWorker extends Worker {
     private static final String TAG = "TranscriptionWorker";
     private final int notificationId = getId().hashCode();

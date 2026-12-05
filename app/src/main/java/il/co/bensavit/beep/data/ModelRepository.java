@@ -29,6 +29,14 @@ import il.co.bensavit.beep.utils.StorageUtils;
  * All model existence checks, download progress tracking, and file verification MUST be routed
  * through this repository. UI components and ViewModels should query ModelRepository directly
  * rather than performing ad-hoc file inspection.
+ *
+ * <p><b>Architecture Metadata:</b></p>
+ * <ul>
+ *   <li><b>Threading Model:</b> Multiple Threads / Thread-Safe - Uses ExecutorService background thread pool and CountDownLatch thread synchronization</li>
+ *   <li><b>Singleton / Scope:</b> Application-Scoped (Instantiated via `App.getInstance().getModelRepository()`)</li>
+ *   <li><b>Architectural Role:</b> Data Layer / Model Storage & Download Repository (SSOT)</li>
+ *   <li><b>Statefulness:</b> Stateful (Manages download statuses, URI mappings, and cancellation flags)</li>
+ * </ul>
  */
 public class ModelRepository {
     private static final String TAG = "ModelRepository";

@@ -19,6 +19,18 @@ import il.co.bensavit.beep.services.WhisperService;
 import il.co.bensavit.beep.utils.StorageUtils;
 import il.co.bensavit.beep.workers.CleanupWorker;
 
+/**
+ * Application subclass initializing global thread pools, Material You dynamic colors,
+ * memory trim monitoring, and periodic WorkManager cleanup tasks.
+ *
+ * <p><b>Architecture Metadata:</b></p>
+ * <ul>
+ *   <li><b>Threading Model:</b> Multiple Threads / Thread-Safe - Manages global ExecutorService pool</li>
+ *   <li><b>Singleton / Scope:</b> Application Singleton (Android OS Application instance)</li>
+ *   <li><b>Architectural Role:</b> Application Lifecycle Host & Thread Pool Initializer</li>
+ *   <li><b>Statefulness:</b> Stateful (Holds global ExecutorService and Application instance reference)</li>
+ * </ul>
+ */
 public class App extends Application {
 
   private static App instance;

@@ -23,6 +23,17 @@ import il.co.bensavit.beep.MainViewModel;
 import il.co.bensavit.beep.R;
 import il.co.bensavit.beep.utils.Logger;
 
+/**
+ * Modal DialogFragment providing an embedded audio recording interface using MediaRecorder.
+ *
+ * <p><b>Architecture Metadata:</b></p>
+ * <ul>
+ *   <li><b>Threading Model:</b> Main Thread (UI Thread) - Driven by Handler timer loop on Main Looper</li>
+ *   <li><b>Singleton / Scope:</b> Not a Singleton (DialogFragment UI instance)</li>
+ *   <li><b>Architectural Role:</b> Presentation View / Audio Recording Dialog</li>
+ *   <li><b>Statefulness:</b> Stateful (Manages MediaRecorder lifecycle and timer Handler)</li>
+ * </ul>
+ */
 public class AudioRecordDialogFragment extends DialogFragment {
 
     private static final String TAG = "AudioRecordDialog";

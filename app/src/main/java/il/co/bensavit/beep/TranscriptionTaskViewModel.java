@@ -27,6 +27,14 @@ import il.co.bensavit.beep.utils.Logger;
 /**
  * ViewModel dedicated to managing the lifecycle, progress, and execution of a single
  * audio transcription task using WorkManager.
+ *
+ * <p><b>Architecture Metadata:</b></p>
+ * <ul>
+ *   <li><b>Threading Model:</b> Main Thread (UI Thread / State Owner) - Observes WorkManager background tasks and posts LiveData</li>
+ *   <li><b>Singleton / Scope:</b> ViewModel-Scoped (Per-task ViewModel instance scope)</li>
+ *   <li><b>Architectural Role:</b> Presentation ViewModel / Task Execution State Holder</li>
+ *   <li><b>Statefulness:</b> Stateful (Tracks active WorkManager work IDs and progress messages)</li>
+ * </ul>
  */
 @Keep
 public class TranscriptionTaskViewModel extends AndroidViewModel {

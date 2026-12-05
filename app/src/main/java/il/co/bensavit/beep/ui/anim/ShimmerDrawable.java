@@ -22,6 +22,14 @@ import java.util.concurrent.ConcurrentHashMap;
  * A custom Drawable that draws a sweeping light "shimmer reflection" beam along the EDGES / BORDER
  * of a View. It clips cleanly to the target view's border outline without filling or affecting
  * the interior surface of the button.
+ *
+ * <p><b>Architecture Metadata:</b></p>
+ * <ul>
+ *   <li><b>Threading Model:</b> Main Thread (UI Thread) - Canvas rendering on Main Thread</li>
+ *   <li><b>Singleton / Scope:</b> Not a Singleton (Custom Drawable instance)</li>
+ *   <li><b>Architectural Role:</b> Presentation View / Visual Shimmer Component</li>
+ *   <li><b>Statefulness:</b> Stateful (Manages shimmer matrix animation and attached views)</li>
+ * </ul>
  */
 public class ShimmerDrawable extends Drawable {
 

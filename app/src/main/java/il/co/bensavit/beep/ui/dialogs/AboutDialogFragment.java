@@ -30,6 +30,18 @@ import il.co.bensavit.beep.MainViewModel;
 import il.co.bensavit.beep.R;
 import il.co.bensavit.beep.utils.Logger;
 
+/**
+ * Modal DialogFragment rendering application version details, architecture overview,
+ * live CodeQL status badge, Google Play feedback link, and third-party NOTICE license viewer.
+ *
+ * <p><b>Architecture Metadata:</b></p>
+ * <ul>
+ *   <li><b>Threading Model:</b> Main Thread (UI Thread)</li>
+ *   <li><b>Singleton / Scope:</b> Not a Singleton (DialogFragment UI instance)</li>
+ *   <li><b>Architectural Role:</b> Presentation View / About Modal Dialog</li>
+ *   <li><b>Statefulness:</b> Stateful (Manages dialog UI views)</li>
+ * </ul>
+ */
 public class AboutDialogFragment extends DialogFragment {
 
     private static final String CODEQL_WORKFLOW_URL = "https://github.com/cue12/Beep/actions/workflows/codeql.yml";

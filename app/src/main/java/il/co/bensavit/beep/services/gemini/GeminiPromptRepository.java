@@ -11,6 +11,14 @@ import il.co.bensavit.beep.utils.Logger;
 
 /**
  * Single Source of Truth for reading and supplying Gemini prompt templates from assets.
+ *
+ * <p><b>Architecture Metadata:</b></p>
+ * <ul>
+ *   <li><b>Threading Model:</b> Thread-Safe / Asset Reader</li>
+ *   <li><b>Singleton / Scope:</b> Singleton (Static Instance `GeminiPromptRepository.INSTANCE`)</li>
+ *   <li><b>Architectural Role:</b> Domain Service / Prompt Asset Repository</li>
+ *   <li><b>Statefulness:</b> Stateful (In-memory cached prompt text templates)</li>
+ * </ul>
  */
 public class GeminiPromptRepository {
 

@@ -15,6 +15,14 @@ import il.co.bensavit.beep.services.gemini.TranscribeWithGeminiUseCase;
  * High-level facade for online Google Gemini AI model fetching, API key testing,
  * request lifecycle tracking, and cloud audio transcription.
  * Delegates specific responsibilities to focused sub-components.
+ *
+ * <p><b>Architecture Metadata:</b></p>
+ * <ul>
+ *   <li><b>Threading Model:</b> Multiple Threads / Thread-Safe - Delegates async tasks to sub-components</li>
+ *   <li><b>Singleton / Scope:</b> Singleton (Static Instance `GeminiService.INSTANCE`)</li>
+ *   <li><b>Architectural Role:</b> Domain Service / Cloud Gemini AI Facade</li>
+ *   <li><b>Statefulness:</b> Stateful (Delegates to sub-component singletons)</li>
+ * </ul>
  */
 public class GeminiService {
 

@@ -24,6 +24,17 @@ import java.util.Set;
 
 import il.co.bensavit.beep.R;
 
+/**
+ * File system utility functions for MIME type detection, file renaming, and URI content handling.
+ *
+ * <p><b>Architecture Metadata:</b></p>
+ * <ul>
+ *   <li><b>Threading Model:</b> Thread-Safe / Utility</li>
+ *   <li><b>Singleton / Scope:</b> N/A (Utility Class)</li>
+ *   <li><b>Architectural Role:</b> Utility / File System Operations</li>
+ *   <li><b>Statefulness:</b> Stateless</li>
+ * </ul>
+ */
 public class FileUtils {
     private static final String TAG = "FileUtils";
 

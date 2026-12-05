@@ -13,6 +13,14 @@ import androidx.security.crypto.MasterKey;
  * Gemini API key, summary toggles, sorting preferences) MUST be managed through this class.
  * Presentation layers (ViewModels/Activities) should consume preference data via this SSOT
  * rather than maintaining duplicate local mutable fields.
+ *
+ * <p><b>Architecture Metadata:</b></p>
+ * <ul>
+ *   <li><b>Threading Model:</b> Multiple Threads / Thread-Safe - EncryptedSharedPreferences backed by thread-safe Android storage</li>
+ *   <li><b>Singleton / Scope:</b> Application-Scoped (Instantiated via `App.getInstance().getSettingsManager()`)</li>
+ *   <li><b>Architectural Role:</b> Data Layer / Encrypted User Preferences (SSOT)</li>
+ *   <li><b>Statefulness:</b> Stateful (Wraps SharedPreferences and EncryptedSharedPreferences)</li>
+ * </ul>
  */
 public class SettingsManager {
     private static final String TAG = "SettingsManager";

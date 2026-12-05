@@ -24,6 +24,17 @@ import il.co.bensavit.beep.MainViewModel;
 import il.co.bensavit.beep.R;
 import il.co.bensavit.beep.utils.Logger;
 
+/**
+ * Modal DialogFragment rendering an embedded WebView for resolving Google Drive anti-virus confirmation pages.
+ *
+ * <p><b>Architecture Metadata:</b></p>
+ * <ul>
+ *   <li><b>Threading Model:</b> Main Thread (UI Thread) - Executes WebView JS & cookie interception on Main Looper</li>
+ *   <li><b>Singleton / Scope:</b> Not a Singleton (DialogFragment UI instance)</li>
+ *   <li><b>Architectural Role:</b> Presentation View / Drive WebView Confirmation Dialog</li>
+ *   <li><b>Statefulness:</b> Stateful (Manages WebView state and session cookies)</li>
+ * </ul>
+ */
 public class DriveWebDownloadDialogFragment extends DialogFragment {
 
     private static final String TAG = "DriveWebDownloadDialog";

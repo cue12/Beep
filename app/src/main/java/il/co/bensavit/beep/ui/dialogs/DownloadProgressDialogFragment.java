@@ -15,6 +15,17 @@ import com.google.android.material.progressindicator.LinearProgressIndicator;
 import il.co.bensavit.beep.MainViewModel;
 import il.co.bensavit.beep.R;
 
+/**
+ * Modal DialogFragment rendering a progress indicator during model binary download.
+ *
+ * <p><b>Architecture Metadata:</b></p>
+ * <ul>
+ *   <li><b>Threading Model:</b> Main Thread (UI Thread) - Observes download progress LiveData</li>
+ *   <li><b>Singleton / Scope:</b> Not a Singleton (DialogFragment UI instance)</li>
+ *   <li><b>Architectural Role:</b> Presentation View / Download Progress Dialog</li>
+ *   <li><b>Statefulness:</b> Stateful (Manages LinearProgressIndicator state)</li>
+ * </ul>
+ */
 public class DownloadProgressDialogFragment extends DialogFragment {
 
     private static final String ARG_MODEL_NAME = "model_name";

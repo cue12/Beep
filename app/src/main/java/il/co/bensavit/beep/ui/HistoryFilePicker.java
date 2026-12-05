@@ -43,6 +43,18 @@ import il.co.bensavit.beep.utils.FileUtils;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
+/**
+ * BottomSheetDialogFragment displaying previously processed audio history files.
+ * Scans local storage asynchronously and allows user selection, sorting, and deletion.
+ *
+ * <p><b>Architecture Metadata:</b></p>
+ * <ul>
+ *   <li><b>Threading Model:</b> Main Thread (UI Thread) - Uses background ExecutorService for file metadata extraction</li>
+ *   <li><b>Singleton / Scope:</b> Not a Singleton (BottomSheetDialogFragment instance)</li>
+ *   <li><b>Architectural Role:</b> Presentation View / Bottom Sheet Picker</li>
+ *   <li><b>Statefulness:</b> Stateful (Manages dialog UI views and list sorting preferences)</li>
+ * </ul>
+ */
 public class HistoryFilePicker extends BottomSheetDialogFragment {
 
     public static final String REQUEST_KEY = "HistoryFilePicker";

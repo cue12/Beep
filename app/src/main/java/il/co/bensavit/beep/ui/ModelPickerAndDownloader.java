@@ -19,7 +19,15 @@ import il.co.bensavit.beep.utils.ModelUtils;
 import il.co.bensavit.beep.utils.StorageUtils;
 
 /**
- * Utility class for selecting and downloading models.
+ * Utility class for displaying and managing model selection and download dialogs.
+ *
+ * <p><b>Architecture Metadata:</b></p>
+ * <ul>
+ *   <li><b>Threading Model:</b> Main Thread (UI Thread)</li>
+ *   <li><b>Singleton / Scope:</b> Not a Singleton / Utility Class (Static methods)</li>
+ *   <li><b>Architectural Role:</b> Presentation View / Material Dialog Controller</li>
+ *   <li><b>Statefulness:</b> Stateless Utility</li>
+ * </ul>
  */
 public final class ModelPickerAndDownloader {
 

@@ -11,6 +11,17 @@ import java.io.File;
 import il.co.bensavit.beep.utils.Logger;
 import il.co.bensavit.beep.utils.StorageUtils;
 
+/**
+ * WorkManager periodic worker executing daily background storage cleanup of temporary audio files older than 7 days.
+ *
+ * <p><b>Architecture Metadata:</b></p>
+ * <ul>
+ *   <li><b>Threading Model:</b> Background Thread - Executes inside WorkManager background worker thread</li>
+ *   <li><b>Singleton / Scope:</b> Not a Singleton (Instantiated per WorkManager execution job)</li>
+ *   <li><b>Architectural Role:</b> Background Execution / Periodic Cleanup Worker Task</li>
+ *   <li><b>Statefulness:</b> Stateful (Performs file system traversal and deletion)</li>
+ * </ul>
+ */
 public class CleanupWorker extends Worker {
 
     private static final String TAG = "CleanupWorker";

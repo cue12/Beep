@@ -14,6 +14,17 @@ import androidx.annotation.Nullable;
 
 import java.util.Arrays;
 
+/**
+ * Custom Drawable rendering a smooth gradient canvas backdrop for the application.
+ *
+ * <p><b>Architecture Metadata:</b></p>
+ * <ul>
+ *   <li><b>Threading Model:</b> Main Thread (UI Thread) - Canvas rendering on Main Thread</li>
+ *   <li><b>Singleton / Scope:</b> Not a Singleton (Custom Drawable instance)</li>
+ *   <li><b>Architectural Role:</b> Presentation View / Visual Component</li>
+ *   <li><b>Statefulness:</b> Stateful (Holds gradient colors and shader references)</li>
+ * </ul>
+ */
 public class BackdropDrawable extends Drawable {
 
     private static final int[] DEFAULT_COLORS = new int[]{0xFF0052D4, 0xFF4364F7, 0xFF6FB1FC};

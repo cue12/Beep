@@ -19,6 +19,17 @@ import il.co.bensavit.beep.databinding.ActivityMainBinding;
 import uk.co.samuelwall.materialtaptargetprompt.MaterialTapTargetPrompt;
 import uk.co.samuelwall.materialtaptargetprompt.MaterialTapTargetSequence;
 
+/**
+ * Manages the interactive onboarding tutorial sequence using MaterialTapTargetSequence.
+ *
+ * <p><b>Architecture Metadata:</b></p>
+ * <ul>
+ *   <li><b>Threading Model:</b> Main Thread (UI Thread)</li>
+ *   <li><b>Singleton / Scope:</b> Not a Singleton (Controller helper)</li>
+ *   <li><b>Architectural Role:</b> Presentation View / Tap Target Prompt Sequence Controller</li>
+ *   <li><b>Statefulness:</b> Stateful (Manages sequence state and listeners)</li>
+ * </ul>
+ */
 public class TutorialManager {
 
     public interface TutorialListener {

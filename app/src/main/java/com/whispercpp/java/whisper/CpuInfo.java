@@ -13,6 +13,17 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+/**
+ * Helper class inspecting system `/proc/cpuinfo` to detect high-performance CPU core counts.
+ *
+ * <p><b>Architecture Metadata:</b></p>
+ * <ul>
+ *   <li><b>Threading Model:</b> Thread-Safe / Utility</li>
+ *   <li><b>Singleton / Scope:</b> N/A (Utility Class)</li>
+ *   <li><b>Architectural Role:</b> Native JNI Bridge / CPU Hardware Feature Detector</li>
+ *   <li><b>Statefulness:</b> Stateful (Holds CPU info string lines)</li>
+ * </ul>
+ */
 public class CpuInfo {
   private static final String LOG_TAG = "WhisperCpuConfig";
 

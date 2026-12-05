@@ -3,6 +3,17 @@ package il.co.bensavit.beep.utils;
 import android.content.Context;
 import java.io.File;
 
+/**
+ * Utility class resolving internal app directory paths (`models/` and `shared/`).
+ *
+ * <p><b>Architecture Metadata:</b></p>
+ * <ul>
+ *   <li><b>Threading Model:</b> Thread-Safe / Utility</li>
+ *   <li><b>Singleton / Scope:</b> N/A (Utility Class)</li>
+ *   <li><b>Architectural Role:</b> Utility / Storage Path Resolver</li>
+ *   <li><b>Statefulness:</b> Stateless</li>
+ * </ul>
+ */
 public class StorageUtils {
     public static final String MODELS_DIR = "models";
     public static final String SHARED_DIR = "shared";

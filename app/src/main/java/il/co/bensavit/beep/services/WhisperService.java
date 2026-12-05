@@ -25,7 +25,15 @@ import java.util.function.Consumer;
  * eliminating state desynchronization and race conditions across background worker threads.
  *
  * <p>Delegates audio format inspection, preparation, thread tracking, and native execution to focused, single-purpose components.
- * Delegates online Google Gemini AI calls to {@link GeminiService}.
+ * Delegates online Google Gemini AI calls to {@link GeminiService}.</p>
+ *
+ * <p><b>Architecture Metadata:</b></p>
+ * <ul>
+ *   <li><b>Threading Model:</b> Multiple Threads / Thread-Safe - Dispatches background inference and notifies UI callbacks</li>
+ *   <li><b>Singleton / Scope:</b> Singleton (Static Instance `WhisperService.INSTANCE`)</li>
+ *   <li><b>Architectural Role:</b> Domain Service / Central Transcription Routing Facade</li>
+ *   <li><b>Statefulness:</b> Stateful (Manages active task routing and native executor references)</li>
+ * </ul>
  */
 public class WhisperService {
 

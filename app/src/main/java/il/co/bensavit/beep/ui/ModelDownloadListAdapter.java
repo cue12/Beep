@@ -23,6 +23,17 @@ import il.co.bensavit.beep.R;
 import il.co.bensavit.beep.utils.ModelUtils;
 import il.co.bensavit.beep.utils.StorageUtils;
 
+/**
+ * Specialized list adapter rendering Whisper model badges, download statuses, and deletion controls.
+ *
+ * <p><b>Architecture Metadata:</b></p>
+ * <ul>
+ *   <li><b>Threading Model:</b> Main Thread (UI Thread)</li>
+ *   <li><b>Singleton / Scope:</b> Not a Singleton (ArrayAdapter UI component)</li>
+ *   <li><b>Architectural Role:</b> Presentation View / List Adapter</li>
+ *   <li><b>Statefulness:</b> Stateful (Holds display items and model status lists)</li>
+ * </ul>
+ */
 public class ModelDownloadListAdapter extends ArrayAdapter<String> {
     private final Activity activity;
     private final MainViewModel viewModel;

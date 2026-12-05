@@ -14,6 +14,17 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import il.co.bensavit.beep.R;
 import il.co.bensavit.beep.utils.Logger;
 
+/**
+ * Modal DialogFragment displaying real-time system logs with clipboard copy and log clearing options.
+ *
+ * <p><b>Architecture Metadata:</b></p>
+ * <ul>
+ *   <li><b>Threading Model:</b> Main Thread (UI Thread)</li>
+ *   <li><b>Singleton / Scope:</b> Not a Singleton (DialogFragment UI instance)</li>
+ *   <li><b>Architectural Role:</b> Presentation View / System Log Window Dialog</li>
+ *   <li><b>Statefulness:</b> Stateful (Manages TextView log display and clear listener)</li>
+ * </ul>
+ */
 public class LogWindowDialogFragment extends DialogFragment {
 
     public interface OnLogClearedListener {

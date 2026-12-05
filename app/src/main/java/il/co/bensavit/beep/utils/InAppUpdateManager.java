@@ -18,6 +18,17 @@ import com.google.android.play.core.install.model.UpdateAvailability;
 
 import il.co.bensavit.beep.R;
 
+/**
+ * Manager integrating Google Play App Update API for checking, downloading, and prompting in-app updates.
+ *
+ * <p><b>Architecture Metadata:</b></p>
+ * <ul>
+ *   <li><b>Threading Model:</b> Main Thread (UI Thread) - Interacts with Play Core AppUpdateManager on Main Looper</li>
+ *   <li><b>Singleton / Scope:</b> Not a Singleton (Manager instance attached to Activity)</li>
+ *   <li><b>Architectural Role:</b> Utility / Google Play App Update Manager</li>
+ *   <li><b>Statefulness:</b> Stateful (Holds Activity reference and InstallStateUpdatedListener)</li>
+ * </ul>
+ */
 public class InAppUpdateManager {
 
     private static final String TAG = "InAppUpdateManager";

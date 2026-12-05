@@ -4,6 +4,17 @@ import android.animation.ArgbEvaluator;
 import android.animation.ValueAnimator;
 import android.view.View;
 
+/**
+ * Controller for animating canvas backdrop colors dynamically based on engine mode selection.
+ *
+ * <p><b>Architecture Metadata:</b></p>
+ * <ul>
+ *   <li><b>Threading Model:</b> Main Thread (UI Thread) - Driven by ValueAnimator on Main Looper</li>
+ *   <li><b>Singleton / Scope:</b> Not a Singleton (Animator controller instance)</li>
+ *   <li><b>Architectural Role:</b> Presentation View / Visual Animator Controller</li>
+ *   <li><b>Statefulness:</b> Stateful (Manages ValueAnimator instance and color palettes)</li>
+ * </ul>
+ */
 public class BackgroundAnimator {
     private static final long ANIMATION_DURATION_MS = 2000L; // Faster cycle for "flicker"
     private static final ArgbEvaluator ARGB_EVALUATOR = new ArgbEvaluator();

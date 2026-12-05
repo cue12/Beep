@@ -8,7 +8,15 @@ import java.nio.ByteOrder;
 /**
  * Pure functional utility for validating WAV audio file headers with zero side effects.
  *
- * <p>Validates whether a given file matches the required 16kHz, mono, 16-bit PCM WAV format.
+ * <p>Validates whether a given file matches the required 16kHz, mono, 16-bit PCM WAV format.</p>
+ *
+ * <p><b>Architecture Metadata:</b></p>
+ * <ul>
+ *   <li><b>Threading Model:</b> Thread-Safe / Functional - Pure binary inspection function with zero side effects</li>
+ *   <li><b>Singleton / Scope:</b> N/A (Utility Class)</li>
+ *   <li><b>Architectural Role:</b> Utility / Binary WAV Header Inspection</li>
+ *   <li><b>Statefulness:</b> Stateless</li>
+ * </ul>
  */
 public final class WavHeaderValidator {
 

@@ -29,6 +29,14 @@ import il.co.bensavit.beep.utils.Logger;
 /**
  * Single Source of Truth for Gemini audio transcription & summarization domain orchestration.
  * Completely stateless to allow parallel, lock-free execution across requests.
+ *
+ * <p><b>Architecture Metadata:</b></p>
+ * <ul>
+ *   <li><b>Threading Model:</b> Background Thread - Executes 2-phase Gemini API calls on ChatFutures thread pools</li>
+ *   <li><b>Singleton / Scope:</b> Singleton (Static Instance `TranscribeWithGeminiUseCase.INSTANCE`)</li>
+ *   <li><b>Architectural Role:</b> Domain Service / UseCase Pipeline Orchestrator</li>
+ *   <li><b>Statefulness:</b> Stateless Orchestrator</li>
+ * </ul>
  */
 public class TranscribeWithGeminiUseCase {
 

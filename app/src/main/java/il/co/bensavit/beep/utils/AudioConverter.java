@@ -14,6 +14,17 @@ import java.nio.ByteOrder;
 import java.nio.ShortBuffer;
 import java.util.Arrays;
 
+/**
+ * MediaCodec & MediaExtractor audio decoding pipeline converting compressed audio to 16kHz mono PCM WAV format.
+ *
+ * <p><b>Architecture Metadata:</b></p>
+ * <ul>
+ *   <li><b>Threading Model:</b> Background Thread - Executes heavy audio decoding off main thread</li>
+ *   <li><b>Singleton / Scope:</b> N/A (Utility Class)</li>
+ *   <li><b>Architectural Role:</b> Utility / MediaCodec Audio Converter</li>
+ *   <li><b>Statefulness:</b> Stateful during active conversion execution</li>
+ * </ul>
+ */
 public class AudioConverter {
     private static final String TAG = "AudioConverter";
     private static final int TARGET_SAMPLE_RATE = 16000;

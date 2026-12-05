@@ -14,6 +14,14 @@ import il.co.bensavit.beep.utils.Logger;
 /**
  * Single Source of Truth for Gemini request lifecycle management,
  * non-blocking thread-safe request cancellation, and active task tracking.
+ *
+ * <p><b>Architecture Metadata:</b></p>
+ * <ul>
+ *   <li><b>Threading Model:</b> Multiple Threads / Thread-Safe - Uses ConcurrentHashMap for lock-free tracking</li>
+ *   <li><b>Singleton / Scope:</b> Singleton (Static Instance `GeminiRequestManager.INSTANCE`)</li>
+ *   <li><b>Architectural Role:</b> Domain Service / Lock-Free Request Lifecycle Tracker</li>
+ *   <li><b>Statefulness:</b> Stateful (Manages maps of active request futures and cancelled IDs)</li>
+ * </ul>
  */
 public class GeminiRequestManager {
 

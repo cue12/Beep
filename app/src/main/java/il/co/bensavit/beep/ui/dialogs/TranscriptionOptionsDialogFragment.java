@@ -17,6 +17,17 @@ import il.co.bensavit.beep.MainViewModel;
 import il.co.bensavit.beep.R;
 import il.co.bensavit.beep.data.SettingsManager;
 
+/**
+ * Modal DialogFragment for configuring task options (Summary generation, Vibration, Auto-copy, Task timeout).
+ *
+ * <p><b>Architecture Metadata:</b></p>
+ * <ul>
+ *   <li><b>Threading Model:</b> Main Thread (UI Thread)</li>
+ *   <li><b>Singleton / Scope:</b> Not a Singleton (DialogFragment UI instance)</li>
+ *   <li><b>Architectural Role:</b> Presentation View / Task Options Config Dialog</li>
+ *   <li><b>Statefulness:</b> Stateful (Manages SwitchMaterial views and timeout selections)</li>
+ * </ul>
+ */
 public class TranscriptionOptionsDialogFragment extends DialogFragment {
 
     private static final String KEY_SWITCH_STATE = "switch_summary_state";
