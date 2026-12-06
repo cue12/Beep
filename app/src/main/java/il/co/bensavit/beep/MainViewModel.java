@@ -633,6 +633,7 @@ public class MainViewModel extends AndroidViewModel implements TaskStateListener
         return mSharedDir;
     }
 
+
     public SettingsManager getSettingsManager() {
         return settingsManager;
     }

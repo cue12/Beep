@@ -78,7 +78,6 @@ public class MainActivity extends AppCompatActivity {
     private TranscriptionTaskAdapter taskAdapter;
     private Snackbar activeSnackbar;
     private MaterialTapTargetSequence activeTutorialSequence;
-    private boolean isTutorialRunning = false;
 
     private static final String TAG = "MainActivity";
     private static final Pattern HTML_TAG_PATTERN = Pattern.compile("<[a-zA-Z/][^>]*>");
@@ -277,13 +276,14 @@ public class MainActivity extends AppCompatActivity {
     private void checkEmptyState() {
         if (binding == null || taskAdapter == null) return;
         boolean isEmpty = taskAdapter.getItemCount() == 0;
-        binding.containerEmptyState.setVisibility(isEmpty ? View.VISIBLE : View.GONE);
-        updateLottieAnimationState(isEmpty);
+        boolean showEmptyState = isEmpty && activeTutorialSequence == null;
+        binding.containerEmptyState.setVisibility(showEmptyState ? View.VISIBLE : View.GONE);
+        updateLottieAnimationState(showEmptyState);
     }
 
-    private void updateLottieAnimationState(boolean isEmpty) {
+    private void updateLottieAnimationState(boolean showEmptyState) {
         if (binding == null) return;
-        if (isEmpty && !isTutorialRunning) {
+        if (showEmptyState) {
             if (!binding.lottieEmptyState.isAnimating()) {
                 binding.lottieEmptyState.playAnimation();
             }
@@ -632,7 +632,6 @@ public class MainActivity extends AppCompatActivity {
         if (activeTutorialSequence != null) {
             activeTutorialSequence.dismiss();
             activeTutorialSequence = null;
-            isTutorialRunning = false;
         }
 
         MaterialTapTargetSequence sequence = TutorialManager.showTutorialPrompt(
@@ -644,7 +643,6 @@ public class MainActivity extends AppCompatActivity {
                     @Override
                     public void onTutorialCompleted() {
                         activeTutorialSequence = null;
-                        isTutorialRunning = false;
                         checkEmptyState();
                         showSnackbar(getString(R.string.tutorial_completed));
                     }
@@ -652,7 +650,6 @@ public class MainActivity extends AppCompatActivity {
                     @Override
                     public void onTutorialSkipped() {
                         activeTutorialSequence = null;
-                        isTutorialRunning = false;
                         checkEmptyState();
                         showSnackbar(getString(R.string.tutorial_skipped));
                     }
@@ -661,11 +658,9 @@ public class MainActivity extends AppCompatActivity {
 
         if (sequence != null) {
             activeTutorialSequence = sequence;
-            isTutorialRunning = true;
-            updateLottieAnimationState(taskAdapter != null && taskAdapter.getItemCount() == 0);
+            checkEmptyState();
         } else {
             activeTutorialSequence = null;
-            isTutorialRunning = false;
             checkEmptyState();
         }
     }
@@ -1129,7 +1124,6 @@ public class MainActivity extends AppCompatActivity {
         if (activeTutorialSequence != null) {
             activeTutorialSequence.dismiss();
             activeTutorialSequence = null;
-            isTutorialRunning = false;
         }
         if (backgroundAnimator != null) {
             backgroundAnimator.pause(binding != null ? binding.getRoot() : null);
@@ -1142,7 +1136,6 @@ public class MainActivity extends AppCompatActivity {
         if (activeTutorialSequence != null) {
             activeTutorialSequence.dismiss();
             activeTutorialSequence = null;
-            isTutorialRunning = false;
         }
         if (binding != null) {
             binding.toolbar.removeCallbacks(showTutorialRunnable);

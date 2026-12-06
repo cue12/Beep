@@ -1,15 +1,24 @@
 package il.co.bensavit.beep.ui;
 
 import android.app.Activity;
+import android.util.TypedValue;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 
 import androidx.annotation.NonNull;
+import androidx.core.content.ContextCompat;
+import androidx.core.graphics.ColorUtils;
 import androidx.fragment.app.DialogFragment;
 import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentActivity;
 import androidx.fragment.app.FragmentManager;
+
+import static com.google.android.material.R.attr.colorOnSurfaceInverse;
+import static com.google.android.material.R.attr.colorPrimaryContainer;
+import static com.google.android.material.R.attr.colorSurfaceInverse;
+
+import com.google.android.material.color.MaterialColors;
 
 import java.util.List;
 
@@ -31,6 +40,8 @@ import uk.co.samuelwall.materialtaptargetprompt.MaterialTapTargetSequence;
  * </ul>
  */
 public class TutorialManager {
+
+    private static final int SECONDARY_TEXT_ALPHA = 178;
 
     public interface TutorialListener {
         void onTutorialCompleted();
@@ -180,38 +191,109 @@ public class TutorialManager {
 
         binding.toolbar.removeCallbacks(showTutorialRunnable);
 
+        Object oldTag = binding.toolbar.getTag(R.id.tag_tutorial_dismiss_cleanup);
+        if (oldTag instanceof Runnable) {
+            ((Runnable) oldTag).run();
+        }
+
+        final boolean[] triggered = new boolean[]{false};
+        final FragmentManager.FragmentLifecycleCallbacks[] fragmentCallbacksRef =
+                new FragmentManager.FragmentLifecycleCallbacks[1];
+        final ViewTreeObserver.OnWindowFocusChangeListener[] focusListenerRef =
+                new ViewTreeObserver.OnWindowFocusChangeListener[1];
+        final ViewTreeObserver[] registeredVtoRef = new ViewTreeObserver[1];
+        final View.OnAttachStateChangeListener[] attachListenerRef =
+                new View.OnAttachStateChangeListener[1];
+
+        Runnable cleanup = () -> {
+            if (triggered[0]) {
+                return;
+            }
+            triggered[0] = true;
+
+            binding.toolbar.setTag(R.id.tag_tutorial_dismiss_cleanup, null);
+
+            if (activity instanceof FragmentActivity && fragmentCallbacksRef[0] != null) {
+                FragmentManager fm = ((FragmentActivity) activity).getSupportFragmentManager();
+                fm.unregisterFragmentLifecycleCallbacks(fragmentCallbacksRef[0]);
+                fragmentCallbacksRef[0] = null;
+            }
+
+            if (focusListenerRef[0] != null) {
+                if (registeredVtoRef[0] != null && registeredVtoRef[0].isAlive()) {
+                    registeredVtoRef[0].removeOnWindowFocusChangeListener(focusListenerRef[0]);
+                }
+                ViewTreeObserver currentToolbarVto = binding.toolbar.getViewTreeObserver();
+                if (currentToolbarVto != null && currentToolbarVto != registeredVtoRef[0] && currentToolbarVto.isAlive()) {
+                    currentToolbarVto.removeOnWindowFocusChangeListener(focusListenerRef[0]);
+                }
+                focusListenerRef[0] = null;
+                registeredVtoRef[0] = null;
+            }
+
+            if (attachListenerRef[0] != null) {
+                binding.toolbar.removeOnAttachStateChangeListener(attachListenerRef[0]);
+                attachListenerRef[0] = null;
+            }
+
+            binding.toolbar.removeCallbacks(showTutorialRunnable);
+        };
+
+        Runnable cleanupAndTrigger = () -> {
+            if (triggered[0]) {
+                return;
+            }
+            cleanup.run();
+
+            if (activity.isFinishing() || activity.isDestroyed()) {
+                return;
+            }
+
+            binding.toolbar.post(showTutorialRunnable);
+        };
+
+        binding.toolbar.setTag(R.id.tag_tutorial_dismiss_cleanup, cleanup);
+
         if (activity instanceof FragmentActivity) {
             FragmentManager fm = ((FragmentActivity) activity).getSupportFragmentManager();
-            fm.registerFragmentLifecycleCallbacks(new FragmentManager.FragmentLifecycleCallbacks() {
+            fragmentCallbacksRef[0] = new FragmentManager.FragmentLifecycleCallbacks() {
                 @Override
                 public void onFragmentDestroyed(@NonNull FragmentManager fm, @NonNull Fragment f) {
                     if (f instanceof DialogFragment) {
-                        fm.unregisterFragmentLifecycleCallbacks(this);
-                        binding.toolbar.removeCallbacks(showTutorialRunnable);
-                        binding.toolbar.post(showTutorialRunnable);
+                        cleanupAndTrigger.run();
                     }
                 }
-            }, true);
+            };
+            fm.registerFragmentLifecycleCallbacks(fragmentCallbacksRef[0], true);
         }
 
-        ViewTreeObserver vto = binding.toolbar.getViewTreeObserver();
-        if (vto.isAlive()) {
-            vto.addOnWindowFocusChangeListener(new ViewTreeObserver.OnWindowFocusChangeListener() {
+        ViewTreeObserver currentVto = binding.toolbar.getViewTreeObserver();
+        if (currentVto != null && currentVto.isAlive()) {
+            focusListenerRef[0] = new ViewTreeObserver.OnWindowFocusChangeListener() {
                 @Override
                 public void onWindowFocusChanged(boolean hasFocus) {
                     if (hasFocus) {
-                        if (binding.toolbar.getViewTreeObserver().isAlive()) {
-                            binding.toolbar.getViewTreeObserver().removeOnWindowFocusChangeListener(this);
-                        }
-                        binding.toolbar.removeCallbacks(showTutorialRunnable);
-                        binding.toolbar.post(showTutorialRunnable);
+                        cleanupAndTrigger.run();
                     }
                 }
-            });
+            };
+            currentVto.addOnWindowFocusChangeListener(focusListenerRef[0]);
+            registeredVtoRef[0] = currentVto;
         }
+
+        attachListenerRef[0] = new View.OnAttachStateChangeListener() {
+            @Override
+            public void onViewAttachedToWindow(@NonNull View v) {}
+
+            @Override
+            public void onViewDetachedFromWindow(@NonNull View v) {
+                cleanup.run();
+            }
+        };
+        binding.toolbar.addOnAttachStateChangeListener(attachListenerRef[0]);
     }
 
-    private static View findActivePromptView(Activity activity) {
+    public static View findActivePromptView(Activity activity) {
         if (activity == null) return null;
         View decorView = activity.getWindow().getDecorView();
         if (decorView instanceof ViewGroup) {
@@ -233,15 +315,44 @@ public class TutorialManager {
             String desc,
             Runnable onSkipped
     ) {
+        int backgroundColor = MaterialColors.getColor(
+                activity,
+                colorSurfaceInverse,
+                ContextCompat.getColor(activity, R.color.background_dark)
+        );
+        int focalColor = MaterialColors.getColor(
+                activity,
+                colorPrimaryContainer,
+                ContextCompat.getColor(activity, R.color.primary_container_dark)
+        );
+        int primaryTextColor = MaterialColors.getColor(
+                activity,
+                colorOnSurfaceInverse,
+                ContextCompat.getColor(activity, R.color.on_surface_dark)
+        );
+        int secondaryTextColor = MaterialColors.getColor(
+                activity,
+                colorOnSurfaceInverse,
+                primaryTextColor
+        );
+        secondaryTextColor = ColorUtils.setAlphaComponent(secondaryTextColor, SECONDARY_TEXT_ALPHA);
+
         return new MaterialTapTargetPrompt.Builder(activity)
                 .setTarget(target)
                 .setPrimaryText(title)
                 .setSecondaryText(desc)
+                .setBackgroundColour(backgroundColor)
+                .setFocalColour(focalColor)
+                .setPrimaryTextColour(primaryTextColor)
+                .setSecondaryTextColour(secondaryTextColor)
+                .setCaptureTouchEventOnFocal(true)
+                .setCaptureTouchEventOutsidePrompt(true)
                 .setPromptStateChangeListener((prompt, state) -> {
                     if (state == MaterialTapTargetPrompt.STATE_REVEALING || state == MaterialTapTargetPrompt.STATE_REVEALED) {
                         View promptView = findActivePromptView(activity);
                         if (promptView != null) {
-                            promptView.setElevation(9999f);
+                            float elevationPx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 24f, activity.getResources().getDisplayMetrics());
+                            promptView.setElevation(elevationPx);
                             promptView.bringToFront();
                         }
                     }
