@@ -1,13 +1,14 @@
 package il.co.bensavit.beep.ui.dialogs;
 
-import android.content.ActivityNotFoundException;
 import android.app.Dialog;
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
 import android.view.View;
 import android.widget.EditText;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -49,15 +50,13 @@ public class GeminiConfigDialogFragment extends DialogFragment {
             input.setText(currentKey);
         }
 
+        View openAiStudioBtn = view.findViewById(R.id.button_open_ai_studio);
+        if (openAiStudioBtn != null) {
+            openAiStudioBtn.setOnClickListener(v -> openUrl("https://aistudio.google.com/apikey"));
+        }
+
         if (helpLink != null) {
-            helpLink.setOnClickListener(v -> {
-                Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse("https://youtu.be/6BRyynZkvf0?si=IWlTsfdl0J0GzbKP"));
-                try {
-                    startActivity(intent);
-                } catch (ActivityNotFoundException e) {
-                    Logger.e("GeminiConfigDialog", "Unable to open help URL", e);
-                }
-            });
+            helpLink.setOnClickListener(v -> openUrl("https://youtu.be/6BRyynZkvf0?si=IWlTsfdl0J0GzbKP"));
         }
 
         View testBtn = view.findViewById(R.id.button_test_key);
@@ -117,5 +116,17 @@ public class GeminiConfigDialogFragment extends DialogFragment {
                 })
                 .setNegativeButton(R.string.button_cancel, null)
                 .create();
+    }
+
+    private void openUrl(String url) {
+        if (!isAdded() || getContext() == null) return;
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        } catch (ActivityNotFoundException | SecurityException e) {
+            Logger.e("GeminiConfigDialog", "Unable to open URL: " + url, e);
+            if (getContext() != null) {
+                Toast.makeText(getContext(), R.string.error_opening_link, Toast.LENGTH_SHORT).show();
+            }
+        }
     }
 }
