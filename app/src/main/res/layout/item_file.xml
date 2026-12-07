@@ -33,7 +33,7 @@
             android:ellipsize="middle"
             android:singleLine="true"
             android:textAppearance="?attr/textAppearanceTitleMedium"
-            app:layout_constraintEnd_toStartOf="@+id/button_rename"
+            app:layout_constraintEnd_toStartOf="@+id/button_play_audio"
             app:layout_constraintStart_toEndOf="@+id/icon_file"
             app:layout_constraintTop_toTopOf="parent" />
 
@@ -45,6 +45,17 @@
             app:layout_constraintEnd_toEndOf="@+id/text_filename"
             app:layout_constraintStart_toStartOf="@+id/text_filename"
             app:layout_constraintTop_toBottomOf="@+id/text_filename" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/button_play_audio"
+            style="?attr/materialIconButtonStyle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:contentDescription="@string/button_play"
+            app:icon="@android:drawable/ic_media_play"
+            app:layout_constraintBottom_toBottomOf="parent"
+            app:layout_constraintEnd_toStartOf="@+id/button_rename"
+            app:layout_constraintTop_toTopOf="parent" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/button_rename"

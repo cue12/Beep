@@ -78,6 +78,10 @@ public class TranscriptionRequestTracker {
   }
 
   public synchronized String startRequest(String requestId) {
+    if (!activeRequestIds.isEmpty()) {
+      il.co.bensavit.beep.utils.Logger.w("TranscriptionRequestTracker",
+          "startRequest: Concurrent request initiated while another transcription is active. Strict sequential execution policy active.");
+    }
     released = false;
     String effectiveRequestId = (requestId != null && !requestId.trim().isEmpty()) ? requestId : UUID.randomUUID().toString();
     activeRequestIds.add(effectiveRequestId);

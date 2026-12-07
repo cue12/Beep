@@ -209,12 +209,14 @@ public class HistoryFilePicker extends BottomSheetDialogFragment {
     private class FileViewHolder extends RecyclerView.ViewHolder {
         private final TextView fileName;
         private final TextView fileInfo;
+        private final View playButton;
         private final View renameButton;
 
         public FileViewHolder(@NonNull View itemView) {
             super(itemView);
             fileName = itemView.findViewById(R.id.text_filename);
             fileInfo = itemView.findViewById(R.id.text_file_info);
+            playButton = itemView.findViewById(R.id.button_play_audio);
             renameButton = itemView.findViewById(R.id.button_rename);
         }
 
@@ -229,7 +231,11 @@ public class HistoryFilePicker extends BottomSheetDialogFragment {
             renameButton.setEnabled(!isTaskRunning);
             renameButton.setAlpha(isTaskRunning ? 0.3f : 1.0f);
 
-            itemView.setOnClickListener(new FileItemClickListener(file));
+            FileItemClickListener clickListener = new FileItemClickListener(file);
+            itemView.setOnClickListener(clickListener);
+            if (playButton != null) {
+                playButton.setOnClickListener(clickListener);
+            }
             renameButton.setOnClickListener(new RenameButtonClickListener(file));
             itemView.setOnLongClickListener(new FileLongClickListener(file));
         }

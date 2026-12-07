@@ -76,6 +76,7 @@ public class TranscriptionTaskViewHolder extends RecyclerView.ViewHolder {
 
     private final TextView resultTv;
     private final MaterialButton maximizeBtn;
+    private final MaterialButton playTaskAudioBtn;
 
     private Observer<String> textObserver;
     private Observer<Boolean> progressObserver;
@@ -107,6 +108,7 @@ public class TranscriptionTaskViewHolder extends RecyclerView.ViewHolder {
 
         resultTv = itemView.findViewById(R.id.text_result);
         maximizeBtn = itemView.findViewById(R.id.button_maximize);
+        playTaskAudioBtn = itemView.findViewById(R.id.button_play_task_audio);
 
         summaryBody.setMovementMethod(LinkMovementMethod.getInstance());
         transcriptionBody.setMovementMethod(LinkMovementMethod.getInstance());
@@ -201,6 +203,10 @@ public class TranscriptionTaskViewHolder extends RecyclerView.ViewHolder {
             if (taskEntry.workId != null) {
                 taskViewModel.observeExistingWork(taskEntry.workId);
             }
+        }
+
+        if (playTaskAudioBtn != null) {
+            playTaskAudioBtn.setOnClickListener(v -> actionListener.onPlayAudioRequested(taskEntry));
         }
 
         itemView.setOnLongClickListener(v -> {

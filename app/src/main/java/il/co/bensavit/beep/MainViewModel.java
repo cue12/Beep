@@ -23,6 +23,7 @@ import androidx.core.os.HandlerCompat;
 import androidx.lifecycle.AndroidViewModel;
 import androidx.lifecycle.LiveData;
 import androidx.lifecycle.MutableLiveData;
+import androidx.lifecycle.Observer;
 import androidx.lifecycle.ViewModelStore;
 import androidx.security.crypto.EncryptedSharedPreferences;
 import androidx.security.crypto.MasterKey;
@@ -40,6 +41,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import il.co.bensavit.beep.app.App;
+import il.co.bensavit.beep.data.AppExecutionState;
 import il.co.bensavit.beep.data.ModelRepository;
 import il.co.bensavit.beep.data.SettingsManager;
 import il.co.bensavit.beep.data.TaskEntry;
@@ -84,6 +86,78 @@ public class MainViewModel extends AndroidViewModel implements TaskStateListener
     private final ViewModelStore taskViewModelStore = new ViewModelStore();
 
     public static final Set<String> SUPPORTED_EXTENSIONS = FileUtils.SUPPORTED_MEDIA_EXTENSIONS;
+
+    private final MutableLiveData<AppExecutionState> _appExecutionState = new MutableLiveData<>(AppExecutionState.IDLE);
+    public final LiveData<AppExecutionState> appExecutionState = _appExecutionState;
+    private Observer<List<TaskEntry>> tasksExecutionStateObserver;
+
+    public AppExecutionState getExecutionState() {
+        AppExecutionState state = _appExecutionState.getValue();
+        return state != null ? state : AppExecutionState.IDLE;
+    }
+
+    public void updateExecutionState(AppExecutionState newState) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            _appExecutionState.setValue(newState);
+        } else {
+            _appExecutionState.postValue(newState);
+        }
+    }
+
+    public static class StitchResult {
+        public final File stitchedFile;
+        public final File segmentFile;
+        public final boolean success;
+
+        public StitchResult(File stitchedFile, File segmentFile, boolean success) {
+            this.stitchedFile = stitchedFile;
+            this.segmentFile = segmentFile;
+            this.success = success;
+        }
+    }
+
+    private final MutableLiveData<StitchResult> _stitchResultLiveData = new MutableLiveData<>();
+    public final LiveData<StitchResult> stitchResultLiveData = _stitchResultLiveData;
+
+    public void clearStitchResult() {
+        _stitchResultLiveData.setValue(null);
+    }
+
+    public void stitchAudio(File sourceFile, long offsetMs, File segmentToStitch, File cacheDir) {
+        updateExecutionState(AppExecutionState.STITCHING);
+        executorService.execute(() -> {
+            File stitched = null;
+            boolean success = false;
+            try {
+                if (cacheDir != null) {
+                    stitched = AudioConverter.stitchAudioFiles(sourceFile, offsetMs, segmentToStitch, cacheDir);
+                    success = (stitched != null && stitched.exists() && stitched.length() > 0);
+                }
+            } catch (Exception e) {
+                Logger.e(TAG, "Failed during stitchAudioFiles execution", e);
+            }
+            final File finalStitched = stitched;
+            final boolean finalSuccess = success;
+            mainHandler.post(() -> {
+                AppExecutionState state = getExecutionState();
+                if (state == AppExecutionState.IDLE) {
+                    if (finalStitched != null && finalStitched.exists()) {
+                        if (!finalStitched.delete()) {
+                            Logger.w(TAG, "Failed to delete orphan stitched file after cancellation");
+                        }
+                    }
+                    if (segmentToStitch != null && segmentToStitch.exists()) {
+                        if (!segmentToStitch.delete()) {
+                            Logger.w(TAG, "Failed to delete orphan segment file after cancellation");
+                        }
+                    }
+                    _stitchResultLiveData.setValue(null);
+                } else {
+                    _stitchResultLiveData.setValue(new StitchResult(finalStitched, segmentToStitch, finalSuccess));
+                }
+            });
+        });
+    }
 
     private final AtomicInteger activeProgressCount = new AtomicInteger(0);
     private final MutableLiveData<Boolean> _isProgressVisible = new MutableLiveData<>(false);
@@ -229,6 +303,10 @@ public class MainViewModel extends AndroidViewModel implements TaskStateListener
         return taskRepository.getTask(taskKey);
     }
 
+    public boolean isFileBeingTranscribed(File file) {
+        return taskRepository.isFileBeingTranscribed(file);
+    }
+
     public synchronized void addTaskEntry(File file, String taskKey) {
         taskRepository.addTask(file, taskKey);
     }
@@ -371,6 +449,27 @@ public class MainViewModel extends AndroidViewModel implements TaskStateListener
                 }
             }
         }
+
+        tasksExecutionStateObserver = tasks -> {
+            boolean hasRunningTask = false;
+            if (tasks != null) {
+                for (TaskEntry entry : tasks) {
+                    if (entry.status == TaskStatus.RUNNING) {
+                        hasRunningTask = true;
+                        break;
+                    }
+                }
+            }
+            AppExecutionState current = getExecutionState();
+            if (hasRunningTask) {
+                if (current == AppExecutionState.IDLE || current == AppExecutionState.STITCHING) {
+                    updateExecutionState(AppExecutionState.TRANSCRIBING);
+                }
+            } else if (current == AppExecutionState.TRANSCRIBING) {
+                updateExecutionState(AppExecutionState.IDLE);
+            }
+        };
+        taskRepository.getTasksLiveData().observeForever(tasksExecutionStateObserver);
     }
 
     public void setGeminiSelected(boolean selected) {
@@ -492,6 +591,8 @@ public class MainViewModel extends AndroidViewModel implements TaskStateListener
 
     public void cancelDownload() {
         _driveConfirmationRequest.postValue(null);
+        _downloadingModelName.postValue(null);
+        _downloadProgress.postValue(-1);
         modelRepository.cancelDownload();
     }
 
@@ -510,6 +611,12 @@ public class MainViewModel extends AndroidViewModel implements TaskStateListener
     }
 
     public void handleSharedUri(Uri uri, String originalFileName, boolean autoTranscribe) {
+        AppExecutionState currentState = getExecutionState();
+        if (currentState == AppExecutionState.RECORDING || currentState == AppExecutionState.STITCHING) {
+            showUserMessage("System busy processing audio recording. Please wait.");
+            return;
+        }
+        updateExecutionState(AppExecutionState.TRANSCRIBING);
         incrementProgress();
         executorService.execute(() -> {
             int originalPriority = Process.THREAD_PRIORITY_DEFAULT;
@@ -538,6 +645,9 @@ public class MainViewModel extends AndroidViewModel implements TaskStateListener
             showUserMessage(getApplication().getString(R.string.error_stream_read_failed),
                     getApplication().getString(R.string.action_view_logs_short),
                     () -> _showLogWindow.postValue(true));
+            if (getExecutionState() == AppExecutionState.TRANSCRIBING) {
+                updateExecutionState(AppExecutionState.IDLE);
+            }
             return;
         }
 
@@ -550,6 +660,9 @@ public class MainViewModel extends AndroidViewModel implements TaskStateListener
                 _onFileReadyForTranscription.postValue(finalFile);
             } else {
                 showUserMessage(getApplication().getString(R.string.shared_file_saved_load_offline_model));
+                if (getExecutionState() == AppExecutionState.TRANSCRIBING) {
+                    updateExecutionState(AppExecutionState.IDLE);
+                }
             }
         } catch (Exception e) {
             Logger.e(TAG, "handleSharedUri: processing failed", e);
@@ -563,6 +676,9 @@ public class MainViewModel extends AndroidViewModel implements TaskStateListener
                     getApplication().getString(R.string.action_view_logs_short),
                     () -> _showLogWindow.postValue(true));
             cleanupFile(copiedFile);
+            if (getExecutionState() == AppExecutionState.TRANSCRIBING) {
+                updateExecutionState(AppExecutionState.IDLE);
+            }
         }
     }
 
@@ -770,6 +886,9 @@ public class MainViewModel extends AndroidViewModel implements TaskStateListener
         taskViewModelStore.clear();
         if (mainHandler != null) {
             mainHandler.removeCallbacksAndMessages(null);
+        }
+        if (tasksExecutionStateObserver != null) {
+            taskRepository.getTasksLiveData().removeObserver(tasksExecutionStateObserver);
         }
     }
 }

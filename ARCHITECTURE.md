@@ -425,6 +425,42 @@ graph TD
 
 ---
 
+### Strict Sequential Execution Architecture & Global State Machine
+
+To guarantee system stability, prevent hardware resource contention (CPU, SIMD, and disk I/O), and eliminate file-locking race conditions on audio buffer files, **Beep strictly enforces single-task sequential execution across audio capture, audio stitching, and model transcription**.
+
+#### 1. Core State Machine Model
+Application execution is governed by a global Single Source of Truth (SSOT) state machine maintained in [`MainViewModel`](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/MainViewModel.java) and enforced by [`WhisperService`](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/services/WhisperService.java):
+
+```
+       ┌──────────┐
+       │   IDLE   │ ◄─────────────────────────────────────────────────┐
+       └────┬─────┘                                                   │
+            │ (User starts recording)                                 │
+            ▼                                                         │
+     ┌──────────────┐                                                 │
+     │  RECORDING   │                                                 │
+     └──────┬───────┘                                                 │
+            │ (User stops recording)                                  │
+            ▼                                                         │
+     ┌──────────────┐                                                 │
+     │  STITCHING   │                                                 │
+     └──────┬───────┘                                                 │
+            │ (Stitching completes & transcription requested)          │
+            ▼                                                         │
+     ┌──────────────┐                                                 │
+     │ TRANSCRIBING │ ────────────────────────────────────────────────┘
+     └──────────────┘ (Transcription finishes / cancels)
+```
+
+#### 2. Mutual Exclusion Principles & Guardrails
+* **Recording Guardrail:** Audio recording (`MediaRecorder`) cannot be started while audio stitching is running or while a transcription task is active in [`WhisperService`](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/services/WhisperService.java) or [`WorkManager`](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/services/TranscriptionWorker.java).
+* **Transcription Guardrail:** New transcription tasks cannot be enqueued or executed while an audio recording or audio stitching operation is in progress in [`AudioRecordDialogFragment`](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/ui/dialogs/AudioRecordDialogFragment.java).
+* **WorkManager Queueing Contract:** `WorkManager` enqueues transcription jobs using `ExistingWorkPolicy.APPEND_OR_REPLACE` or `KEEP` with single-worker limits, enforcing serial execution of background transcription workers.
+* **Hardware & Storage Safety:** Enforcing sequential processing prevents local audio file lock contention (`.wav` and `.m4a` temporary buffer segments) and prevents native GGML C++ SIMD inference threads from starving audio capture threads.
+
+---
+
 ### Concurrency & Threading Strategy
 
 ```mermaid

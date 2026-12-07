@@ -221,6 +221,21 @@ public class TaskRepository {
         return null;
     }
 
+    public synchronized boolean isFileBeingTranscribed(@Nullable File file) {
+        if (file == null) {
+            return false;
+        }
+        String absolutePath = file.getAbsolutePath();
+        for (TaskEntry entry : taskEntries) {
+            if (entry.file != null && entry.file.getAbsolutePath().equals(absolutePath)) {
+                if (entry.status == TaskStatus.RUNNING) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     public synchronized void addTask(@NonNull File file, @NonNull String taskKey) {
         // Check if task exists first
         for (TaskEntry entry : taskEntries) {

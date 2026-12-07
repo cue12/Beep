@@ -60,7 +60,7 @@
     <string name="rename_failed">Rename failed</string>
     <string name="file_info_format">%1$s • %2$s</string>
     <string name="model_not_loaded_title">Model Not Loaded</string>
-    <string name="model_not_loaded_message">Please load an offline model or configure an online model before transcribing.</string>
+    <string name="model_not_loaded_message">Please load an offline model before transcribing, or switch to online mode if you want to skip downloading a model.</string>
     <string name="logs_cleared">Logs cleared.\n</string>
     <string name="model_subtitle">Model: %1$s</string>
     <string name="model_subtitle_format">Model: %1$s (%2$s)</string>
@@ -116,8 +116,17 @@
     <string name="model_already_exists">Model %1$s already exists.</string>
     <string name="mode_selector_title">Mode</string>
     <string name="action_record_audio">Record Audio</string>
-    <string name="recording_dialog_title">Recording Audio...</string>
+    <string name="recording_dialog_title">Audio Record / Player</string>
     <string name="button_stop_and_transcribe">Stop &amp; Transcribe</string>
+    <string name="button_play">Play</string>
+    <string name="button_pause">Pause</string>
+    <string name="button_rewind_back">Rewind Back</string>
+    <string name="button_rewind_forward">Rewind Forward</string>
+    <string name="button_record">Record</string>
+    <string name="audio_dialog_paused">Paused</string>
+    <string name="audio_dialog_playing">Playing...</string>
+    <string name="audio_dialog_recording">Recording...</string>
+    <string name="audio_dialog_transcribing_notice">File is currently being transcribed. Recording is disabled.</string>
     <string name="permission_record_audio_required">Microphone permission is required to record audio.</string>
     <string name="error_recording_failed">Failed to start audio recording.</string>
     <string name="transcription_complete">Generated with: %1$s</string>
@@ -145,6 +154,7 @@
     <string name="tutorial_history_title">History</string>
     <string name="tutorial_history_desc">View your past transcriptions or a sample message.</string>
     <string name="dialog_task_options_title">Task Options</string>
+    <string name="option_play_record_audio">Play / Record Audio</string>
     <string name="option_translate">Translate / Share for Translation</string>
     <string name="option_resend_task">Resend / Recover Task</string>
     <string name="option_rename_file">Rename Audio File</string>

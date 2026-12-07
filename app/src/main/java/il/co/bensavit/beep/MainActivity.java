@@ -9,6 +9,7 @@ import android.view.MotionEvent;
 import android.view.View;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.appcompat.widget.PopupMenu;
 import androidx.appcompat.widget.TooltipCompat;
 import androidx.activity.result.ActivityResultLauncher;
@@ -244,6 +245,13 @@ public class MainActivity extends AppCompatActivity {
             public void onTaskRemoveRequested(TaskEntry taskEntry, TranscriptionTaskViewModel taskViewModel) {
                 taskViewModel.stopTranscription();
                 viewModel.removeTaskEntry(taskEntry.taskKey);
+            }
+
+            @Override
+            public void onPlayAudioRequested(TaskEntry taskEntry) {
+                if (taskEntry != null && taskEntry.file != null) {
+                    showAudioRecordDialog(taskEntry.file);
+                }
             }
 
             @Override
@@ -560,7 +568,7 @@ public class MainActivity extends AppCompatActivity {
                 if (isModelMissing()) {
                     return;
                 }
-                addTranscriptionTask(new File(filePath));
+                showAudioRecordDialog(new File(filePath));
             }
         });
     }
@@ -687,10 +695,14 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void showAudioRecordDialog() {
+        showAudioRecordDialog(null);
+    }
+
+    private void showAudioRecordDialog(@Nullable File audioFile) {
         if (isModelMissing()) {
             return;
         }
-        new AudioRecordDialogFragment().show(getSupportFragmentManager(), "AudioRecord");
+        AudioRecordDialogFragment.newInstance(audioFile).show(getSupportFragmentManager(), "AudioRecord");
     }
 
     private void showLogWindowDialog() {
@@ -955,6 +967,7 @@ public class MainActivity extends AppCompatActivity {
     private void showTaskOptionsDialog(TaskEntry taskEntry, TranscriptionTaskViewModel taskViewModel) {
         if (taskEntry == null) return;
         String[] options = new String[]{
+                getString(R.string.option_play_record_audio),
                 getString(R.string.option_translate),
                 getString(R.string.option_resend_task),
                 getString(R.string.option_rename_file),
@@ -965,14 +978,16 @@ public class MainActivity extends AppCompatActivity {
                 .setTitle(R.string.dialog_task_options_title)
                 .setItems(options, (dialog, which) -> {
                     if (which == 0) {
-                        shareTextForTranslation(taskEntry);
+                        showAudioRecordDialog(taskEntry.file);
                     } else if (which == 1) {
-                        showResendTaskDialog(taskEntry, taskViewModel);
+                        shareTextForTranslation(taskEntry);
                     } else if (which == 2) {
+                        showResendTaskDialog(taskEntry, taskViewModel);
+                    } else if (which == 3) {
                         FileUtils.showRenameDialog(MainActivity.this, taskEntry.file, newFile -> {
                             viewModel.updateTaskEntryFile(taskEntry.taskKey, newFile);
                         });
-                    } else if (which == 3) {
+                    } else if (which == 4) {
                         taskViewModel.stopTranscription();
                         viewModel.removeTaskEntry(taskEntry.taskKey);
                     }

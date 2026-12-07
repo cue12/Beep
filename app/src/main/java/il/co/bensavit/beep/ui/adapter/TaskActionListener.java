@@ -18,6 +18,7 @@ import il.co.bensavit.beep.data.TaskEntry;
 public interface TaskActionListener {
     void onTaskOptionsRequested(TaskEntry taskEntry, TranscriptionTaskViewModel taskViewModel);
     void onTaskRemoveRequested(TaskEntry taskEntry, TranscriptionTaskViewModel taskViewModel);
+    void onPlayAudioRequested(TaskEntry taskEntry);
     void onShowSnackbar(String message, String actionText, View.OnClickListener actionListener);
     void onToggleAllStateChanged();
     void onMinimizeOtherTasks(String keepTaskKey);

@@ -42,16 +42,24 @@ public class DownloadProgressDialogFragment extends DialogFragment {
     @NonNull
     @Override
     public Dialog onCreateDialog(@Nullable Bundle savedInstanceState) {
+        setCancelable(false);
         String modelName = getArguments() != null ? getArguments().getString(ARG_MODEL_NAME) : "";
         MainViewModel viewModel = new ViewModelProvider(requireActivity()).get(MainViewModel.class);
 
         View view = getLayoutInflater().inflate(R.layout.dialog_download_progress, null);
         progressIndicator = view.findViewById(R.id.progress_indicator);
 
-        viewModel.downloadProgress.removeObservers(this);
         viewModel.downloadProgress.observe(this, progress -> {
             if (progressIndicator != null && progress >= 0) {
                 progressIndicator.setProgress(progress);
+            } else if (progress != null && progress < 0) {
+                dismissAllowingStateLoss();
+            }
+        });
+
+        viewModel.downloadingModelName.observe(this, downloadingName -> {
+            if (downloadingName == null) {
+                dismissAllowingStateLoss();
             }
         });
 
@@ -60,7 +68,7 @@ public class DownloadProgressDialogFragment extends DialogFragment {
                 .setMessage(getString(R.string.downloading_model, modelName))
                 .setView(view)
                 .setCancelable(false)
-                .setNegativeButton(R.string.button_cancel, (dialog, which) -> {
+                .setNegativeButton(R.string.button_cancel, (d, which) -> {
                     viewModel.cancelDownload();
                 })
                 .create();
