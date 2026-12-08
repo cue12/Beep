@@ -1,7 +1,11 @@
 package il.co.bensavit.beep.ui.dialogs;
 
+import android.Manifest;
 import android.app.Dialog;
+import android.content.Context;
 import android.content.DialogInterface;
+import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.media.MediaPlayer;
 import android.media.MediaRecorder;
 import android.net.Uri;
@@ -9,13 +13,17 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.Settings;
 import android.view.View;
 import android.widget.Button;
 import android.widget.TextView;
 
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AlertDialog;
+import androidx.core.content.ContextCompat;
 import androidx.fragment.app.DialogFragment;
 import androidx.lifecycle.ViewModelProvider;
 
@@ -40,7 +48,6 @@ public class AudioRecordDialogFragment extends DialogFragment {
     private static final String KEY_NEWLY_RECORDED_PATH = "key_newly_recorded_path";
     private static final String KEY_IS_NEWLY_RECORDED = "key_is_newly_recorded";
     private static final String KEY_RECORD_START_OFFSET_MS = "key_record_start_offset_ms";
-    private static final String KEY_IS_STITCHING = "key_is_stitching";
     private static final String KEY_PENDING_TRANSCRIBE = "key_pending_transcribe";
 
     private MediaRecorder recorder;
@@ -50,8 +57,11 @@ public class AudioRecordDialogFragment extends DialogFragment {
     private File tempRecordedSegment;
     private boolean isNewlyRecorded = false;
     private long recordStartOffsetMs = 0;
-    private boolean isStitching = false;
     private boolean pendingTranscribe = false;
+
+    private boolean isStitching() {
+        return viewModel != null && viewModel.getExecutionState() == AppExecutionState.STITCHING;
+    }
 
     private TextView fileNameTextView;
     private TextView statusTextView;
@@ -92,6 +102,7 @@ public class AudioRecordDialogFragment extends DialogFragment {
                         long currentPos = player.getCurrentPosition();
                         long duration = player.getDuration();
                         updateTimerTextWithDuration(currentPos, duration);
+                        updateUiControlsState();
                         timerHandler.postDelayed(this, 300);
                     }
                 } catch (Exception ignored) {
@@ -99,6 +110,44 @@ public class AudioRecordDialogFragment extends DialogFragment {
             }
         }
     };
+
+    private final ActivityResultLauncher<String> requestPermissionLauncher =
+            registerForActivityResult(new ActivityResultContracts.RequestPermission(), isGranted -> {
+                if (!isAdded() || getContext() == null) return;
+                if (isGranted) {
+                    onRecordAction();
+                } else {
+                    onPauseAction(false);
+                    if (statusTextView != null) {
+                        statusTextView.setText(R.string.permission_record_audio_required);
+                    }
+                    if (shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)) {
+                        if (viewModel != null && isAdded()) {
+                            viewModel.showUserMessage(getString(R.string.permission_record_audio_required));
+                        }
+                    } else {
+                        if (isAdded() && getContext() != null) {
+                            new MaterialAlertDialogBuilder(requireContext())
+                                    .setTitle(R.string.recording_dialog_title)
+                                    .setMessage(R.string.permission_record_audio_required)
+                                    .setPositiveButton(R.string.button_configure, (dialog, which) -> {
+                                        try {
+                                            Context context = getContext();
+                                            if (context != null) {
+                                                Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                                                Uri uri = Uri.fromParts("package", context.getPackageName(), null);
+                                                intent.setData(uri);
+                                                startActivity(intent);
+                                            }
+                                        } catch (Exception ignored) {
+                                        }
+                                    })
+                                    .setNegativeButton(R.string.button_cancel, null)
+                                    .show();
+                        }
+                    }
+                }
+            });
 
     public static AudioRecordDialogFragment newInstance(@Nullable File audioFile) {
         AudioRecordDialogFragment fragment = new AudioRecordDialogFragment();
@@ -123,7 +172,6 @@ public class AudioRecordDialogFragment extends DialogFragment {
             }
             isNewlyRecorded = savedInstanceState.getBoolean(KEY_IS_NEWLY_RECORDED, false);
             recordStartOffsetMs = savedInstanceState.getLong(KEY_RECORD_START_OFFSET_MS, 0);
-            isStitching = savedInstanceState.getBoolean(KEY_IS_STITCHING, false);
             pendingTranscribe = savedInstanceState.getBoolean(KEY_PENDING_TRANSCRIBE, false);
         }
 
@@ -153,7 +201,7 @@ public class AudioRecordDialogFragment extends DialogFragment {
 
         viewModel.stitchResultLiveData.observe(this, result -> {
             if (result == null) return;
-            if (!isStitching) {
+            if (!isStitching()) {
                 if (result.stitchedFile != null && result.stitchedFile.exists()) {
                     if (!result.stitchedFile.delete()) {
                         Logger.w(TAG, "Failed to delete orphan stitched file after cancellation");
@@ -164,7 +212,18 @@ public class AudioRecordDialogFragment extends DialogFragment {
                         Logger.w(TAG, "Failed to delete orphan segment file after cancellation");
                     }
                 }
-                viewModel.clearStitchResult();
+                if (isNewlyRecorded && newlyRecordedFile != null && newlyRecordedFile.exists()) {
+                    if (!newlyRecordedFile.delete()) {
+                        Logger.w(TAG, "Failed to delete orphan newlyRecordedFile after cancellation");
+                    }
+                    newlyRecordedFile = null;
+                }
+                if (viewModel != null) {
+                    viewModel.clearStitchResult();
+                    if (viewModel.getExecutionState() == AppExecutionState.STITCHING) {
+                        viewModel.updateExecutionState(AppExecutionState.IDLE);
+                    }
+                }
                 return;
             }
 
@@ -202,9 +261,8 @@ public class AudioRecordDialogFragment extends DialogFragment {
                     }
                 }
             } finally {
-                isStitching = false;
                 currentState = AudioState.PAUSED;
-                if (viewModel != null && viewModel.getExecutionState() == AppExecutionState.STITCHING && !pendingTranscribe) {
+                if (viewModel != null && viewModel.getExecutionState() == AppExecutionState.STITCHING) {
                     viewModel.updateExecutionState(AppExecutionState.IDLE);
                 }
                 if (isAdded()) {
@@ -233,16 +291,25 @@ public class AudioRecordDialogFragment extends DialogFragment {
                 .setPositiveButton(R.string.button_stop_and_transcribe, null)
                 .setNegativeButton(R.string.button_cancel, (d, which) -> {
                     pendingTranscribe = false;
-                    boolean wasStitching = isStitching;
+                    boolean wasStitching = isStitching();
                     if (currentState == AudioState.RECORDING) {
                         abortRecording();
-                    } else if (isStitching) {
-                        isStitching = false;
+                    } else if (wasStitching) {
                         stopAllMedia();
+                        if (isNewlyRecorded && newlyRecordedFile != null && newlyRecordedFile.exists()) {
+                            final File fileToDelete = newlyRecordedFile;
+                            newlyRecordedFile = null;
+                            if (viewModel != null) {
+                                viewModel.deleteFileAsync(fileToDelete);
+                            }
+                        }
+                        if (viewModel != null && viewModel.getExecutionState() == AppExecutionState.STITCHING) {
+                            viewModel.updateExecutionState(AppExecutionState.IDLE);
+                        }
                     } else {
                         stopAllMedia();
                     }
-                    if (isNewlyRecorded && newlyRecordedFile != null && newlyRecordedFile.exists()) {
+                    if (!wasStitching && isNewlyRecorded && newlyRecordedFile != null && newlyRecordedFile.exists()) {
                         if (!newlyRecordedFile.delete()) {
                             Logger.w(TAG, "Failed to delete temp recording file on cancel");
                         }
@@ -251,6 +318,7 @@ public class AudioRecordDialogFragment extends DialogFragment {
                         if (!tempRecordedSegment.delete()) {
                             Logger.w(TAG, "Failed to delete temp segment file on cancel");
                         }
+                        tempRecordedSegment = null;
                     }
                 })
                 .create();
@@ -270,7 +338,7 @@ public class AudioRecordDialogFragment extends DialogFragment {
 
     private void handlePositiveButtonClick() {
         stopAllMedia();
-        if (isStitching) {
+        if (isStitching()) {
             pendingTranscribe = true;
             return;
         }
@@ -301,7 +369,7 @@ public class AudioRecordDialogFragment extends DialogFragment {
             statusTextView.setText(R.string.audio_dialog_paused);
             updateTimerText(0);
         }
-        if (isStitching) {
+        if (isStitching()) {
             setControlsEnabled(false);
             if (statusTextView != null) {
                 statusTextView.setText(R.string.converting_shared_file);
@@ -318,18 +386,59 @@ public class AudioRecordDialogFragment extends DialogFragment {
         return fileToCheck != null && viewModel != null && viewModel.isFileBeingTranscribed(fileToCheck);
     }
 
-    private void updateRecordButtonState() {
-        boolean isTranscribing = isCurrentFileBeingTranscribed();
-        if (viewModel != null) {
-            AppExecutionState state = viewModel.getExecutionState();
-            if (state == AppExecutionState.TRANSCRIBING || state == AppExecutionState.STITCHING) {
-                isTranscribing = true;
+    private void updateUiControlsState() {
+        File targetFile = newlyRecordedFile != null && newlyRecordedFile.exists() ? newlyRecordedFile : activeFile;
+        boolean hasAudioFile = targetFile != null && targetFile.exists() && targetFile.length() > 0;
+
+        long currentPosMs = 0;
+        long durationMs = 0;
+        if (player != null && hasAudioFile) {
+            try {
+                currentPosMs = player.getCurrentPosition();
+                durationMs = player.getDuration();
+            } catch (Exception ignored) {
             }
         }
 
+        boolean isTranscribing = isCurrentFileBeingTranscribed();
+        if (viewModel != null && viewModel.getExecutionState() == AppExecutionState.TRANSCRIBING) {
+            isTranscribing = true;
+        }
+
+        AudioRecordControlStateEvaluator.ControlState controlState = AudioRecordControlStateEvaluator.evaluate(
+                currentState,
+                hasAudioFile,
+                currentPosMs,
+                durationMs,
+                isTranscribing,
+                isStitching()
+        );
+
         if (recordButton != null) {
-            recordButton.setEnabled(!isTranscribing);
-            recordButton.setAlpha(isTranscribing ? 0.4f : 1.0f);
+            recordButton.setEnabled(controlState.isRecordEnabled);
+            recordButton.setAlpha(controlState.isRecordEnabled ? 1.0f : 0.4f);
+        }
+
+        if (playButton != null) {
+            playButton.setEnabled(controlState.isPlayEnabled);
+            playButton.setAlpha(controlState.isPlayEnabled ? 1.0f : 0.4f);
+            if (controlState.isPlayIconPause) {
+                playButton.setIconResource(android.R.drawable.ic_media_pause);
+                playButton.setContentDescription(getString(R.string.button_pause));
+            } else {
+                playButton.setIconResource(android.R.drawable.ic_media_play);
+                playButton.setContentDescription(getString(R.string.button_play));
+            }
+        }
+
+        if (rewindButton != null) {
+            rewindButton.setEnabled(controlState.isRewindBackEnabled);
+            rewindButton.setAlpha(controlState.isRewindBackEnabled ? 1.0f : 0.4f);
+        }
+
+        if (forwardButton != null) {
+            forwardButton.setEnabled(controlState.isRewindForwardEnabled);
+            forwardButton.setAlpha(controlState.isRewindForwardEnabled ? 1.0f : 0.4f);
         }
 
         if (noticeTextView != null) {
@@ -337,30 +446,39 @@ public class AudioRecordDialogFragment extends DialogFragment {
         }
     }
 
+    private void updateRecordButtonState() {
+        updateUiControlsState();
+    }
+
     private void setControlsEnabled(boolean enabled) {
-        boolean isTranscribing = isCurrentFileBeingTranscribed();
-        if (playButton != null) playButton.setEnabled(enabled);
-        if (rewindButton != null) rewindButton.setEnabled(enabled);
-        if (forwardButton != null) forwardButton.setEnabled(enabled);
-        if (recordButton != null) {
-            recordButton.setEnabled(enabled && !isTranscribing);
-            recordButton.setAlpha((enabled && !isTranscribing) ? 1.0f : 0.4f);
+        if (!enabled) {
+            if (playButton != null) {
+                playButton.setEnabled(false);
+                playButton.setAlpha(0.4f);
+            }
+            if (rewindButton != null) {
+                rewindButton.setEnabled(false);
+                rewindButton.setAlpha(0.4f);
+            }
+            if (forwardButton != null) {
+                forwardButton.setEnabled(false);
+                forwardButton.setAlpha(0.4f);
+            }
+            if (recordButton != null) {
+                recordButton.setEnabled(false);
+                recordButton.setAlpha(0.4f);
+            }
+        } else {
+            updateUiControlsState();
         }
     }
 
     private void updatePlayPauseButtonState() {
-        if (playButton == null) return;
-        if (currentState == AudioState.PLAYING) {
-            playButton.setIconResource(android.R.drawable.ic_media_pause);
-            playButton.setContentDescription(getString(R.string.button_pause));
-        } else {
-            playButton.setIconResource(android.R.drawable.ic_media_play);
-            playButton.setContentDescription(getString(R.string.button_play));
-        }
+        updateUiControlsState();
     }
 
     public void transitionTo(@NonNull AudioState targetState) {
-        if (isStitching) return;
+        if (isStitching()) return;
 
         switch (targetState) {
             case PAUSED:
@@ -397,6 +515,10 @@ public class AudioRecordDialogFragment extends DialogFragment {
     }
 
     private void onPauseAction() {
+        onPauseAction(true);
+    }
+
+    private void onPauseAction(boolean updateStatusText) {
         if (currentState == AudioState.PLAYING && player != null) {
             try {
                 if (player.isPlaying()) {
@@ -406,6 +528,12 @@ public class AudioRecordDialogFragment extends DialogFragment {
             }
         } else if (currentState == AudioState.RECORDING) {
             stopRecording();
+            if (isStitching()) {
+                currentState = AudioState.PAUSED;
+                timerHandler.removeCallbacks(timerRunnable);
+                updatePlayPauseButtonState();
+                return;
+            }
             File targetFile = newlyRecordedFile != null ? newlyRecordedFile : activeFile;
             if (targetFile != null && targetFile.exists()) {
                 prepareMediaPlayer(targetFile);
@@ -413,7 +541,7 @@ public class AudioRecordDialogFragment extends DialogFragment {
         }
 
         currentState = AudioState.PAUSED;
-        if (statusTextView != null) {
+        if (updateStatusText && statusTextView != null) {
             statusTextView.setText(R.string.audio_dialog_paused);
         }
         updatePlayPauseButtonState();
@@ -453,6 +581,10 @@ public class AudioRecordDialogFragment extends DialogFragment {
     }
 
     private void onRecordAction() {
+        if (!isAdded() || getContext() == null) {
+            return;
+        }
+
         if (isCurrentFileBeingTranscribed() || (viewModel != null && viewModel.getExecutionState() != AppExecutionState.IDLE && viewModel.getExecutionState() != AppExecutionState.RECORDING)) {
             return;
         }
@@ -480,17 +612,23 @@ public class AudioRecordDialogFragment extends DialogFragment {
             recordStartOffsetMs = 0;
         }
 
+        if (ContextCompat.checkSelfPermission(requireContext(), Manifest.permission.RECORD_AUDIO)
+                != PackageManager.PERMISSION_GRANTED) {
+            requestPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO);
+            return;
+        }
+
         stopAllMedia();
         boolean started = startRecording();
         if (!started) {
-            if (viewModel != null) {
+            if (viewModel != null && isAdded()) {
                 viewModel.showUserMessage(getString(R.string.error_recording_failed));
             }
         }
     }
 
     private void onRewindBackAction() {
-        if (isStitching) return;
+        if (isStitching()) return;
 
         boolean wasPlaying = currentState == AudioState.PLAYING;
         if (currentState == AudioState.RECORDING) {
@@ -534,7 +672,7 @@ public class AudioRecordDialogFragment extends DialogFragment {
     }
 
     private void onRewindForwardAction() {
-        if (isStitching) return;
+        if (isStitching()) return;
 
         boolean wasPlaying = currentState == AudioState.PLAYING;
         if (currentState == AudioState.RECORDING) {
@@ -613,7 +751,20 @@ public class AudioRecordDialogFragment extends DialogFragment {
         }
     }
 
+    @SuppressWarnings("deprecation")
+    @NonNull
+    private MediaRecorder createMediaRecorder(@NonNull Context context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            return new MediaRecorder(context);
+        } else {
+            return new MediaRecorder();
+        }
+    }
+
     private boolean startRecording() {
+        if (!isAdded() || getContext() == null) {
+            return false;
+        }
         try {
             if (tempRecordedSegment != null && tempRecordedSegment.exists()) {
                 if (!tempRecordedSegment.delete()) {
@@ -623,11 +774,7 @@ public class AudioRecordDialogFragment extends DialogFragment {
             File cacheDir = requireContext().getCacheDir();
             tempRecordedSegment = new File(cacheDir, "temp_rec_" + System.currentTimeMillis() + ".m4a");
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                recorder = new MediaRecorder(requireContext());
-            } else {
-                recorder = new MediaRecorder();
-            }
+            recorder = createMediaRecorder(requireContext());
 
             recorder.setAudioSource(MediaRecorder.AudioSource.MIC);
             recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
@@ -655,7 +802,22 @@ public class AudioRecordDialogFragment extends DialogFragment {
             return true;
         } catch (Exception e) {
             Logger.e(TAG, "Failed to start MediaRecorder", e);
-            stopRecording();
+            if (recorder != null) {
+                try {
+                    recorder.release();
+                } catch (Exception ignored) {
+                }
+                recorder = null;
+            }
+            currentState = AudioState.PAUSED;
+            if (statusTextView != null) {
+                statusTextView.setText(R.string.audio_dialog_paused);
+            }
+            updatePlayPauseButtonState();
+            updateRecordButtonState();
+            if (viewModel != null && viewModel.getExecutionState() == AppExecutionState.RECORDING) {
+                viewModel.updateExecutionState(AppExecutionState.IDLE);
+            }
             if (tempRecordedSegment != null && tempRecordedSegment.exists()) {
                 if (!tempRecordedSegment.delete()) {
                     Logger.w(TAG, "Failed to delete temp recording segment after start failure");
@@ -703,9 +865,11 @@ public class AudioRecordDialogFragment extends DialogFragment {
     private void stopRecording() {
         timerHandler.removeCallbacksAndMessages(null);
         if (recorder != null) {
+            boolean stopSuccess = false;
             try {
                 if (currentState == AudioState.RECORDING) {
                     recorder.stop();
+                    stopSuccess = true;
                 }
             } catch (Exception e) {
                 Logger.e(TAG, "Failed to stop MediaRecorder", e);
@@ -718,13 +882,12 @@ public class AudioRecordDialogFragment extends DialogFragment {
                 recorder = null;
             }
 
-            if (tempRecordedSegment != null && tempRecordedSegment.exists() && tempRecordedSegment.length() > 0) {
+            if (stopSuccess && tempRecordedSegment != null && tempRecordedSegment.exists() && tempRecordedSegment.length() > 0) {
                 final File segmentToStitch = tempRecordedSegment;
                 final File sourceFile = newlyRecordedFile != null && newlyRecordedFile.exists() ? newlyRecordedFile : activeFile;
                 final long offsetMs = recordStartOffsetMs;
                 final File cacheDir = getContext() != null ? requireContext().getCacheDir() : segmentToStitch.getParentFile();
 
-                isStitching = true;
                 if (viewModel != null) {
                     viewModel.updateExecutionState(AppExecutionState.STITCHING);
                 }
@@ -739,9 +902,11 @@ public class AudioRecordDialogFragment extends DialogFragment {
                     }
                 } catch (Exception e) {
                     Logger.e(TAG, "Failed to dispatch stitching task", e);
-                    isStitching = false;
                     pendingTranscribe = false;
                     currentState = AudioState.PAUSED;
+                    if (viewModel != null && viewModel.getExecutionState() == AppExecutionState.STITCHING) {
+                        viewModel.updateExecutionState(AppExecutionState.IDLE);
+                    }
                     if (isAdded()) {
                         if (statusTextView != null) {
                             statusTextView.setText(R.string.audio_dialog_paused);
@@ -752,7 +917,15 @@ public class AudioRecordDialogFragment extends DialogFragment {
                     }
                 }
                 return;
+            } else if (tempRecordedSegment != null && tempRecordedSegment.exists()) {
+                if (!tempRecordedSegment.delete()) {
+                    Logger.w(TAG, "Failed to delete corrupted temp segment after MediaRecorder stop failure");
+                }
+                tempRecordedSegment = null;
             }
+        }
+        if (viewModel != null && viewModel.getExecutionState() == AppExecutionState.RECORDING) {
+            viewModel.updateExecutionState(AppExecutionState.IDLE);
         }
         currentState = AudioState.PAUSED;
         if (statusTextView != null) {
@@ -786,8 +959,14 @@ public class AudioRecordDialogFragment extends DialogFragment {
         super.onDismiss(dialog);
         if (getActivity() != null && !getActivity().isChangingConfigurations()) {
             pendingTranscribe = false;
-            if (isStitching) {
-                isStitching = false;
+            if (isStitching()) {
+                if (isNewlyRecorded && newlyRecordedFile != null && newlyRecordedFile.exists()) {
+                    final File fileToDelete = newlyRecordedFile;
+                    newlyRecordedFile = null;
+                    if (viewModel != null) {
+                        viewModel.deleteFileAsync(fileToDelete);
+                    }
+                }
             }
             if (viewModel != null && (viewModel.getExecutionState() == AppExecutionState.RECORDING || viewModel.getExecutionState() == AppExecutionState.STITCHING)) {
                 viewModel.updateExecutionState(AppExecutionState.IDLE);
@@ -840,7 +1019,6 @@ public class AudioRecordDialogFragment extends DialogFragment {
         }
         outState.putBoolean(KEY_IS_NEWLY_RECORDED, isNewlyRecorded || fileToSave != null);
         outState.putLong(KEY_RECORD_START_OFFSET_MS, recordStartOffsetMs);
-        outState.putBoolean(KEY_IS_STITCHING, isStitching);
         outState.putBoolean(KEY_PENDING_TRANSCRIBE, pendingTranscribe);
     }
 

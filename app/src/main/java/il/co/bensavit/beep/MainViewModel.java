@@ -19,6 +19,7 @@ import org.json.JSONObject;
 
 import androidx.annotation.Keep;
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.core.os.HandlerCompat;
 import androidx.lifecycle.AndroidViewModel;
 import androidx.lifecycle.LiveData;
@@ -156,6 +157,19 @@ public class MainViewModel extends AndroidViewModel implements TaskStateListener
                     _stitchResultLiveData.setValue(new StitchResult(finalStitched, segmentToStitch, finalSuccess));
                 }
             });
+        });
+    }
+
+    public void deleteFileAsync(@Nullable File file) {
+        if (file == null) return;
+        executorService.execute(() -> {
+            try {
+                if (file.exists() && !file.delete()) {
+                    Logger.w(TAG, "Failed to delete file asynchronously: " + file.getAbsolutePath());
+                }
+            } catch (Exception e) {
+                Logger.e(TAG, "Exception deleting file asynchronously", e);
+            }
         });
     }
 

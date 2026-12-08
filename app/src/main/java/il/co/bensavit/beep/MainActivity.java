@@ -83,15 +83,6 @@ public class MainActivity extends AppCompatActivity {
     private static final String TAG = "MainActivity";
     private static final Pattern HTML_TAG_PATTERN = Pattern.compile("<[a-zA-Z/][^>]*>");
 
-    private final ActivityResultLauncher<String> requestPermissionLauncher =
-            registerForActivityResult(new ActivityResultContracts.RequestPermission(), isGranted -> {
-                if (isGranted) {
-                    showAudioRecordDialog();
-                } else {
-                    outputMsg(getString(R.string.permission_record_audio_required));
-                }
-            });
-
     private final ActivityResultLauncher<IntentSenderRequest> updateActivityResultLauncher =
             registerForActivityResult(new ActivityResultContracts.StartIntentSenderForResult(), result -> {
                 if (result.getResultCode() != RESULT_OK) {
@@ -686,12 +677,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void onRecordAudioClick() {
-        if (androidx.core.content.ContextCompat.checkSelfPermission(this, android.Manifest.permission.RECORD_AUDIO)
-                == android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            showAudioRecordDialog();
-        } else {
-            requestPermissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO);
-        }
+        showAudioRecordDialog();
     }
 
     private void showAudioRecordDialog() {
