@@ -1,10 +1,12 @@
 package il.co.bensavit.beep.ui.dialogs;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import il.co.bensavit.beep.data.AppExecutionState;
 import il.co.bensavit.beep.ui.dialogs.AudioRecordDialogFragment.AudioState;
 
 /**
- * Pure functional evaluator for calculating play/record dialog UI control enablement states.
+ * Pure functional evaluator for calculating audio player / recorder dialog UI control states.
  * Free from Android UI framework dependencies for direct JVM unit testing.
  */
 public final class AudioRecordControlStateEvaluator {
@@ -14,38 +16,98 @@ public final class AudioRecordControlStateEvaluator {
     }
 
     public static final class ControlState {
+        public final boolean isRecordVisible;
+        public final boolean isResetVisible;
         public final boolean isRecordEnabled;
+        public final boolean isResetEnabled;
         public final boolean isPlayEnabled;
         public final boolean isRewindBackEnabled;
         public final boolean isRewindForwardEnabled;
         public final boolean isPlayIconPause;
+        public final boolean isTranscribeEnabled;
+        public final boolean isTranscribingNoticeVisible;
 
         public ControlState(
+                boolean isRecordVisible,
+                boolean isResetVisible,
                 boolean isRecordEnabled,
+                boolean isResetEnabled,
                 boolean isPlayEnabled,
                 boolean isRewindBackEnabled,
                 boolean isRewindForwardEnabled,
-                boolean isPlayIconPause
+                boolean isPlayIconPause,
+                boolean isTranscribeEnabled,
+                boolean isTranscribingNoticeVisible
         ) {
+            this.isRecordVisible = isRecordVisible;
+            this.isResetVisible = isResetVisible;
             this.isRecordEnabled = isRecordEnabled;
+            this.isResetEnabled = isResetEnabled;
             this.isPlayEnabled = isPlayEnabled;
             this.isRewindBackEnabled = isRewindBackEnabled;
             this.isRewindForwardEnabled = isRewindForwardEnabled;
             this.isPlayIconPause = isPlayIconPause;
+            this.isTranscribeEnabled = isTranscribeEnabled;
+            this.isTranscribingNoticeVisible = isTranscribingNoticeVisible;
         }
     }
 
     @NonNull
     public static ControlState evaluate(
-            @NonNull AudioState state,
+            @Nullable AudioState state,
+            boolean isReadOnlyPlayback,
             boolean hasAudioFile,
             long currentPosMs,
             long durationMs,
-            boolean isTranscribing,
-            boolean isStitching
+            boolean isFileBeingTranscribed,
+            @Nullable AppExecutionState executionState
     ) {
-        if (isTranscribing || isStitching) {
-            return new ControlState(false, false, false, false, false);
+        boolean showRecorderControls = !isReadOnlyPlayback;
+        boolean isTranscribing = isFileBeingTranscribed || executionState == AppExecutionState.TRANSCRIBING;
+        boolean isExecutionIdle = executionState == AppExecutionState.IDLE;
+
+        if (state == null) {
+            return new ControlState(
+                    showRecorderControls,
+                    showRecorderControls,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    isTranscribing
+            );
+        }
+
+        if (isTranscribing) {
+            if (state == AudioState.RECORDING && showRecorderControls) {
+                return new ControlState(
+                        true,
+                        true,
+                        false,
+                        false,
+                        true,
+                        false,
+                        false,
+                        true,
+                        false,
+                        true
+                );
+            }
+            return new ControlState(
+                    showRecorderControls,
+                    showRecorderControls,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    true
+            );
         }
 
         boolean canSeekBack = hasAudioFile && currentPosMs > 0;
@@ -54,32 +116,61 @@ public final class AudioRecordControlStateEvaluator {
         switch (state) {
             case PLAYING:
                 return new ControlState(
-                        false,             // Record disabled while playing (must pause first)
-                        true,              // Play enabled (shows Pause icon to pause)
+                        showRecorderControls,
+                        showRecorderControls,
+                        false,
+                        false,
+                        true,
                         canSeekBack,
                         canSeekForward,
-                        true               // Show pause icon
+                        true,
+                        false,
+                        false
                 );
 
             case RECORDING:
+                if (!showRecorderControls) {
+                    return new ControlState(false, false, false, false, false, false, false, false, false, false);
+                }
                 return new ControlState(
-                        false,             // Record button disabled while recording
-                        true,              // Play button enabled (acts as stop/pause)
-                        false,             // Rewind back disabled while recording
-                        false,             // Rewind forward disabled while recording
-                        true               // Show pause/stop icon on play button
+                        true,
+                        true,
+                        false,
+                        false,
+                        true,
+                        false,
+                        false,
+                        true,
+                        false,
+                        false
                 );
 
             case PAUSED:
-            case SEEKING_BACK:
-            case SEEKING_FORWARD:
-            default:
                 return new ControlState(
-                        true,              // Record enabled when paused
-                        hasAudioFile,      // Play enabled only if valid audio file exists
+                        showRecorderControls,
+                        showRecorderControls,
+                        showRecorderControls && isExecutionIdle,
+                        showRecorderControls && hasAudioFile && isExecutionIdle,
+                        hasAudioFile,
                         canSeekBack,
                         canSeekForward,
-                        false              // Show play icon
+                        false,
+                        hasAudioFile && isExecutionIdle,
+                        false
+                );
+
+            default:
+                return new ControlState(
+                        showRecorderControls,
+                        showRecorderControls,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false
                 );
         }
     }

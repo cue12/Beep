@@ -1,5 +1,6 @@
 package il.co.bensavit.beep.ui.dialogs;
 
+import il.co.bensavit.beep.data.AppExecutionState;
 import il.co.bensavit.beep.ui.dialogs.AudioRecordControlStateEvaluator.ControlState;
 import il.co.bensavit.beep.ui.dialogs.AudioRecordDialogFragment.AudioState;
 import org.junit.Test;
@@ -10,106 +11,326 @@ import static org.junit.Assert.assertTrue;
 public class AudioRecordControlStateEvaluatorTest {
 
     @Test
-    public void evaluate_transcribing_disablesAllControls() {
+    public void evaluate_recorderMode_transcribingExecutionState_disablesAllControls() {
         ControlState state = AudioRecordControlStateEvaluator.evaluate(
-                AudioState.PAUSED, true, 1000, 5000, true, false
+                AudioState.PAUSED, false, true, 1000, 5000, false, AppExecutionState.TRANSCRIBING
         );
 
+        assertTrue(state.isRecordVisible);
+        assertTrue(state.isResetVisible);
         assertFalse(state.isRecordEnabled);
+        assertFalse(state.isResetEnabled);
         assertFalse(state.isPlayEnabled);
         assertFalse(state.isRewindBackEnabled);
         assertFalse(state.isRewindForwardEnabled);
         assertFalse(state.isPlayIconPause);
+        assertFalse(state.isTranscribeEnabled);
+        assertTrue(state.isTranscribingNoticeVisible);
     }
 
     @Test
-    public void evaluate_stitching_disablesAllControls() {
+    public void evaluate_playerMode_fileBeingTranscribed_hidesRecorderControlsAndDisablesPlayback() {
         ControlState state = AudioRecordControlStateEvaluator.evaluate(
-                AudioState.PAUSED, true, 1000, 5000, false, true
+                AudioState.PAUSED, true, true, 1000, 5000, true, AppExecutionState.IDLE
         );
 
+        assertFalse(state.isRecordVisible);
+        assertFalse(state.isResetVisible);
         assertFalse(state.isRecordEnabled);
+        assertFalse(state.isResetEnabled);
         assertFalse(state.isPlayEnabled);
         assertFalse(state.isRewindBackEnabled);
         assertFalse(state.isRewindForwardEnabled);
         assertFalse(state.isPlayIconPause);
+        assertFalse(state.isTranscribeEnabled);
+        assertTrue(state.isTranscribingNoticeVisible);
     }
 
     @Test
-    public void evaluate_paused_noAudioFile_enablesRecordOnly() {
+    public void evaluate_recorderMode_paused_noAudioFile_enablesRecordOnly() {
         ControlState state = AudioRecordControlStateEvaluator.evaluate(
-                AudioState.PAUSED, false, 0, 0, false, false
+                AudioState.PAUSED, false, false, 0, 0, false, AppExecutionState.IDLE
         );
 
+        assertTrue(state.isRecordVisible);
+        assertTrue(state.isResetVisible);
         assertTrue(state.isRecordEnabled);
+        assertFalse(state.isResetEnabled);
         assertFalse(state.isPlayEnabled);
         assertFalse(state.isRewindBackEnabled);
         assertFalse(state.isRewindForwardEnabled);
         assertFalse(state.isPlayIconPause);
+        assertFalse(state.isTranscribeEnabled);
+        assertFalse(state.isTranscribingNoticeVisible);
     }
 
     @Test
-    public void evaluate_paused_withAudioFile_atStart_enablesRecordPlayForward() {
+    public void evaluate_recorderMode_paused_withAudioFile_atStart_enablesRecordResetPlayForwardAndTranscribe() {
         ControlState state = AudioRecordControlStateEvaluator.evaluate(
-                AudioState.PAUSED, true, 0, 10000, false, false
+                AudioState.PAUSED, false, true, 0, 10000, false, AppExecutionState.IDLE
         );
 
+        assertTrue(state.isRecordVisible);
+        assertTrue(state.isResetVisible);
         assertTrue(state.isRecordEnabled);
+        assertTrue(state.isResetEnabled);
         assertTrue(state.isPlayEnabled);
         assertFalse(state.isRewindBackEnabled);
         assertTrue(state.isRewindForwardEnabled);
         assertFalse(state.isPlayIconPause);
+        assertTrue(state.isTranscribeEnabled);
+        assertFalse(state.isTranscribingNoticeVisible);
     }
 
     @Test
-    public void evaluate_paused_withAudioFile_inMiddle_enablesAllControls() {
+    public void evaluate_recorderMode_paused_withAudioFile_inMiddle_enablesAllControls() {
         ControlState state = AudioRecordControlStateEvaluator.evaluate(
-                AudioState.PAUSED, true, 5000, 10000, false, false
+                AudioState.PAUSED, false, true, 5000, 10000, false, AppExecutionState.IDLE
         );
 
+        assertTrue(state.isRecordVisible);
+        assertTrue(state.isResetVisible);
         assertTrue(state.isRecordEnabled);
+        assertTrue(state.isResetEnabled);
         assertTrue(state.isPlayEnabled);
         assertTrue(state.isRewindBackEnabled);
         assertTrue(state.isRewindForwardEnabled);
         assertFalse(state.isPlayIconPause);
+        assertTrue(state.isTranscribeEnabled);
+        assertFalse(state.isTranscribingNoticeVisible);
     }
 
     @Test
-    public void evaluate_paused_withAudioFile_atEnd_disablesForward() {
+    public void evaluate_recorderMode_paused_withAudioFile_atEnd_disablesForward() {
         ControlState state = AudioRecordControlStateEvaluator.evaluate(
-                AudioState.PAUSED, true, 10000, 10000, false, false
+                AudioState.PAUSED, false, true, 10000, 10000, false, AppExecutionState.IDLE
         );
 
+        assertTrue(state.isRecordVisible);
+        assertTrue(state.isResetVisible);
         assertTrue(state.isRecordEnabled);
+        assertTrue(state.isResetEnabled);
         assertTrue(state.isPlayEnabled);
         assertTrue(state.isRewindBackEnabled);
         assertFalse(state.isRewindForwardEnabled);
         assertFalse(state.isPlayIconPause);
+        assertTrue(state.isTranscribeEnabled);
+        assertFalse(state.isTranscribingNoticeVisible);
     }
 
     @Test
-    public void evaluate_playing_disablesRecord_enablesPauseAndSeeking() {
+    public void evaluate_playerMode_paused_withAudioFile_hidesRecordAndReset_enablesPlaybackAndTranscribe() {
         ControlState state = AudioRecordControlStateEvaluator.evaluate(
-                AudioState.PLAYING, true, 2000, 10000, false, false
+                AudioState.PAUSED, true, true, 5000, 10000, false, AppExecutionState.IDLE
         );
 
+        assertFalse(state.isRecordVisible);
+        assertFalse(state.isResetVisible);
         assertFalse(state.isRecordEnabled);
+        assertFalse(state.isResetEnabled);
+        assertTrue(state.isPlayEnabled);
+        assertTrue(state.isRewindBackEnabled);
+        assertTrue(state.isRewindForwardEnabled);
+        assertFalse(state.isPlayIconPause);
+        assertTrue(state.isTranscribeEnabled);
+        assertFalse(state.isTranscribingNoticeVisible);
+    }
+
+    @Test
+    public void evaluate_playerMode_paused_noAudioFile_disablesPlaybackAndTranscribe() {
+        ControlState state = AudioRecordControlStateEvaluator.evaluate(
+                AudioState.PAUSED, true, false, 0, 0, false, AppExecutionState.IDLE
+        );
+
+        assertFalse(state.isRecordVisible);
+        assertFalse(state.isResetVisible);
+        assertFalse(state.isRecordEnabled);
+        assertFalse(state.isResetEnabled);
+        assertFalse(state.isPlayEnabled);
+        assertFalse(state.isRewindBackEnabled);
+        assertFalse(state.isRewindForwardEnabled);
+        assertFalse(state.isPlayIconPause);
+        assertFalse(state.isTranscribeEnabled);
+        assertFalse(state.isTranscribingNoticeVisible);
+    }
+
+    @Test
+    public void evaluate_paused_withAudioFile_notExecutionIdle_disablesRecordResetAndTranscribe() {
+        ControlState state = AudioRecordControlStateEvaluator.evaluate(
+                AudioState.PAUSED, false, true, 5000, 10000, false, AppExecutionState.RECORDING
+        );
+
+        assertTrue(state.isRecordVisible);
+        assertTrue(state.isResetVisible);
+        assertFalse(state.isRecordEnabled);
+        assertFalse(state.isResetEnabled);
+        assertTrue(state.isPlayEnabled);
+        assertTrue(state.isRewindBackEnabled);
+        assertTrue(state.isRewindForwardEnabled);
+        assertFalse(state.isPlayIconPause);
+        assertFalse(state.isTranscribeEnabled);
+        assertFalse(state.isTranscribingNoticeVisible);
+    }
+
+    @Test
+    public void evaluate_paused_withAudioFile_nullExecutionState_disablesRecordResetAndTranscribe() {
+        ControlState state = AudioRecordControlStateEvaluator.evaluate(
+                AudioState.PAUSED, false, true, 5000, 10000, false, null
+        );
+
+        assertTrue(state.isRecordVisible);
+        assertTrue(state.isResetVisible);
+        assertFalse(state.isRecordEnabled);
+        assertFalse(state.isResetEnabled);
+        assertTrue(state.isPlayEnabled);
+        assertTrue(state.isRewindBackEnabled);
+        assertTrue(state.isRewindForwardEnabled);
+        assertFalse(state.isPlayIconPause);
+        assertFalse(state.isTranscribeEnabled);
+        assertFalse(state.isTranscribingNoticeVisible);
+    }
+
+    @Test
+    public void evaluate_recorderMode_playing_disablesRecordResetAndTranscribe_enablesPauseAndSeeking() {
+        ControlState state = AudioRecordControlStateEvaluator.evaluate(
+                AudioState.PLAYING, false, true, 2000, 10000, false, AppExecutionState.IDLE
+        );
+
+        assertTrue(state.isRecordVisible);
+        assertTrue(state.isResetVisible);
+        assertFalse(state.isRecordEnabled);
+        assertFalse(state.isResetEnabled);
         assertTrue(state.isPlayEnabled);
         assertTrue(state.isRewindBackEnabled);
         assertTrue(state.isRewindForwardEnabled);
         assertTrue(state.isPlayIconPause);
+        assertFalse(state.isTranscribeEnabled);
+        assertFalse(state.isTranscribingNoticeVisible);
     }
 
     @Test
-    public void evaluate_recording_disablesRecordAndSeeking_enablesPlayAsStop() {
+    public void evaluate_playerMode_playing_hidesRecorderControls_enablesPauseAndSeeking() {
         ControlState state = AudioRecordControlStateEvaluator.evaluate(
-                AudioState.RECORDING, true, 0, 0, false, false
+                AudioState.PLAYING, true, true, 2000, 10000, false, AppExecutionState.IDLE
         );
 
+        assertFalse(state.isRecordVisible);
+        assertFalse(state.isResetVisible);
         assertFalse(state.isRecordEnabled);
+        assertFalse(state.isResetEnabled);
+        assertTrue(state.isPlayEnabled);
+        assertTrue(state.isRewindBackEnabled);
+        assertTrue(state.isRewindForwardEnabled);
+        assertTrue(state.isPlayIconPause);
+        assertFalse(state.isTranscribeEnabled);
+        assertFalse(state.isTranscribingNoticeVisible);
+    }
+
+    @Test
+    public void evaluate_recorderMode_recording_disablesRecordResetSeekingAndTranscribe_enablesPlayAsPause() {
+        ControlState state = AudioRecordControlStateEvaluator.evaluate(
+                AudioState.RECORDING, false, true, 0, 0, false, AppExecutionState.RECORDING
+        );
+
+        assertTrue(state.isRecordVisible);
+        assertTrue(state.isResetVisible);
+        assertFalse(state.isRecordEnabled);
+        assertFalse(state.isResetEnabled);
         assertTrue(state.isPlayEnabled);
         assertFalse(state.isRewindBackEnabled);
         assertFalse(state.isRewindForwardEnabled);
         assertTrue(state.isPlayIconPause);
+        assertFalse(state.isTranscribeEnabled);
+        assertFalse(state.isTranscribingNoticeVisible);
+    }
+
+    @Test
+    public void evaluate_playerMode_recordingState_disablesAllControlsSafely() {
+        ControlState state = AudioRecordControlStateEvaluator.evaluate(
+                AudioState.RECORDING, true, true, 0, 0, false, AppExecutionState.RECORDING
+        );
+
+        assertFalse(state.isRecordVisible);
+        assertFalse(state.isResetVisible);
+        assertFalse(state.isRecordEnabled);
+        assertFalse(state.isResetEnabled);
+        assertFalse(state.isPlayEnabled);
+        assertFalse(state.isRewindBackEnabled);
+        assertFalse(state.isRewindForwardEnabled);
+        assertFalse(state.isPlayIconPause);
+        assertFalse(state.isTranscribeEnabled);
+        assertFalse(state.isTranscribingNoticeVisible);
+    }
+
+    @Test
+    public void evaluate_nullState_disablesAllControls() {
+        ControlState state = AudioRecordControlStateEvaluator.evaluate(
+                null, false, true, 5000, 10000, false, AppExecutionState.IDLE
+        );
+
+        assertTrue(state.isRecordVisible);
+        assertTrue(state.isResetVisible);
+        assertFalse(state.isRecordEnabled);
+        assertFalse(state.isResetEnabled);
+        assertFalse(state.isPlayEnabled);
+        assertFalse(state.isRewindBackEnabled);
+        assertFalse(state.isRewindForwardEnabled);
+        assertFalse(state.isPlayIconPause);
+        assertFalse(state.isTranscribeEnabled);
+        assertFalse(state.isTranscribingNoticeVisible);
+    }
+
+    @Test
+    public void evaluate_nullState_whileTranscribing_showsTranscribingNotice() {
+        ControlState state = AudioRecordControlStateEvaluator.evaluate(
+                null, true, true, 5000, 10000, false, AppExecutionState.TRANSCRIBING
+        );
+
+        assertFalse(state.isRecordVisible);
+        assertFalse(state.isResetVisible);
+        assertFalse(state.isRecordEnabled);
+        assertFalse(state.isResetEnabled);
+        assertFalse(state.isPlayEnabled);
+        assertFalse(state.isRewindBackEnabled);
+        assertFalse(state.isRewindForwardEnabled);
+        assertFalse(state.isPlayIconPause);
+        assertFalse(state.isTranscribeEnabled);
+        assertTrue(state.isTranscribingNoticeVisible);
+    }
+
+    @Test
+    public void evaluate_recording_whileExecutionTranscribing_keepsPauseEnabledAndShowsNotice() {
+        ControlState state = AudioRecordControlStateEvaluator.evaluate(
+                AudioState.RECORDING, false, true, 0, 0, false, AppExecutionState.TRANSCRIBING
+        );
+
+        assertTrue(state.isRecordVisible);
+        assertTrue(state.isResetVisible);
+        assertFalse(state.isRecordEnabled);
+        assertFalse(state.isResetEnabled);
+        assertTrue(state.isPlayEnabled);
+        assertFalse(state.isRewindBackEnabled);
+        assertFalse(state.isRewindForwardEnabled);
+        assertTrue(state.isPlayIconPause);
+        assertFalse(state.isTranscribeEnabled);
+        assertTrue(state.isTranscribingNoticeVisible);
+    }
+
+    @Test
+    public void evaluate_playing_whileExecutionTranscribing_disablesAllControlsAndShowsNotice() {
+        ControlState state = AudioRecordControlStateEvaluator.evaluate(
+                AudioState.PLAYING, false, true, 2000, 10000, false, AppExecutionState.TRANSCRIBING
+        );
+
+        assertTrue(state.isRecordVisible);
+        assertTrue(state.isResetVisible);
+        assertFalse(state.isRecordEnabled);
+        assertFalse(state.isResetEnabled);
+        assertFalse(state.isPlayEnabled);
+        assertFalse(state.isRewindBackEnabled);
+        assertFalse(state.isRewindForwardEnabled);
+        assertFalse(state.isPlayIconPause);
+        assertFalse(state.isTranscribeEnabled);
+        assertTrue(state.isTranscribingNoticeVisible);
     }
 }

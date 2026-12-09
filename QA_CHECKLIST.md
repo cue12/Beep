@@ -203,15 +203,21 @@ This document contains the standard end-to-end manual QA test scenarios for veri
 
 ---
 
-## 9. In-App Audio Recording
+## 9. In-App Audio Recording & Read-Only Audio Player
 
-- [ ] **TC-REC-01: Microphone Permission Handling**
-  - **Steps:** Launch app fresh -> Tap menu -> **Record Audio**.
-  - **Expected Result:** Prompt for `RECORD_AUDIO` runtime permission. Denying shows an appropriate permission explanation dialog.
+- [ ] **TC-REC-01: Microphone Permission & Busy Guardrail**
+  - **Steps:**
+    1. Launch app fresh -> Tap menu -> **Record Audio** -> Verify `RECORD_AUDIO` runtime permission prompt (denying shows explanation dialog).
+    2. Start a transcription task -> Verify **Record Audio** menu item is disabled while transcribing.
+  - **Expected Result:** Permission is requested cleanly when idle, and starting a new recording is blocked while a transcription task is running.
 
-- [ ] **TC-REC-02: Record & Transcribe Flow**
-  - **Steps:** Grant permission -> Record 5 seconds of audio -> Tap Stop/Done.
-  - **Expected Result:** Recorded audio file is saved, converted, and immediately transcribed as a new task card.
+- [ ] **TC-REC-02: Direct WAV Record, Pause/Resume Append, Reset & Transcribe Flow**
+  - **Steps:** Grant permission -> Record 3 seconds -> Tap Pause (verify **Transcribe** and **Reset** enable immediately with zero stitching delay) -> Tap Record to append 2 more seconds -> Tap Pause (verify total duration is ~5 seconds and preview playback/seeking works) -> Tap **Reset** (verify take resets to `00:00`) -> Record a fresh 4-second clip -> Tap Pause -> Tap **Transcribe**.
+  - **Expected Result:** Direct 16kHz mono `.wav` recording supports seamless Pause/Resume append and Reset, and **Transcribe** immediately creates a new transcription task card without format conversion errors.
+
+- [ ] **TC-REC-03: Read-Only Player Mode for Existing Task & History Files**
+  - **Steps:** Long-press a finished task card -> Select **Play Audio** (or pick an existing audio clip from **History**).
+  - **Expected Result:** Audio Player dialog opens with **Record** and **Reset** hidden, allowing read-only playback (`Play/Pause`, `±5s` seek) and optional **Transcribe** when idle without modifying the existing file.
 
 ---
 

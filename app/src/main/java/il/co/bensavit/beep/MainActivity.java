@@ -36,6 +36,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.regex.Pattern;
 
+import il.co.bensavit.beep.data.AppExecutionState;
 import il.co.bensavit.beep.data.TaskEntry;
 import il.co.bensavit.beep.databinding.ActivityMainBinding;
 import il.co.bensavit.beep.ui.HistoryFilePicker;
@@ -517,8 +518,11 @@ public class MainActivity extends AppCompatActivity {
             if (modeItem != null) {
                 modeItem.setEnabled(!running);
             }
+            updateRecordMenuItemState();
             updateBackgroundAnimatorState();
         });
+
+        viewModel.appExecutionState.observe(this, state -> updateRecordMenuItemState());
 
         TranscriptionTaskViewModel.activeTaskCount.observe(this, count -> updateModelSubtitle());
 
@@ -676,16 +680,37 @@ public class MainActivity extends AppCompatActivity {
         viewModel.handleSharedUri(uri, FileUtils.getFileName(this, uri));
     }
 
-    private void onRecordAudioClick() {
-        showAudioRecordDialog();
+    private void updateRecordMenuItemState() {
+        if (binding == null) return;
+        boolean busy = (viewModel != null && viewModel.getExecutionState() != AppExecutionState.IDLE)
+                || TranscriptionTaskViewModel.isAnyTranscriptionRunning();
+        MenuItem recordItem = binding.toolbar.getMenu().findItem(R.id.action_record_audio);
+        if (recordItem != null) {
+            recordItem.setEnabled(!busy);
+            if (recordItem.getIcon() != null) {
+                recordItem.getIcon().setAlpha(busy ? 128 : 255);
+            }
+        }
     }
 
-    private void showAudioRecordDialog() {
+    private void onRecordAudioClick() {
+        AppExecutionState state = viewModel.getExecutionState();
+        if (state != AppExecutionState.IDLE
+                || TranscriptionTaskViewModel.isAnyTranscriptionRunning()) {
+            int messageRes = state == AppExecutionState.RECORDING
+                    ? R.string.system_busy_recording
+                    : R.string.cannot_record_while_transcribing;
+            showSnackbar(getString(messageRes));
+            return;
+        }
         showAudioRecordDialog(null);
     }
 
     private void showAudioRecordDialog(@Nullable File audioFile) {
         if (isModelMissing()) {
+            return;
+        }
+        if (getSupportFragmentManager().findFragmentByTag("AudioRecord") != null) {
             return;
         }
         AudioRecordDialogFragment.newInstance(audioFile).show(getSupportFragmentManager(), "AudioRecord");
@@ -953,7 +978,7 @@ public class MainActivity extends AppCompatActivity {
     private void showTaskOptionsDialog(TaskEntry taskEntry, TranscriptionTaskViewModel taskViewModel) {
         if (taskEntry == null) return;
         String[] options = new String[]{
-                getString(R.string.option_play_record_audio),
+                getString(R.string.option_play_audio),
                 getString(R.string.option_translate),
                 getString(R.string.option_resend_task),
                 getString(R.string.option_rename_file),

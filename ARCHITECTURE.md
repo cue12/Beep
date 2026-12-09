@@ -121,8 +121,8 @@ Responsible for handling user interactions, rendering system state, managing the
     * `Language Selection Dialog (showLanguagePickerDialog)`: Single-choice `MaterialAlertDialog` mapping human-readable languages from `@array/languages` to ISO language codes (`auto`, `en`, `he`, `es`, etc.) from `@array/language_codes`. Updates `SettingsManager.setLanguage(code)` and `MainViewModel.language`.
     * `AboutDialogFragment`: App version, JNI/GGML/Gemini architecture highlights, live CodeQL Security Badge (`https://github.com/cue12/Beep/actions/workflows/codeql.yml`), Google Play Store feedback / feature request link (`request_feature`), manual update check action button (`checkForUpdatesManually()`), and scrollable third-party `NOTICE.txt` license viewer.
     * `LogWindowDialogFragment`: Real-time system log viewer with clipboard copy and log clearing capabilities.
-    * `AudioRecordDialogFragment`: Embedded high-quality audio recording interface using `MediaRecorder`. Enforces a deterministic state machine using `AudioRecordControlStateEvaluator` to disable non-usable controls (disabling Record while Playing/Transcribing, disabling Rewind Back/Forward when at audio file position boundaries `pos == 0` or `pos == duration`, or when no audio file exists), providing visual alpha feedback (`0.4f`).
-    * **[AudioRecordControlStateEvaluator](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/ui/dialogs/AudioRecordControlStateEvaluator.java)**: Pure functional evaluator with zero Android dependencies, calculating control enablement states (`isRecordEnabled`, `isPlayEnabled`, `isRewindBackEnabled`, `isRewindForwardEnabled`, `isPlayIconPause`) for JVM unit testing.
+    * `AudioRecordDialogFragment`: Dual-mode linear audio modal operating either in **Player Mode** (`existingFile != null`, read-only preview playback and optional transcription of history/task files with Record/Reset hidden) or **Recorder Mode** (`existingFile == null`, direct 16kHz mono 16-bit PCM `.wav` capture via `PcmWavRecorder` with append-only Pause/Resume, preview playback, explicit Reset, and Transcribe). Enforces a deterministic state machine via `AudioRecordControlStateEvaluator` with visual alpha feedback (`0.4f`).
+    * **[AudioRecordControlStateEvaluator](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/ui/dialogs/AudioRecordControlStateEvaluator.java)**: Pure functional evaluator with zero Android dependencies, calculating control visibility and enablement states (`isRecordVisible`, `isResetVisible`, `isRecordEnabled`, `isResetEnabled`, `isPlayEnabled`, `isRewindBackEnabled`, `isRewindForwardEnabled`, `isPlayIconPause`, `isTranscribeEnabled`, `isTranscribingNoticeVisible`) for JVM unit testing.
     * `GeminiConfigDialogFragment`: Gemini API key entry and model configuration interface.
     * `DownloadProgressDialogFragment`: Progress modal observing `MainViewModel.downloadProgress` (0-100%) and rendering a `LinearProgressIndicator` with download cancellation controls.
     * `DriveWebDownloadDialogFragment`: Embedded JavaScript- and cookie-enabled `WebView` modal used for resolving Google Drive anti-virus warning pages. Captures HTTP session cookies (`CookieManager`) and dispatches direct download links to `MainViewModel.onDriveUrlResolved()`.
@@ -277,18 +277,19 @@ graph TD
 
 ---
 
-### Scenario 3: In-App Live Audio Recording Flow
-* **Precondition:** Application is open in foreground.
-* **Trigger:** User taps the **Record Audio** toolbar action item (`R.id.action_record_audio`).
+### Scenario 3: In-App Live Audio Recording & Read-Only Audio Player Flow
+* **Precondition:** Application is open in foreground and `AppExecutionState == IDLE` (toolbar **Record Audio** is disabled and guarded while transcribing).
+* **Trigger:** User taps **Record Audio** in the toolbar (`R.id.action_record_audio`) for Recorder Mode, or selects **Play Audio** / a history clip for read-only Player Mode.
 * **Flow:**
-  1. **Permission Check:** Validates `Manifest.permission.RECORD_AUDIO`. If ungranted, requests permission via `ActivityResultContracts.RequestPermission()`.
-  2. **Dialog Display:** Launches `AudioRecordDialogFragment`.
-  3. **Recording Lifecycle:**
-     * Configures `MediaRecorder` targeting `record_<timestamp>.m4a` in private cache directory.
-     * Starts `Handler` timer loop displaying real-time recording duration (`00:00`).
+  1. **Permission Check (Recorder Mode):** Validates `Manifest.permission.RECORD_AUDIO`. If ungranted, requests permission via `ActivityResultContracts.RequestPermission()`.
+  2. **Dialog Display:** Launches `AudioRecordDialogFragment` in Recorder Mode (`existingFile == null`) or read-only Player Mode (`existingFile != null`, hiding Record and Reset controls).
+  3. **Direct WAV Recording Lifecycle (Recorder Mode):**
+     * Captures Whisper-ready 16kHz mono 16-bit PCM audio directly into `record_<timestamp>.wav` in `cacheDir` via `PcmWavRecorder` (`AudioRecord`), updating the 44-byte WAV header in place on pause/stop without `MediaCodec` encoding or background stitching.
+     * Supports append-only Pause/Resume directly onto the end of the active `.wav` file and an explicit **Reset** button while paused to discard the take and start over from `00:00`.
   4. **Actions:**
-     * **Stop & Transcribe:** Stops `MediaRecorder`, verifies non-zero file output, closes dialog, and routes URI to `MainViewModel.handleSharedUri()` to begin transcription task flow.
-     * **Cancel:** Stops `MediaRecorder`, deletes temporary `.m4a` file, and dismisses dialog without enqueuing tasks.
+     * **Transport Controls (Rewind / Play-Pause / Forward / Record / Reset):** Own all recording and playback state transitions. Seeking (`±5s`) adjusts preview playback position only and never truncates recorded audio.
+     * **Transcribe:** Enabled only when paused with a valid audio file while `AppExecutionState == IDLE`. Closes the dialog and routes the `.wav` or history file URI to `MainViewModel.handleSharedUri()` to begin transcription immediately.
+     * **Cancel:** Stops active recording or playback, deletes any temporary in-app recording file in Recorder Mode, and dismisses the dialog without enqueuing tasks.
 
 ---
 
@@ -428,37 +429,29 @@ graph TD
 
 ### Strict Sequential Execution Architecture & Global State Machine
 
-To guarantee system stability, prevent hardware resource contention (CPU, SIMD, and disk I/O), and eliminate file-locking race conditions on audio buffer files, **Beep strictly enforces single-task sequential execution across audio capture, audio stitching, and model transcription**.
+To guarantee system stability, prevent hardware resource contention (CPU, SIMD, and disk I/O), and eliminate file-locking race conditions on audio files, **Beep strictly enforces single-task sequential execution across live audio capture and model transcription**.
 
 #### 1. Core State Machine Model
-Application execution is governed by a global Single Source of Truth (SSOT) state machine maintained in [`MainViewModel`](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/MainViewModel.java) and enforced by [`WhisperService`](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/services/WhisperService.java):
+Application execution is governed by a global Single Source of Truth (SSOT) 3-state machine (`AppExecutionState`) maintained in [`MainViewModel`](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/MainViewModel.java) and enforced across the UI and [`WhisperService`](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/services/WhisperService.java):
 
 ```
-       ┌──────────┐
-       │   IDLE   │ ◄─────────────────────────────────────────────────┐
-       └────┬─────┘                                                   │
-            │ (User starts recording)                                 │
-            ▼                                                         │
-     ┌──────────────┐                                                 │
-     │  RECORDING   │                                                 │
-     └──────┬───────┘                                                 │
-            │ (User stops recording)                                  │
-            ▼                                                         │
-     ┌──────────────┐                                                 │
-     │  STITCHING   │                                                 │
-     └──────┬───────┘                                                 │
-            │ (Stitching completes & transcription requested)          │
-            ▼                                                         │
-     ┌──────────────┐                                                 │
-     │ TRANSCRIBING │ ────────────────────────────────────────────────┘
-     └──────────────┘ (Transcription finishes / cancels)
+                    (User starts / pauses recording)
+               ┌──────────────┐          ┌──────────┐
+               │  RECORDING   │ ◄──────► │   IDLE   │
+               └──────────────┘          └────┬─────┘
+                                              │ ▲
+                    (Transcription starts)    │ │ (Transcription finishes / cancels)
+                                              ▼ │
+                                       ┌──────────────┐
+                                       │ TRANSCRIBING │
+                                       └──────────────┘
 ```
 
 #### 2. Mutual Exclusion Principles & Guardrails
-* **Recording Guardrail:** Audio recording (`MediaRecorder`) cannot be started while audio stitching is running or while a transcription task is active in [`WhisperService`](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/services/WhisperService.java) or [`WorkManager`](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/services/TranscriptionWorker.java).
-* **Transcription Guardrail:** New transcription tasks cannot be enqueued or executed while an audio recording or audio stitching operation is in progress in [`AudioRecordDialogFragment`](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/ui/dialogs/AudioRecordDialogFragment.java).
+* **Recording Guardrail:** Toolbar **Record Audio** and [`PcmWavRecorder`](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/audio/PcmWavRecorder.java) capture cannot be started while a transcription task is active (`AppExecutionState.TRANSCRIBING`) in [`WhisperService`](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/services/WhisperService.java) or [`WorkManager`](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/services/TranscriptionWorker.java).
+* **Transcription Guardrail:** New transcription tasks cannot be enqueued or executed while an audio recording session is actively capturing (`AppExecutionState.RECORDING`) in [`AudioRecordDialogFragment`](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/ui/dialogs/AudioRecordDialogFragment.java).
 * **WorkManager Queueing Contract:** `WorkManager` enqueues transcription jobs using `ExistingWorkPolicy.APPEND_OR_REPLACE` or `KEEP` with single-worker limits, enforcing serial execution of background transcription workers.
-* **Hardware & Storage Safety:** Enforcing sequential processing prevents local audio file lock contention (`.wav` and `.m4a` temporary buffer segments) and prevents native GGML C++ SIMD inference threads from starving audio capture threads.
+* **Hardware & Storage Safety:** Enforcing sequential processing and direct 16kHz mono PCM `.wav` capture eliminates intermediate `.m4a` segment transcoding/stitching and prevents native GGML C++ SIMD inference threads from starving audio capture threads.
 
 ---
 
@@ -523,6 +516,7 @@ sequenceDiagram
 | **`il.co.bensavit.beep.TaskStateListener`** | Main Thread / Callback | N/A (Interface) | UI Event Listener Interface | Stateless | Main Looper callback |
 | **`il.co.bensavit.beep.app.App`** | Multiple Threads | Application Singleton | Application Host & Executor Pool | Stateful | Android Application lifecycle |
 | **`il.co.bensavit.beep.audio.AudioPreparer`** | Background Thread | Not a Singleton (Helper) | Audio Converter & Cache Helper | Stateless | Background Executor |
+| **`il.co.bensavit.beep.audio.PcmWavRecorder`** | Main + Capture Thread | Not a Singleton (Recorder) | Direct 16kHz PCM WAV Recorder | Stateful | Synchronized lifecycle lock & atomics |
 | **`il.co.bensavit.beep.bean.WhisperSegment`** | Thread-Safe / Data | Not a Singleton (Data Model) | Audio Segment Data Model | Immutable | Read-only value object |
 | **`il.co.bensavit.beep.data.TaskEntry`** | Main Thread / Guarded by Repository | Not a Singleton (Data Model) | Encrypted Task Data Entity | Stateful | Guarded by TaskRepository synchronized access |
 | **`il.co.bensavit.beep.data.HistoryItem`** | Thread-Safe / Data | Not a Singleton (Data Model) | Audio File History Item | Immutable | Read-only value object |

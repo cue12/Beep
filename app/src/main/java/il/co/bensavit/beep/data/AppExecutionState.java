@@ -5,8 +5,8 @@ import androidx.annotation.Keep;
 /**
  * Enumeration representing the global application execution state.
  *
- * <p>Enforces strict sequential execution (Single Source of Truth) across audio capture,
- * audio stitching, and model transcription.</p>
+ * <p>Enforces strict sequential execution (Single Source of Truth) across audio capture
+ * and model transcription.</p>
  *
  * <p><b>Architecture Metadata:</b></p>
  * <ul>
@@ -20,6 +20,5 @@ import androidx.annotation.Keep;
 public enum AppExecutionState {
     IDLE,
     RECORDING,
-    STITCHING,
     TRANSCRIBING
 }

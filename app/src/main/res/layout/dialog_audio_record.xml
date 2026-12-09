@@ -6,7 +6,8 @@
     android:layout_height="wrap_content"
     android:gravity="center_horizontal"
     android:orientation="vertical"
-    android:padding="24dp">
+    android:paddingHorizontal="16dp"
+    android:paddingVertical="24dp">
 
     <com.google.android.material.textview.MaterialTextView
         android:id="@+id/text_filename"
@@ -60,7 +61,7 @@
             style="?attr/materialIconButtonOutlinedStyle"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="12dp"
+            android:layout_marginStart="8dp"
             android:contentDescription="@string/button_play"
             app:icon="@android:drawable/ic_media_play" />
 
@@ -69,7 +70,7 @@
             style="?attr/materialIconButtonOutlinedStyle"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="12dp"
+            android:layout_marginStart="8dp"
             android:contentDescription="@string/button_rewind_forward"
             app:icon="@android:drawable/ic_media_ff" />
 
@@ -78,9 +79,18 @@
             style="?attr/materialIconButtonOutlinedStyle"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="12dp"
+            android:layout_marginStart="8dp"
             android:contentDescription="@string/button_record"
             app:icon="@android:drawable/ic_btn_speak_now" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/button_reset"
+            style="?attr/materialIconButtonOutlinedStyle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:contentDescription="@string/button_reset_recording"
+            app:icon="@android:drawable/ic_menu_revert" />
 
     </LinearLayout>
 

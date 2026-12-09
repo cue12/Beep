@@ -31,15 +31,18 @@ import androidx.security.crypto.MasterKey;
 
 import java.io.File;
 import java.io.IOException;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collections;
-import java.util.HashSet;
+import java.util.Deque;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 import il.co.bensavit.beep.app.App;
 import il.co.bensavit.beep.data.AppExecutionState;
@@ -98,79 +101,157 @@ public class MainViewModel extends AndroidViewModel implements TaskStateListener
     }
 
     public void updateExecutionState(AppExecutionState newState) {
-        if (Looper.myLooper() == Looper.getMainLooper()) {
+        if (isOnMainThread()) {
             _appExecutionState.setValue(newState);
         } else {
             _appExecutionState.postValue(newState);
         }
     }
 
-    public static class StitchResult {
-        public final File stitchedFile;
-        public final File segmentFile;
-        public final boolean success;
+    @NonNull
+    static AppExecutionState resolveExecutionStateForTasks(
+            @Nullable AppExecutionState current,
+            boolean hasRunningTask
+    ) {
+        if (hasRunningTask) {
+            if (current == null || current == AppExecutionState.IDLE) {
+                return AppExecutionState.TRANSCRIBING;
+            }
+            return current;
+        }
+        if (current == AppExecutionState.TRANSCRIBING) {
+            return AppExecutionState.IDLE;
+        }
+        return current != null ? current : AppExecutionState.IDLE;
+    }
 
-        public StitchResult(File stitchedFile, File segmentFile, boolean success) {
-            this.stitchedFile = stitchedFile;
-            this.segmentFile = segmentFile;
-            this.success = success;
+    @NonNull
+    static AppExecutionState resolveExecutionStateAfterRecording(
+            @Nullable AppExecutionState current,
+            boolean hasRunningTask
+    ) {
+        if (current == null || current == AppExecutionState.RECORDING) {
+            return hasRunningTask ? AppExecutionState.TRANSCRIBING : AppExecutionState.IDLE;
+        }
+        return current;
+    }
+
+    static boolean hasRunningTask(@Nullable List<TaskEntry> tasks) {
+        if (tasks != null) {
+            for (TaskEntry entry : tasks) {
+                if (entry != null && entry.status == TaskStatus.RUNNING) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    static boolean hasActiveTranscriptionWork(
+            boolean hasRunningTask,
+            int activeSharedUriPreparations,
+            boolean hasPendingFileForTranscription
+    ) {
+        return hasRunningTask || activeSharedUriPreparations > 0 || hasPendingFileForTranscription;
+    }
+
+    private final AtomicInteger activeSharedUriPreparations = new AtomicInteger(0);
+
+    private boolean hasRunningTranscriptionTask() {
+        return hasRunningTask(taskRepository.getTasksSnapshot());
+    }
+
+    static boolean hasPendingFilesForTranscription(@NonNull Deque<File> queue) {
+        synchronized (queue) {
+            return !queue.isEmpty();
         }
     }
 
-    private final MutableLiveData<StitchResult> _stitchResultLiveData = new MutableLiveData<>();
-    public final LiveData<StitchResult> stitchResultLiveData = _stitchResultLiveData;
-
-    public void clearStitchResult() {
-        _stitchResultLiveData.setValue(null);
+    private boolean hasActiveTranscriptionWork(boolean hasRunningTask) {
+        return hasActiveTranscriptionWork(
+                hasRunningTask,
+                activeSharedUriPreparations.get(),
+                hasPendingFilesForTranscription(pendingFilesForTranscription)
+        );
     }
 
-    public void stitchAudio(File sourceFile, long offsetMs, File segmentToStitch, File cacheDir) {
-        updateExecutionState(AppExecutionState.STITCHING);
-        executorService.execute(() -> {
-            File stitched = null;
-            boolean success = false;
-            try {
-                if (cacheDir != null) {
-                    stitched = AudioConverter.stitchAudioFiles(sourceFile, offsetMs, segmentToStitch, cacheDir);
-                    success = (stitched != null && stitched.exists() && stitched.length() > 0);
-                }
-            } catch (Exception e) {
-                Logger.e(TAG, "Failed during stitchAudioFiles execution", e);
-            }
-            final File finalStitched = stitched;
-            final boolean finalSuccess = success;
-            mainHandler.post(() -> {
-                AppExecutionState state = getExecutionState();
-                if (state == AppExecutionState.IDLE) {
-                    if (finalStitched != null && finalStitched.exists()) {
-                        if (!finalStitched.delete()) {
-                            Logger.w(TAG, "Failed to delete orphan stitched file after cancellation");
-                        }
-                    }
-                    if (segmentToStitch != null && segmentToStitch.exists()) {
-                        if (!segmentToStitch.delete()) {
-                            Logger.w(TAG, "Failed to delete orphan segment file after cancellation");
-                        }
-                    }
-                    _stitchResultLiveData.setValue(null);
-                } else {
-                    _stitchResultLiveData.setValue(new StitchResult(finalStitched, segmentToStitch, finalSuccess));
-                }
-            });
-        });
+    public void finishRecording() {
+        AppExecutionState current = getExecutionState();
+        AppExecutionState next = resolveExecutionStateAfterRecording(
+                current,
+                hasActiveTranscriptionWork(hasRunningTranscriptionTask())
+        );
+        if (next != current) {
+            updateExecutionState(next);
+        }
+    }
+
+    private void completeSharedUriPreparationOnMainThread() {
+        activeSharedUriPreparations.updateAndGet(v -> Math.max(0, v - 1));
+        AppExecutionState current = getExecutionState();
+        AppExecutionState next = resolveExecutionStateForTasks(
+                current,
+                hasActiveTranscriptionWork(hasRunningTranscriptionTask())
+        );
+        if (next != current) {
+            updateExecutionState(next);
+        }
+    }
+
+    private void finishSharedUriPreparation() {
+        if (isOnMainThread()) {
+            completeSharedUriPreparationOnMainThread();
+        } else {
+            mainHandler.post(this::completeSharedUriPreparationOnMainThread);
+        }
+    }
+
+    static boolean isOnMainThread() {
+        Looper mainLooper = Looper.getMainLooper();
+        return mainLooper != null && Looper.myLooper() == mainLooper;
+    }
+
+    private void deleteFileIfNotTranscribingAsync(@Nullable File file) {
+        if (file == null || isFileBeingTranscribed(file)) {
+            return;
+        }
+        deleteFileAsync(file);
+    }
+
+    private void cleanupFileIfNotTranscribing(@Nullable File file) {
+        if (file == null || isFileBeingTranscribed(file)) {
+            return;
+        }
+        cleanupFile(file);
     }
 
     public void deleteFileAsync(@Nullable File file) {
+        deleteFileWithExecutor(executorService, file, isOnMainThread(), this::cleanupFile);
+    }
+
+    static void deleteFileWithExecutor(
+            @NonNull ExecutorService executorService,
+            @Nullable File file,
+            boolean isMainThread,
+            @NonNull Consumer<File> syncFallbackDeleter
+    ) {
         if (file == null) return;
-        executorService.execute(() -> {
-            try {
-                if (file.exists() && !file.delete()) {
-                    Logger.w(TAG, "Failed to delete file asynchronously: " + file.getAbsolutePath());
+        try {
+            executorService.execute(() -> {
+                try {
+                    if (file.exists() && !file.delete()) {
+                        Logger.w(TAG, "Failed to delete file asynchronously: " + file.getAbsolutePath());
+                    }
+                } catch (Exception e) {
+                    Logger.e(TAG, "Exception deleting file asynchronously", e);
                 }
-            } catch (Exception e) {
-                Logger.e(TAG, "Exception deleting file asynchronously", e);
+            });
+        } catch (RejectedExecutionException e) {
+            Logger.w(TAG, "Failed to schedule async file deletion for " + file.getAbsolutePath() + ": " + e.getMessage());
+            if (!isMainThread) {
+                syncFallbackDeleter.accept(file);
             }
-        });
+        }
     }
 
     private final AtomicInteger activeProgressCount = new AtomicInteger(0);
@@ -277,11 +358,114 @@ public class MainViewModel extends AndroidViewModel implements TaskStateListener
     private final MutableLiveData<String> _language = new MutableLiveData<>("auto");
     public final LiveData<String> language = _language;
 
+    private final Deque<File> pendingFilesForTranscription = new ArrayDeque<>();
     private final MutableLiveData<File> _onFileReadyForTranscription = new MutableLiveData<>();
     public final LiveData<File> onFileReadyForTranscription = _onFileReadyForTranscription;
 
+    static void enqueuePendingFileForTranscription(
+            @NonNull Deque<File> queue,
+            @NonNull MutableLiveData<File> liveData,
+            @NonNull File file
+    ) {
+        File toEmit = null;
+        synchronized (queue) {
+            queue.addLast(file);
+            if (liveData.getValue() == null) {
+                toEmit = queue.peekFirst();
+            }
+        }
+        if (toEmit != null) {
+            liveData.setValue(toEmit);
+        }
+    }
+
+    static void advancePendingFileForTranscription(
+            @NonNull Deque<File> queue,
+            @NonNull MutableLiveData<File> liveData
+    ) {
+        File next;
+        boolean shouldEmit;
+        synchronized (queue) {
+            queue.pollFirst();
+            next = queue.peekFirst();
+            shouldEmit = next != null || liveData.getValue() != null;
+        }
+        if (shouldEmit) {
+            liveData.setValue(next);
+        }
+    }
+
+    private static final class MainThreadLiveDataPoster extends LiveData<Runnable> {
+        void post(@NonNull Runnable action) {
+            postValue(action);
+        }
+
+        @Override
+        protected void setValue(Runnable value) {
+            super.setValue(value);
+            if (value != null) {
+                value.run();
+            }
+        }
+    }
+
+    static void clearPendingFilesForTranscription(
+            @NonNull Deque<File> queue,
+            @NonNull MutableLiveData<File> liveData
+    ) {
+        clearPendingFilesForTranscription(queue, liveData, null);
+    }
+
+    static void clearPendingFilesForTranscription(
+            @NonNull Deque<File> queue,
+            @NonNull MutableLiveData<File> liveData,
+            @Nullable Runnable onCleared
+    ) {
+        Looper mainLooper = Looper.getMainLooper();
+        Consumer<Runnable> mainThreadDispatcher =
+                mainLooper != null ? HandlerCompat.createAsync(mainLooper)::post : null;
+        clearPendingFilesForTranscription(queue, liveData, isOnMainThread(), mainThreadDispatcher, onCleared);
+    }
+
+    static void clearPendingFilesForTranscription(
+            @NonNull Deque<File> queue,
+            @NonNull MutableLiveData<File> liveData,
+            boolean isMainThread,
+            @Nullable Consumer<Runnable> mainThreadDispatcher,
+            @Nullable Runnable onCleared
+    ) {
+        Runnable clearAndNotify = () -> {
+            synchronized (queue) {
+                queue.clear();
+            }
+            liveData.setValue(null);
+            if (onCleared != null) {
+                onCleared.run();
+            }
+        };
+        if (isMainThread) {
+            clearAndNotify.run();
+        } else if (mainThreadDispatcher != null) {
+            mainThreadDispatcher.accept(clearAndNotify);
+        } else {
+            new MainThreadLiveDataPoster().post(clearAndNotify);
+        }
+    }
+
+    private void enqueueFileReadyForTranscription(@NonNull File file) {
+        enqueuePendingFileForTranscription(pendingFilesForTranscription, _onFileReadyForTranscription, file);
+    }
+
     public void clearOnFileReadyForTranscription() {
-        _onFileReadyForTranscription.setValue(null);
+        advancePendingFileForTranscription(pendingFilesForTranscription, _onFileReadyForTranscription);
+        AppExecutionState current = getExecutionState();
+        AppExecutionState next = resolveExecutionStateForTasks(
+                current,
+                hasActiveTranscriptionWork(hasRunningTranscriptionTask())
+        );
+        if (next != current) {
+            updateExecutionState(next);
+        }
     }
 
     private final TaskRepository taskRepository;
@@ -465,22 +649,11 @@ public class MainViewModel extends AndroidViewModel implements TaskStateListener
         }
 
         tasksExecutionStateObserver = tasks -> {
-            boolean hasRunningTask = false;
-            if (tasks != null) {
-                for (TaskEntry entry : tasks) {
-                    if (entry.status == TaskStatus.RUNNING) {
-                        hasRunningTask = true;
-                        break;
-                    }
-                }
-            }
+            boolean hasActiveWork = hasActiveTranscriptionWork(hasRunningTask(tasks));
             AppExecutionState current = getExecutionState();
-            if (hasRunningTask) {
-                if (current == AppExecutionState.IDLE || current == AppExecutionState.STITCHING) {
-                    updateExecutionState(AppExecutionState.TRANSCRIBING);
-                }
-            } else if (current == AppExecutionState.TRANSCRIBING) {
-                updateExecutionState(AppExecutionState.IDLE);
+            AppExecutionState next = resolveExecutionStateForTasks(current, hasActiveWork);
+            if (next != current) {
+                updateExecutionState(next);
             }
         };
         taskRepository.getTasksLiveData().observeForever(tasksExecutionStateObserver);
@@ -621,47 +794,139 @@ public class MainViewModel extends AndroidViewModel implements TaskStateListener
     }
 
     public void handleSharedUri(Uri uri, String originalFileName) {
-        handleSharedUri(uri, originalFileName, true);
+        handleSharedUri(uri, originalFileName, true, null);
     }
 
     public void handleSharedUri(Uri uri, String originalFileName, boolean autoTranscribe) {
-        AppExecutionState currentState = getExecutionState();
-        if (currentState == AppExecutionState.RECORDING || currentState == AppExecutionState.STITCHING) {
-            showUserMessage("System busy processing audio recording. Please wait.");
-            return;
-        }
-        updateExecutionState(AppExecutionState.TRANSCRIBING);
-        incrementProgress();
-        executorService.execute(() -> {
-            int originalPriority = Process.THREAD_PRIORITY_DEFAULT;
-            try {
-                originalPriority = Process.getThreadPriority(Process.myTid());
-                Process.setThreadPriority(Process.THREAD_PRIORITY_DEFAULT);
-            } catch (Throwable t) {
-                Logger.w(TAG, "Failed to set thread priority for media handling: " + t.getMessage());
-            }
-            try {
-                processSharedUri(uri, originalFileName, autoTranscribe);
-            } finally {
-                try {
-                    Process.setThreadPriority(originalPriority);
-                } catch (Throwable ignored) {}
-                decrementProgress();
-            }
-        });
+        handleSharedUri(uri, originalFileName, autoTranscribe, null);
     }
 
-    private void processSharedUri(Uri uri, String originalFileName, boolean autoTranscribe) {
+    public void handleSharedUri(
+            Uri uri,
+            String originalFileName,
+            boolean autoTranscribe,
+            @Nullable File tempSourceToDeleteAfterCopy
+    ) {
+        AppExecutionState currentState = getExecutionState();
+        if (currentState == AppExecutionState.RECORDING) {
+            if (tempSourceToDeleteAfterCopy != null) {
+                deleteFileIfNotTranscribingAsync(tempSourceToDeleteAfterCopy);
+            }
+            showUserMessage(getApplication().getString(R.string.system_busy_recording));
+            return;
+        }
+        submitSharedUriPreparation(
+                executorService,
+                activeSharedUriPreparations,
+                () -> {
+                    updateExecutionState(AppExecutionState.TRANSCRIBING);
+                    incrementProgress();
+                },
+                () -> {
+                    int originalPriority = Process.THREAD_PRIORITY_DEFAULT;
+                    try {
+                        originalPriority = Process.getThreadPriority(Process.myTid());
+                        Process.setThreadPriority(Process.THREAD_PRIORITY_DEFAULT);
+                    } catch (Throwable t) {
+                        Logger.w(TAG, "Failed to set thread priority for media handling: " + t.getMessage());
+                    }
+                    boolean completionScheduled = false;
+                    try {
+                        processSharedUri(uri, originalFileName, autoTranscribe, tempSourceToDeleteAfterCopy);
+                        completionScheduled = true;
+                    } finally {
+                        if (!completionScheduled) {
+                            finishSharedUriPreparation();
+                        }
+                        try {
+                            Process.setThreadPriority(originalPriority);
+                        } catch (Throwable ignored) {}
+                        decrementProgress();
+                    }
+                },
+                tempSourceToDeleteAfterCopy,
+                this::cleanupFileIfNotTranscribing,
+                () -> {
+                    decrementProgress();
+                    finishSharedUriPreparation();
+                },
+                () -> showUserMessage(getApplication().getString(R.string.error_stream_read_failed))
+        );
+    }
+
+    static void submitSharedUriPreparation(
+            @NonNull ExecutorService executor,
+            @NonNull AtomicInteger activePreparations,
+            @NonNull Runnable onEnterTranscribing,
+            @NonNull Runnable backgroundTask,
+            @Nullable File tempSourceToDeleteAfterCopy,
+            @NonNull Consumer<File> directTempFileDeleter,
+            @NonNull Runnable onRollbackStateAndProgress,
+            @NonNull Runnable onRejectedUserError
+    ) {
+        activePreparations.incrementAndGet();
+        onEnterTranscribing.run();
+        try {
+            executor.execute(backgroundTask);
+        } catch (RejectedExecutionException e) {
+            Logger.e(TAG, "Executor rejected shared URI preparation", e);
+            if (tempSourceToDeleteAfterCopy != null) {
+                directTempFileDeleter.accept(tempSourceToDeleteAfterCopy);
+            }
+            onRollbackStateAndProgress.run();
+            onRejectedUserError.run();
+        } catch (Throwable t) {
+            if (tempSourceToDeleteAfterCopy != null) {
+                directTempFileDeleter.accept(tempSourceToDeleteAfterCopy);
+            }
+            onRollbackStateAndProgress.run();
+            throw t;
+        }
+    }
+
+    @Nullable
+    static File copySharedSourceAndCleanupTempFile(
+            @NonNull Supplier<File> copyOperation,
+            @Nullable File tempSourceToDeleteAfterCopy,
+            @NonNull Consumer<File> tempFileDeleter
+    ) {
+        try {
+            return copyOperation.get();
+        } finally {
+            if (tempSourceToDeleteAfterCopy != null) {
+                tempFileDeleter.accept(tempSourceToDeleteAfterCopy);
+            }
+        }
+    }
+
+    static void cleanupCopiedFileOnProcessingFailure(
+            @Nullable File copiedFile,
+            @Nullable File tempSourceToDeleteAfterCopy,
+            @NonNull Consumer<File> fileDeleter
+    ) {
+        if (copiedFile != null && tempSourceToDeleteAfterCopy == null) {
+            fileDeleter.accept(copiedFile);
+        }
+    }
+
+    private void processSharedUri(
+            Uri uri,
+            String originalFileName,
+            boolean autoTranscribe,
+            @Nullable File tempSourceToDeleteAfterCopy
+    ) {
         showUserMessage(getApplication().getString(R.string.copying_shared_file));
-        File copiedFile = copyUriToSharedDir(uri, originalFileName);
+        File copiedFile = copySharedSourceAndCleanupTempFile(
+                () -> copyUriToSharedDir(uri, originalFileName),
+                tempSourceToDeleteAfterCopy,
+                this::cleanupFileIfNotTranscribing
+        );
         if (copiedFile == null) {
             Logger.e(TAG, "handleSharedUri: copy failed for uri=" + uri);
             showUserMessage(getApplication().getString(R.string.error_stream_read_failed),
                     getApplication().getString(R.string.action_view_logs_short),
                     () -> _showLogWindow.postValue(true));
-            if (getExecutionState() == AppExecutionState.TRANSCRIBING) {
-                updateExecutionState(AppExecutionState.IDLE);
-            }
+            finishSharedUriPreparation();
             return;
         }
 
@@ -671,12 +936,13 @@ public class MainViewModel extends AndroidViewModel implements TaskStateListener
             }
             File finalFile = prepareAudioFile(copiedFile);
             if (autoTranscribe) {
-                _onFileReadyForTranscription.postValue(finalFile);
+                mainHandler.post(() -> {
+                    enqueueFileReadyForTranscription(finalFile);
+                    completeSharedUriPreparationOnMainThread();
+                });
             } else {
                 showUserMessage(getApplication().getString(R.string.shared_file_saved_load_offline_model));
-                if (getExecutionState() == AppExecutionState.TRANSCRIBING) {
-                    updateExecutionState(AppExecutionState.IDLE);
-                }
+                finishSharedUriPreparation();
             }
         } catch (Exception e) {
             Logger.e(TAG, "handleSharedUri: processing failed", e);
@@ -689,10 +955,8 @@ public class MainViewModel extends AndroidViewModel implements TaskStateListener
             showUserMessage(errorMsg,
                     getApplication().getString(R.string.action_view_logs_short),
                     () -> _showLogWindow.postValue(true));
-            cleanupFile(copiedFile);
-            if (getExecutionState() == AppExecutionState.TRANSCRIBING) {
-                updateExecutionState(AppExecutionState.IDLE);
-            }
+            cleanupCopiedFileOnProcessingFailure(copiedFile, tempSourceToDeleteAfterCopy, this::cleanupFile);
+            finishSharedUriPreparation();
         }
     }
 
@@ -798,6 +1062,22 @@ public class MainViewModel extends AndroidViewModel implements TaskStateListener
             return;
         }
         clearTaskEntries();
+        clearPendingFilesForTranscription(
+                pendingFilesForTranscription,
+                _onFileReadyForTranscription,
+                isOnMainThread(),
+                mainHandler != null ? mainHandler::post : null,
+                () -> {
+                    AppExecutionState current = getExecutionState();
+                    AppExecutionState next = resolveExecutionStateForTasks(
+                            current,
+                            hasActiveTranscriptionWork(hasRunningTranscriptionTask())
+                    );
+                    if (next != current) {
+                        updateExecutionState(next);
+                    }
+                }
+        );
         taskViewModelStore.clear();
         whisperService.release(unloadNativeModel);
         modelRepository.cancelDownload();
@@ -897,12 +1177,19 @@ public class MainViewModel extends AndroidViewModel implements TaskStateListener
     @Override
     protected void onCleared() {
         super.onCleared();
-        taskViewModelStore.clear();
         if (mainHandler != null) {
             mainHandler.removeCallbacksAndMessages(null);
         }
         if (tasksExecutionStateObserver != null) {
             taskRepository.getTasksLiveData().removeObserver(tasksExecutionStateObserver);
         }
+        clearPendingFilesForTranscription(
+                pendingFilesForTranscription,
+                _onFileReadyForTranscription,
+                isOnMainThread(),
+                mainHandler != null ? mainHandler::post : null,
+                null
+        );
+        taskViewModelStore.clear();
     }
 }

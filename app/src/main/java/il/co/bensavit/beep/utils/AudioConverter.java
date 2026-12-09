@@ -5,7 +5,6 @@ import android.media.MediaExtractor;
 import android.media.MediaFormat;
 
 import androidx.annotation.NonNull;
-import androidx.annotation.Nullable;
 
 import java.io.BufferedOutputStream;
 import java.io.File;
@@ -350,7 +349,7 @@ public class AudioConverter {
         bos.write(header);
     }
 
-    static void updateWavHeader(File file, int totalBytesWritten) throws IOException {
+    public static void updateWavHeader(@NonNull File file, int totalBytesWritten) throws IOException {
         try (RandomAccessFile raf = new RandomAccessFile(file, "rw")) {
             raf.seek(4);
             byte[] riffSize = new byte[4];
@@ -421,78 +420,6 @@ public class AudioConverter {
         return new WavHeaderInfo(44, Math.max(0, fileSize - 44));
     }
 
-    public static File stitchAudioFiles(@Nullable File prefixFile, long prefixCutoffMs, @NonNull File newSegmentFile, @NonNull File cacheDir) {
-        File newSegmentWav = null;
-        File prefixWav = null;
-        File resultWav = null;
-        try {
-            newSegmentWav = new File(cacheDir, "temp_seg_" + System.currentTimeMillis() + ".wav");
-            convertToWav(newSegmentFile, newSegmentWav);
-
-            WavHeaderInfo newSegmentHeader = parseWavHeader(newSegmentWav);
-            long newPcmSize = newSegmentHeader.dataSize;
-
-            long prefixPcmSize = 0;
-            WavHeaderInfo prefixHeader = null;
-            if (prefixFile != null && prefixFile.exists() && prefixFile.length() > 44 && prefixCutoffMs > 0) {
-                prefixWav = new File(cacheDir, "temp_prefix_" + System.currentTimeMillis() + ".wav");
-                convertToWav(prefixFile, prefixWav);
-                prefixHeader = parseWavHeader(prefixWav);
-
-                long calculatedBytes = prefixCutoffMs * 32L;
-                prefixPcmSize = Math.min(prefixHeader.dataSize, Math.max(0L, calculatedBytes));
-                prefixPcmSize = (prefixPcmSize / 2L) * 2L; // Align to 16-bit PCM frame boundary (2 bytes)
-            }
-
-            long totalPcmSize = prefixPcmSize + newPcmSize;
-
-            resultWav = new File(cacheDir, "record_" + System.currentTimeMillis() + ".wav");
-
-            try (FileOutputStream fos = new FileOutputStream(resultWav)) {
-                writeWavHeader(fos, totalPcmSize);
-
-                if (prefixWav != null && prefixPcmSize > 0 && prefixHeader != null) {
-                    try (FileInputStream fis = new FileInputStream(prefixWav)) {
-                        skipExactBytes(fis, prefixHeader.dataOffset);
-                        streamPcmData(fis, fos, prefixPcmSize);
-                    }
-                }
-
-                try (FileInputStream fis = new FileInputStream(newSegmentWav)) {
-                    skipExactBytes(fis, newSegmentHeader.dataOffset);
-                    streamPcmData(fis, fos, newPcmSize);
-                }
-            }
-
-            long actualPcmSize = resultWav.length() - 44;
-            if (actualPcmSize >= 0 && actualPcmSize != totalPcmSize) {
-                actualPcmSize = (actualPcmSize / 2L) * 2L;
-                updateWavHeader(resultWav, (int) Math.min(Integer.MAX_VALUE, actualPcmSize));
-            }
-
-            return resultWav;
-        } catch (Exception e) {
-            Logger.e(TAG, "Failed to stitch audio files", e);
-            if (resultWav != null && resultWav.exists()) {
-                if (!resultWav.delete()) {
-                    Logger.w(TAG, "Failed to delete incomplete resultWav");
-                }
-            }
-            return null;
-        } finally {
-            if (newSegmentWav != null && newSegmentWav.exists()) {
-                if (!newSegmentWav.delete()) {
-                    Logger.w(TAG, "Failed to delete temp newSegmentWav");
-                }
-            }
-            if (prefixWav != null && prefixWav.exists()) {
-                if (!prefixWav.delete()) {
-                    Logger.w(TAG, "Failed to delete temp prefixWav");
-                }
-            }
-        }
-    }
-
     public static void writeWavHeader(OutputStream out, long pcmDataSize) throws IOException {
         long totalDataLen = pcmDataSize + 36;
         ByteBuffer buffer = ByteBuffer.allocate(44);
@@ -525,18 +452,6 @@ public class AudioConverter {
             } else {
                 remaining -= skipped;
             }
-        }
-    }
-
-    public static void streamPcmData(InputStream in, OutputStream out, long maxBytes) throws IOException {
-        byte[] buffer = new byte[8192];
-        long remaining = maxBytes;
-        while (remaining > 0) {
-            int readLen = (int) Math.min(buffer.length, remaining);
-            int bytesRead = in.read(buffer, 0, readLen);
-            if (bytesRead == -1) break;
-            out.write(buffer, 0, bytesRead);
-            remaining -= bytesRead;
         }
     }
 }

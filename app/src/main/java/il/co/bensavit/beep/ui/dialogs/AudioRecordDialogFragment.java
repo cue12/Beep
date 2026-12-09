@@ -7,9 +7,7 @@ import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.media.MediaPlayer;
-import android.media.MediaRecorder;
 import android.net.Uri;
-import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -33,35 +31,47 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import java.io.File;
 import java.util.Locale;
 
-import il.co.bensavit.beep.R;
-import il.co.bensavit.beep.utils.Logger;
-import il.co.bensavit.beep.data.AppExecutionState;
 import il.co.bensavit.beep.MainViewModel;
+import il.co.bensavit.beep.R;
+import il.co.bensavit.beep.audio.PcmWavRecorder;
+import il.co.bensavit.beep.data.AppExecutionState;
+import il.co.bensavit.beep.utils.Logger;
 
 /**
- * Dialog fragment for recording and playing audio with a 4-control state machine.
+ * Dialog fragment providing two distinct, linear audio modes:
+ * <ul>
+ *   <li><b>Player Mode ({@code existingFile != null}):</b> Read-only playback and optional
+ *       transcription of an existing task or history audio file.</li>
+ *   <li><b>Recorder Mode ({@code existingFile == null}):</b> Direct 16kHz mono PCM WAV capture
+ *       supporting append-only Pause/Resume, preview playback, explicit Reset, and Transcribe.</li>
+ * </ul>
  */
 public class AudioRecordDialogFragment extends DialogFragment {
 
     private static final String TAG = "AudioRecordDialog";
     private static final String ARG_FILE_PATH = "arg_file_path";
-    private static final String KEY_NEWLY_RECORDED_PATH = "key_newly_recorded_path";
-    private static final String KEY_IS_NEWLY_RECORDED = "key_is_newly_recorded";
-    private static final String KEY_RECORD_START_OFFSET_MS = "key_record_start_offset_ms";
-    private static final String KEY_PENDING_TRANSCRIBE = "key_pending_transcribe";
+    private static final String KEY_RECORDED_WAV_PATH = "key_recorded_wav_path";
+    private static final String KEY_SAVED_PLAYBACK_POS_MS = "key_saved_playback_pos_ms";
 
-    private MediaRecorder recorder;
-    private MediaPlayer player;
-    private File activeFile;
-    private File newlyRecordedFile;
-    private File tempRecordedSegment;
-    private boolean isNewlyRecorded = false;
-    private long recordStartOffsetMs = 0;
-    private boolean pendingTranscribe = false;
-
-    private boolean isStitching() {
-        return viewModel != null && viewModel.getExecutionState() == AppExecutionState.STITCHING;
+    public enum AudioState {
+        PAUSED,
+        PLAYING,
+        RECORDING
     }
+
+    private final PcmWavRecorder wavRecorder = new PcmWavRecorder();
+    private final Handler timerHandler = new Handler(Looper.getMainLooper());
+
+    @Nullable
+    private MediaPlayer player;
+    @Nullable
+    private File existingFile;
+    @Nullable
+    private File recordedWavFile;
+
+    private int savedPlaybackPosMs = 0;
+    private boolean isSeekPending = false;
+    private AudioState currentState = AudioState.PAUSED;
 
     private TextView fileNameTextView;
     private TextView statusTextView;
@@ -72,41 +82,93 @@ public class AudioRecordDialogFragment extends DialogFragment {
     private MaterialButton playButton;
     private MaterialButton forwardButton;
     private MaterialButton recordButton;
+    private MaterialButton resetButton;
 
     private MainViewModel viewModel;
 
-    public enum AudioState {
-        PAUSED,
-        PLAYING,
-        RECORDING,
-        SEEKING_BACK,
-        SEEKING_FORWARD
+    static boolean isValidAudioFile(@Nullable File file) {
+        if (file == null || !file.exists()) {
+            return false;
+        }
+        if (file.getName().toLowerCase(Locale.ROOT).endsWith(".wav")) {
+            return file.length() > PcmWavRecorder.WAV_HEADER_SIZE;
+        }
+        return file.length() > 0L;
     }
 
-    private AudioState currentState = AudioState.PAUSED;
+    static int clampPlaybackPosition(int savedPosMs, int durationMs) {
+        if (savedPosMs <= 0 || durationMs <= 0) {
+            return 0;
+        }
+        return Math.min(savedPosMs, durationMs);
+    }
 
-    private final Handler timerHandler = new Handler(Looper.getMainLooper());
-    private long startTimeMs = 0;
+    static boolean shouldSampleLivePlayerPosition(
+            @NonNull AudioState currentState,
+            boolean isSeekPending
+    ) {
+        return currentState == AudioState.PLAYING && !isSeekPending;
+    }
+
+    static int resolveEffectivePlaybackPositionMs(
+            @NonNull AudioState currentState,
+            boolean isSeekPending,
+            boolean hasPlayer,
+            int livePlayerPosMs,
+            int savedPosMs
+    ) {
+        if (hasPlayer && shouldSampleLivePlayerPosition(currentState, isSeekPending)) {
+            return Math.max(0, livePlayerPosMs);
+        }
+        return Math.max(0, savedPosMs);
+    }
+
+    static boolean shouldRewindBeforePlay(int positionMs, int durationMs) {
+        return durationMs > 0 && positionMs >= durationMs;
+    }
+
+    private boolean isReadOnlyPlayback() {
+        return existingFile != null;
+    }
 
     private final Runnable timerRunnable = new Runnable() {
         @Override
         public void run() {
             if (currentState == AudioState.RECORDING) {
-                long elapsedMs = System.currentTimeMillis() - startTimeMs;
-                long totalRecordingTimeMs = recordStartOffsetMs + elapsedMs;
-                updateTimerText(totalRecordingTimeMs);
-                timerHandler.postDelayed(this, 300);
-            } else if (currentState == AudioState.PLAYING && player != null) {
-                try {
-                    if (player.isPlaying()) {
-                        long currentPos = player.getCurrentPosition();
-                        long duration = player.getDuration();
-                        updateTimerTextWithDuration(currentPos, duration);
-                        updateUiControlsState();
-                        timerHandler.postDelayed(this, 300);
+                if (!wavRecorder.isRecording()) {
+                    boolean failed = wavRecorder.hasCaptureFailed();
+                    stopRecording(true);
+                    if (failed && viewModel != null && isAdded()) {
+                        viewModel.showUserMessage(getString(R.string.error_recording_failed));
                     }
-                } catch (Exception ignored) {
+                    return;
                 }
+                updateTimerText(wavRecorder.getRecordedDurationMs());
+                timerHandler.postDelayed(this, 250);
+            } else if (currentState == AudioState.PLAYING && player != null) {
+                final boolean sampled;
+                final int currentPos;
+                final int duration;
+                try {
+                    if (!isSeekPending && player.isPlaying()) {
+                        currentPos = Math.max(0, player.getCurrentPosition());
+                        duration = player.getDuration();
+                        sampled = true;
+                    } else {
+                        currentPos = 0;
+                        duration = 0;
+                        sampled = false;
+                    }
+                } catch (Exception e) {
+                    handlePlaybackError("Error polling MediaPlayer playback state", e);
+                    return;
+                }
+                if (sampled) {
+                    savedPlaybackPosMs = currentPos;
+                    updateTimerTextWithDuration(currentPos, duration);
+                    updateUiControlsState();
+                }
+                timerHandler.postDelayed(this, 250);
             }
         }
     };
@@ -125,26 +187,24 @@ public class AudioRecordDialogFragment extends DialogFragment {
                         if (viewModel != null && isAdded()) {
                             viewModel.showUserMessage(getString(R.string.permission_record_audio_required));
                         }
-                    } else {
-                        if (isAdded() && getContext() != null) {
-                            new MaterialAlertDialogBuilder(requireContext())
-                                    .setTitle(R.string.recording_dialog_title)
-                                    .setMessage(R.string.permission_record_audio_required)
-                                    .setPositiveButton(R.string.button_configure, (dialog, which) -> {
-                                        try {
-                                            Context context = getContext();
-                                            if (context != null) {
-                                                Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
-                                                Uri uri = Uri.fromParts("package", context.getPackageName(), null);
-                                                intent.setData(uri);
-                                                startActivity(intent);
-                                            }
-                                        } catch (Exception ignored) {
+                    } else if (isAdded() && getContext() != null) {
+                        new MaterialAlertDialogBuilder(requireContext())
+                                .setTitle(R.string.recording_dialog_title)
+                                .setMessage(R.string.permission_record_audio_required)
+                                .setPositiveButton(R.string.button_configure, (dialog, which) -> {
+                                    try {
+                                        Context context = getContext();
+                                        if (context != null) {
+                                            Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                                            Uri uri = Uri.fromParts("package", context.getPackageName(), null);
+                                            intent.setData(uri);
+                                            startActivity(intent);
                                         }
-                                    })
-                                    .setNegativeButton(R.string.button_cancel, null)
-                                    .show();
-                        }
+                                    } catch (Exception ignored) {
+                                    }
+                                })
+                                .setNegativeButton(R.string.button_cancel, null)
+                                .show();
                     }
                 }
             });
@@ -165,21 +225,23 @@ public class AudioRecordDialogFragment extends DialogFragment {
         setCancelable(false);
         viewModel = new ViewModelProvider(requireActivity()).get(MainViewModel.class);
 
-        if (savedInstanceState != null) {
-            String newlyRecordedPath = savedInstanceState.getString(KEY_NEWLY_RECORDED_PATH);
-            if (newlyRecordedPath != null) {
-                newlyRecordedFile = new File(newlyRecordedPath);
-            }
-            isNewlyRecorded = savedInstanceState.getBoolean(KEY_IS_NEWLY_RECORDED, false);
-            recordStartOffsetMs = savedInstanceState.getLong(KEY_RECORD_START_OFFSET_MS, 0);
-            pendingTranscribe = savedInstanceState.getBoolean(KEY_PENDING_TRANSCRIBE, false);
-        }
-
         if (getArguments() != null) {
             String path = getArguments().getString(ARG_FILE_PATH);
             if (path != null) {
-                activeFile = new File(path);
+                existingFile = new File(path);
             }
+        }
+
+        if (savedInstanceState != null) {
+            if (!isReadOnlyPlayback()) {
+                String recordedPath = savedInstanceState.getString(KEY_RECORDED_WAV_PATH);
+                if (recordedPath != null) {
+                    recordedWavFile = new File(recordedPath);
+                }
+            }
+            savedPlaybackPosMs = Math.max(0, savedInstanceState.getInt(KEY_SAVED_PLAYBACK_POS_MS, 0));
+        } else if (!isReadOnlyPlayback() && viewModel.getExecutionState() == AppExecutionState.RECORDING) {
+            viewModel.finishRecording();
         }
 
         View view = getLayoutInflater().inflate(R.layout.dialog_audio_record, null);
@@ -192,231 +254,196 @@ public class AudioRecordDialogFragment extends DialogFragment {
         playButton = view.findViewById(R.id.button_play);
         forwardButton = view.findViewById(R.id.button_forward);
         recordButton = view.findViewById(R.id.button_record);
+        resetButton = view.findViewById(R.id.button_reset);
 
         setupInitialUI();
         setupClickListeners();
 
-        viewModel.getTasksLiveData().observe(this, tasks -> updateRecordButtonState());
-        viewModel.appExecutionState.observe(this, state -> updateRecordButtonState());
+        viewModel.getTasksLiveData().observe(this, tasks -> syncPlaybackWithTranscriptionState());
+        viewModel.appExecutionState.observe(this, state -> syncPlaybackWithTranscriptionState());
 
-        viewModel.stitchResultLiveData.observe(this, result -> {
-            if (result == null) return;
-            if (!isStitching()) {
-                if (result.stitchedFile != null && result.stitchedFile.exists()) {
-                    if (!result.stitchedFile.delete()) {
-                        Logger.w(TAG, "Failed to delete orphan stitched file after cancellation");
-                    }
-                }
-                if (result.segmentFile != null && result.segmentFile.exists()) {
-                    if (!result.segmentFile.delete()) {
-                        Logger.w(TAG, "Failed to delete orphan segment file after cancellation");
-                    }
-                }
-                if (isNewlyRecorded && newlyRecordedFile != null && newlyRecordedFile.exists()) {
-                    if (!newlyRecordedFile.delete()) {
-                        Logger.w(TAG, "Failed to delete orphan newlyRecordedFile after cancellation");
-                    }
-                    newlyRecordedFile = null;
-                }
-                if (viewModel != null) {
-                    viewModel.clearStitchResult();
-                    if (viewModel.getExecutionState() == AppExecutionState.STITCHING) {
-                        viewModel.updateExecutionState(AppExecutionState.IDLE);
-                    }
-                }
-                return;
-            }
-
-            try {
-                if (result.success && result.stitchedFile != null) {
-                    if (newlyRecordedFile != null && newlyRecordedFile.exists() && !newlyRecordedFile.equals(result.stitchedFile)) {
-                        if (!newlyRecordedFile.delete()) {
-                            Logger.w(TAG, "Failed to delete previous newlyRecordedFile");
-                        }
-                    }
-                    newlyRecordedFile = result.stitchedFile;
-                    isNewlyRecorded = true;
-                    if (fileNameTextView != null) {
-                        fileNameTextView.setText(newlyRecordedFile.getName());
-                    }
-                    if (isAdded() && getContext() != null) {
-                        prepareMediaPlayer(newlyRecordedFile);
-                    }
-                    if (result.segmentFile != null && result.segmentFile.exists()) {
-                        if (!result.segmentFile.delete()) {
-                            Logger.w(TAG, "Failed to delete tempRecordedSegment after stitching");
-                        }
-                    }
-                } else if (result.segmentFile != null && result.segmentFile.exists()) {
-                    newlyRecordedFile = result.segmentFile;
-                    isNewlyRecorded = true;
-                    if (fileNameTextView != null) {
-                        fileNameTextView.setText(newlyRecordedFile.getName());
-                    }
-                    if (isAdded() && getContext() != null) {
-                        prepareMediaPlayer(newlyRecordedFile);
-                        if (viewModel != null) {
-                            viewModel.showUserMessage(getString(R.string.error_recording_failed));
-                        }
-                    }
-                }
-            } finally {
-                currentState = AudioState.PAUSED;
-                if (viewModel != null && viewModel.getExecutionState() == AppExecutionState.STITCHING) {
-                    viewModel.updateExecutionState(AppExecutionState.IDLE);
-                }
-                if (isAdded()) {
-                    if (statusTextView != null) {
-                        statusTextView.setText(R.string.audio_dialog_paused);
-                    }
-                    setControlsEnabled(true);
-                    updatePlayPauseButtonState();
-                    updateRecordButtonState();
-                }
-                if (viewModel != null) {
-                    viewModel.clearStitchResult();
-                }
-                if (pendingTranscribe && isAdded()) {
-                    pendingTranscribe = false;
-                    performTranscribe();
-                    dismissAllowingStateLoss();
-                }
-            }
-        });
+        int dialogTitleRes = isReadOnlyPlayback()
+                ? R.string.audio_player_dialog_title
+                : R.string.recording_dialog_title;
 
         return new MaterialAlertDialogBuilder(requireContext())
-                .setTitle(R.string.recording_dialog_title)
+                .setTitle(dialogTitleRes)
                 .setView(view)
                 .setCancelable(false)
-                .setPositiveButton(R.string.button_stop_and_transcribe, null)
-                .setNegativeButton(R.string.button_cancel, (d, which) -> {
-                    pendingTranscribe = false;
-                    boolean wasStitching = isStitching();
-                    if (currentState == AudioState.RECORDING) {
-                        abortRecording();
-                    } else if (wasStitching) {
-                        stopAllMedia();
-                        if (isNewlyRecorded && newlyRecordedFile != null && newlyRecordedFile.exists()) {
-                            final File fileToDelete = newlyRecordedFile;
-                            newlyRecordedFile = null;
-                            if (viewModel != null) {
-                                viewModel.deleteFileAsync(fileToDelete);
-                            }
-                        }
-                        if (viewModel != null && viewModel.getExecutionState() == AppExecutionState.STITCHING) {
-                            viewModel.updateExecutionState(AppExecutionState.IDLE);
-                        }
-                    } else {
-                        stopAllMedia();
-                    }
-                    if (!wasStitching && isNewlyRecorded && newlyRecordedFile != null && newlyRecordedFile.exists()) {
-                        if (!newlyRecordedFile.delete()) {
-                            Logger.w(TAG, "Failed to delete temp recording file on cancel");
-                        }
-                    }
-                    if (!wasStitching && tempRecordedSegment != null && tempRecordedSegment.exists()) {
-                        if (!tempRecordedSegment.delete()) {
-                            Logger.w(TAG, "Failed to delete temp segment file on cancel");
-                        }
-                        tempRecordedSegment = null;
-                    }
-                })
+                .setPositiveButton(R.string.button_transcribe, null)
+                .setNegativeButton(R.string.button_cancel, (d, which) -> cleanupOnCancelOrDismiss())
                 .create();
+    }
+
+    @Nullable
+    private Button getPositiveButton() {
+        Dialog dialog = getDialog();
+        if (dialog instanceof AlertDialog) {
+            return ((AlertDialog) dialog).getButton(AlertDialog.BUTTON_POSITIVE);
+        }
+        return null;
     }
 
     @Override
     public void onStart() {
         super.onStart();
-        Dialog dialog = getDialog();
-        if (dialog instanceof AlertDialog) {
-            Button positiveButton = ((AlertDialog) dialog).getButton(AlertDialog.BUTTON_POSITIVE);
-            if (positiveButton != null) {
-                positiveButton.setOnClickListener(v -> handlePositiveButtonClick());
+        Button positiveButton = getPositiveButton();
+        if (positiveButton != null) {
+            positiveButton.setOnClickListener(v -> handlePositiveButtonClick());
+        }
+        if (currentState != AudioState.RECORDING) {
+            if (statusTextView != null) {
+                statusTextView.setText(R.string.audio_dialog_paused);
             }
+            if (player == null) {
+                restoreExistingAudioOrResetUi();
+            }
+        }
+        updateUiControlsState();
+    }
+
+    private void setupInitialUI() {
+        currentState = AudioState.PAUSED;
+        restoreExistingAudioOrResetUi();
+        if (statusTextView != null) {
+            statusTextView.setText(R.string.audio_dialog_paused);
+        }
+        updateUiControlsState();
+    }
+
+    private void setupClickListeners() {
+        playButton.setOnClickListener(v -> {
+            if (currentState == AudioState.PLAYING || currentState == AudioState.RECORDING) {
+                onPauseAction();
+            } else {
+                onPlayAction();
+            }
+        });
+        rewindButton.setOnClickListener(v -> onRewindBackAction());
+        forwardButton.setOnClickListener(v -> onRewindForwardAction());
+        recordButton.setOnClickListener(v -> onRecordAction());
+        resetButton.setOnClickListener(v -> onResetAction());
+    }
+
+    @Nullable
+    private File resolveValidAudioFile() {
+        File candidate = isReadOnlyPlayback() ? existingFile : recordedWavFile;
+        return isValidAudioFile(candidate) ? candidate : null;
+    }
+
+    private boolean isCurrentFileBeingTranscribed() {
+        return isFileBeingTranscribed(resolveValidAudioFile());
+    }
+
+    private boolean isFileBeingTranscribed(@Nullable File fileToCheck) {
+        return fileToCheck != null && viewModel != null && viewModel.isFileBeingTranscribed(fileToCheck);
+    }
+
+    private void deleteFileIfNotTranscribingAsync(@Nullable File file) {
+        if (file == null || isReadOnlyPlayback() || isFileBeingTranscribed(file)) {
+            return;
+        }
+        if (viewModel != null) {
+            viewModel.deleteFileAsync(file);
+        } else if (file.exists() && !file.delete()) {
+            Logger.w(TAG, "Failed to delete file: " + file.getName());
         }
     }
 
     private void handlePositiveButtonClick() {
-        stopAllMedia();
-        if (isStitching()) {
-            pendingTranscribe = true;
+        if (currentState != AudioState.PAUSED
+                || viewModel == null
+                || viewModel.getExecutionState() != AppExecutionState.IDLE) {
+            updateUiControlsState();
             return;
         }
-        performTranscribe();
+        File targetFile = resolveValidAudioFile();
+        if (targetFile == null) {
+            handleMissingAudioFile();
+            return;
+        }
+        if (isFileBeingTranscribed(targetFile)) {
+            updateUiControlsState();
+            return;
+        }
+        final File tempFileToCleanup;
+        if (!isReadOnlyPlayback() && targetFile.equals(recordedWavFile)) {
+            tempFileToCleanup = recordedWavFile;
+            recordedWavFile = null;
+            savedPlaybackPosMs = 0;
+        } else {
+            tempFileToCleanup = null;
+        }
+        releaseMediaPlayer();
+        viewModel.handleSharedUri(
+                Uri.fromFile(targetFile),
+                targetFile.getName(),
+                true,
+                tempFileToCleanup
+        );
         dismiss();
     }
 
-    private void performTranscribe() {
-        File targetFile = newlyRecordedFile != null && newlyRecordedFile.exists() && newlyRecordedFile.length() > 0
-                ? newlyRecordedFile
-                : (tempRecordedSegment != null && tempRecordedSegment.exists() && tempRecordedSegment.length() > 0 ? tempRecordedSegment : activeFile);
-
-        if (targetFile != null && targetFile.exists() && targetFile.length() > 0) {
-            if (viewModel != null) {
-                viewModel.handleSharedUri(Uri.fromFile(targetFile), targetFile.getName());
+    private void handleMissingAudioFile() {
+        savedPlaybackPosMs = 0;
+        releaseMediaPlayer();
+        if (fileNameTextView != null) {
+            if (existingFile != null) {
+                fileNameTextView.setText(existingFile.getName());
+            } else {
+                fileNameTextView.setText(R.string.action_record_audio);
             }
         }
-    }
-
-    private void setupInitialUI() {
-        File fileToDisplay = newlyRecordedFile != null && newlyRecordedFile.exists() ? newlyRecordedFile : activeFile;
-        if (fileToDisplay != null && fileToDisplay.exists()) {
-            fileNameTextView.setText(fileToDisplay.getName());
-            statusTextView.setText(R.string.audio_dialog_paused);
-            prepareMediaPlayer(fileToDisplay);
-        } else {
-            fileNameTextView.setText(R.string.action_record_audio);
-            statusTextView.setText(R.string.audio_dialog_paused);
-            updateTimerText(0);
+        updateTimerText(0);
+        updateUiControlsState();
+        if (viewModel != null && isAdded()) {
+            viewModel.showUserMessage(getString(R.string.error_failed_to_read_audio));
         }
-        if (isStitching()) {
-            setControlsEnabled(false);
-            if (statusTextView != null) {
-                statusTextView.setText(R.string.converting_shared_file);
-            }
-        } else {
-            currentState = AudioState.PAUSED;
-            updatePlayPauseButtonState();
-            updateRecordButtonState();
-        }
-    }
-
-    private boolean isCurrentFileBeingTranscribed() {
-        File fileToCheck = newlyRecordedFile != null ? newlyRecordedFile : activeFile;
-        return fileToCheck != null && viewModel != null && viewModel.isFileBeingTranscribed(fileToCheck);
     }
 
     private void updateUiControlsState() {
-        File targetFile = newlyRecordedFile != null && newlyRecordedFile.exists() ? newlyRecordedFile : activeFile;
-        boolean hasAudioFile = targetFile != null && targetFile.exists() && targetFile.length() > 0;
+        boolean readOnly = isReadOnlyPlayback();
+        File validAudioFile = resolveValidAudioFile();
+        boolean hasAudioFile = validAudioFile != null;
 
         long currentPosMs = 0;
         long durationMs = 0;
         if (player != null && hasAudioFile) {
             try {
-                currentPosMs = player.getCurrentPosition();
+                currentPosMs = getEffectivePlaybackPositionMs();
                 durationMs = player.getDuration();
             } catch (Exception ignored) {
             }
+        } else if (hasAudioFile) {
+            currentPosMs = Math.max(0, savedPlaybackPosMs);
+            if (!readOnly) {
+                durationMs = PcmWavRecorder.getWavDurationMs(validAudioFile);
+            }
         }
 
-        boolean isTranscribing = isCurrentFileBeingTranscribed();
-        if (viewModel != null && viewModel.getExecutionState() == AppExecutionState.TRANSCRIBING) {
-            isTranscribing = true;
-        }
+        AppExecutionState executionState = viewModel != null ? viewModel.getExecutionState() : null;
+        boolean fileBeingTranscribed = isFileBeingTranscribed(validAudioFile);
 
         AudioRecordControlStateEvaluator.ControlState controlState = AudioRecordControlStateEvaluator.evaluate(
                 currentState,
+                readOnly,
                 hasAudioFile,
                 currentPosMs,
                 durationMs,
-                isTranscribing,
-                isStitching()
+                fileBeingTranscribed,
+                executionState
         );
 
         if (recordButton != null) {
+            recordButton.setVisibility(controlState.isRecordVisible ? View.VISIBLE : View.GONE);
             recordButton.setEnabled(controlState.isRecordEnabled);
             recordButton.setAlpha(controlState.isRecordEnabled ? 1.0f : 0.4f);
+        }
+
+        if (resetButton != null) {
+            resetButton.setVisibility(controlState.isResetVisible ? View.VISIBLE : View.GONE);
+            resetButton.setEnabled(controlState.isResetEnabled);
+            resetButton.setAlpha(controlState.isResetEnabled ? 1.0f : 0.4f);
         }
 
         if (playButton != null) {
@@ -424,10 +451,10 @@ public class AudioRecordDialogFragment extends DialogFragment {
             playButton.setAlpha(controlState.isPlayEnabled ? 1.0f : 0.4f);
             if (controlState.isPlayIconPause) {
                 playButton.setIconResource(android.R.drawable.ic_media_pause);
-                playButton.setContentDescription(getString(R.string.button_pause));
+                playButton.setContentDescription(playButton.getContext().getString(R.string.button_pause));
             } else {
                 playButton.setIconResource(android.R.drawable.ic_media_play);
-                playButton.setContentDescription(getString(R.string.button_play));
+                playButton.setContentDescription(playButton.getContext().getString(R.string.button_play));
             }
         }
 
@@ -441,76 +468,74 @@ public class AudioRecordDialogFragment extends DialogFragment {
             forwardButton.setAlpha(controlState.isRewindForwardEnabled ? 1.0f : 0.4f);
         }
 
+        Button positiveButton = getPositiveButton();
+        if (positiveButton != null) {
+            positiveButton.setEnabled(controlState.isTranscribeEnabled);
+        }
+
         if (noticeTextView != null) {
-            noticeTextView.setVisibility(isTranscribing ? View.VISIBLE : View.GONE);
+            noticeTextView.setVisibility(controlState.isTranscribingNoticeVisible ? View.VISIBLE : View.GONE);
         }
     }
 
-    private void updateRecordButtonState() {
-        updateUiControlsState();
+    private void restoreExistingAudioOrResetUi() {
+        File targetFile = resolveValidAudioFile();
+        if (targetFile != null) {
+            if (fileNameTextView != null) {
+                fileNameTextView.setText(targetFile.getName());
+            }
+            prepareMediaPlayer(targetFile);
+            if (player == null) {
+                updateTimerText(0);
+            }
+        } else {
+            savedPlaybackPosMs = 0;
+            releaseMediaPlayer();
+            if (fileNameTextView != null) {
+                if (existingFile != null) {
+                    fileNameTextView.setText(existingFile.getName());
+                } else {
+                    fileNameTextView.setText(R.string.action_record_audio);
+                }
+            }
+            updateTimerText(0);
+        }
     }
 
-    private void setControlsEnabled(boolean enabled) {
-        if (!enabled) {
-            if (playButton != null) {
-                playButton.setEnabled(false);
-                playButton.setAlpha(0.4f);
-            }
-            if (rewindButton != null) {
-                rewindButton.setEnabled(false);
-                rewindButton.setAlpha(0.4f);
-            }
-            if (forwardButton != null) {
-                forwardButton.setEnabled(false);
-                forwardButton.setAlpha(0.4f);
-            }
-            if (recordButton != null) {
-                recordButton.setEnabled(false);
-                recordButton.setAlpha(0.4f);
-            }
+    private void syncPlaybackWithTranscriptionState() {
+        boolean isTranscribing = (viewModel != null && viewModel.getExecutionState() == AppExecutionState.TRANSCRIBING)
+                || isCurrentFileBeingTranscribed();
+        if (isTranscribing && currentState == AudioState.PLAYING) {
+            onPauseAction();
         } else {
             updateUiControlsState();
         }
     }
 
-    private void updatePlayPauseButtonState() {
-        updateUiControlsState();
-    }
-
-    public void transitionTo(@NonNull AudioState targetState) {
-        if (isStitching()) return;
-
-        switch (targetState) {
-            case PAUSED:
-                onPauseAction();
-                break;
-            case PLAYING:
-                onPlayAction();
-                break;
-            case RECORDING:
-                onRecordAction();
-                break;
-            case SEEKING_BACK:
-                onRewindBackAction();
-                break;
-            case SEEKING_FORWARD:
-                onRewindForwardAction();
-                break;
-        }
-    }
-
-    private void setupClickListeners() {
-        playButton.setOnClickListener(v -> {
-            if (currentState == AudioState.PLAYING || currentState == AudioState.RECORDING) {
-                transitionTo(AudioState.PAUSED);
-            } else {
-                transitionTo(AudioState.PLAYING);
+    private int getEffectivePlaybackPositionMs() {
+        int livePosMs = 0;
+        if (player != null && shouldSampleLivePlayerPosition(currentState, isSeekPending)) {
+            try {
+                livePosMs = player.getCurrentPosition();
+            } catch (Exception ignored) {
+                return Math.max(0, savedPlaybackPosMs);
             }
-        });
-        recordButton.setOnClickListener(v -> transitionTo(AudioState.RECORDING));
-        rewindButton.setOnClickListener(v -> transitionTo(AudioState.SEEKING_BACK));
-        if (forwardButton != null) {
-            forwardButton.setOnClickListener(v -> transitionTo(AudioState.SEEKING_FORWARD));
+        }
+        return resolveEffectivePlaybackPositionMs(
+                currentState,
+                isSeekPending,
+                player != null,
+                livePosMs,
+                savedPlaybackPosMs
+        );
+    }
+
+    private void captureCurrentPlaybackPosition() {
+        if (player != null && shouldSampleLivePlayerPosition(currentState, isSeekPending)) {
+            try {
+                savedPlaybackPosMs = Math.max(0, player.getCurrentPosition());
+            } catch (Exception ignored) {
+            }
         }
     }
 
@@ -526,38 +551,42 @@ public class AudioRecordDialogFragment extends DialogFragment {
                 }
             } catch (Exception ignored) {
             }
+            captureCurrentPlaybackPosition();
+            currentState = AudioState.PAUSED;
+            timerHandler.removeCallbacks(timerRunnable);
         } else if (currentState == AudioState.RECORDING) {
-            stopRecording();
-            if (isStitching()) {
-                currentState = AudioState.PAUSED;
-                timerHandler.removeCallbacks(timerRunnable);
-                updatePlayPauseButtonState();
-                return;
-            }
-            File targetFile = newlyRecordedFile != null ? newlyRecordedFile : activeFile;
-            if (targetFile != null && targetFile.exists()) {
-                prepareMediaPlayer(targetFile);
-            }
+            stopRecording(true);
+        } else {
+            currentState = AudioState.PAUSED;
+            timerHandler.removeCallbacks(timerRunnable);
         }
 
-        currentState = AudioState.PAUSED;
         if (updateStatusText && statusTextView != null) {
             statusTextView.setText(R.string.audio_dialog_paused);
         }
-        updatePlayPauseButtonState();
-        timerHandler.removeCallbacks(timerRunnable);
+        updateUiControlsState();
     }
 
     private void onPlayAction() {
+        if (currentState == AudioState.RECORDING) {
+            onPauseAction();
+            return;
+        }
         if (currentState != AudioState.PAUSED) {
             onPauseAction();
         }
+        if (viewModel != null && viewModel.getExecutionState() == AppExecutionState.TRANSCRIBING) {
+            updateUiControlsState();
+            return;
+        }
 
-        File targetFile = newlyRecordedFile != null ? newlyRecordedFile : activeFile;
-        if (targetFile == null || !targetFile.exists()) {
-            if (viewModel != null) {
-                viewModel.showUserMessage(getString(R.string.error_recording_failed));
-            }
+        File targetFile = resolveValidAudioFile();
+        if (targetFile == null) {
+            handleMissingAudioFile();
+            return;
+        }
+        if (isFileBeingTranscribed(targetFile)) {
+            updateUiControlsState();
             return;
         }
 
@@ -565,51 +594,52 @@ public class AudioRecordDialogFragment extends DialogFragment {
             prepareMediaPlayer(targetFile);
         }
 
-        if (player != null) {
-            try {
-                player.start();
-                currentState = AudioState.PLAYING;
-                if (statusTextView != null) {
-                    statusTextView.setText(R.string.audio_dialog_playing);
-                }
-                updatePlayPauseButtonState();
-                timerHandler.post(timerRunnable);
-            } catch (Exception e) {
-                Logger.e(TAG, "Failed to start MediaPlayer playback", e);
+        if (player == null) {
+            updateUiControlsState();
+            if (viewModel != null && isAdded()) {
+                viewModel.showUserMessage(getString(R.string.error_failed_to_read_audio));
             }
+            return;
+        }
+
+        try {
+            int duration = player.getDuration();
+            if (shouldRewindBeforePlay(getEffectivePlaybackPositionMs(), duration)) {
+                savedPlaybackPosMs = 0;
+                isSeekPending = true;
+                player.seekTo(0);
+                updateTimerTextWithDuration(0, duration);
+            }
+            player.start();
+            currentState = AudioState.PLAYING;
+            if (statusTextView != null) {
+                statusTextView.setText(R.string.audio_dialog_playing);
+            }
+            updateUiControlsState();
+            timerHandler.removeCallbacks(timerRunnable);
+            timerHandler.post(timerRunnable);
+        } catch (Exception e) {
+            handlePlaybackError("Failed to start MediaPlayer playback", e);
         }
     }
 
     private void onRecordAction() {
-        if (!isAdded() || getContext() == null) {
+        if (isReadOnlyPlayback() || !isAdded() || getContext() == null) {
             return;
         }
-
-        if (isCurrentFileBeingTranscribed() || (viewModel != null && viewModel.getExecutionState() != AppExecutionState.IDLE && viewModel.getExecutionState() != AppExecutionState.RECORDING)) {
-            return;
-        }
-
         if (currentState == AudioState.RECORDING) {
             onPauseAction();
             return;
         }
-
-        if (currentState == AudioState.PLAYING && player != null) {
-            try {
-                if (player.isPlaying()) {
-                    player.pause();
-                }
-            } catch (Exception ignored) {
-            }
+        if (viewModel == null
+                || viewModel.getExecutionState() != AppExecutionState.IDLE
+                || isCurrentFileBeingTranscribed()) {
+            updateUiControlsState();
+            return;
         }
 
-        if (player != null) {
-            recordStartOffsetMs = player.getCurrentPosition();
-            if (recordStartOffsetMs < 100) {
-                recordStartOffsetMs = 0;
-            }
-        } else {
-            recordStartOffsetMs = 0;
+        if (currentState == AudioState.PLAYING) {
+            onPauseAction(false);
         }
 
         if (ContextCompat.checkSelfPermission(requireContext(), Manifest.permission.RECORD_AUDIO)
@@ -618,80 +648,119 @@ public class AudioRecordDialogFragment extends DialogFragment {
             return;
         }
 
-        stopAllMedia();
-        boolean started = startRecording();
+        releaseMediaPlayer();
+
+        boolean resumingExistingTake = isValidAudioFile(recordedWavFile);
+        if (!resumingExistingTake) {
+            if (recordedWavFile != null) {
+                deleteFileIfNotTranscribingAsync(recordedWavFile);
+            }
+            recordedWavFile = new File(
+                    requireContext().getCacheDir(),
+                    "record_" + System.currentTimeMillis() + ".wav"
+            );
+        }
+
+        File targetWav = recordedWavFile;
+        boolean started = targetWav != null && wavRecorder.start(targetWav);
         if (!started) {
+            if (!resumingExistingTake && recordedWavFile != null) {
+                File failedStub = recordedWavFile;
+                recordedWavFile = null;
+                deleteFileIfNotTranscribingAsync(failedStub);
+            }
+            restoreExistingAudioOrResetUi();
+            updateUiControlsState();
             if (viewModel != null && isAdded()) {
                 viewModel.showUserMessage(getString(R.string.error_recording_failed));
             }
+            return;
         }
+
+        savedPlaybackPosMs = 0;
+        if (fileNameTextView != null) {
+            fileNameTextView.setText(targetWav.getName());
+        }
+        viewModel.updateExecutionState(AppExecutionState.RECORDING);
+        currentState = AudioState.RECORDING;
+        if (statusTextView != null) {
+            statusTextView.setText(R.string.audio_dialog_recording);
+        }
+        updateTimerText(wavRecorder.getRecordedDurationMs());
+        updateUiControlsState();
+        timerHandler.removeCallbacks(timerRunnable);
+        timerHandler.postDelayed(timerRunnable, 250);
     }
 
-    private void onRewindBackAction() {
-        if (isStitching()) return;
-
-        boolean wasPlaying = currentState == AudioState.PLAYING;
-        if (currentState == AudioState.RECORDING) {
-            onPauseAction();
+    private void onResetAction() {
+        if (isReadOnlyPlayback() || currentState != AudioState.PAUSED) {
             return;
-        } else if (currentState == AudioState.PLAYING && player != null) {
-            try {
-                if (player.isPlaying()) {
-                    player.pause();
-                }
-            } catch (Exception ignored) {
-            }
         }
-
-        if (player != null) {
-            try {
-                int newPos = Math.max(0, player.getCurrentPosition() - 5000);
-                player.seekTo(newPos);
-                updateTimerTextWithDuration(newPos, player.getDuration());
-                if (wasPlaying) {
-                    timerHandler.removeCallbacks(timerRunnable);
-                    player.start();
-                    currentState = AudioState.PLAYING;
-                    if (statusTextView != null) {
-                        statusTextView.setText(R.string.audio_dialog_playing);
-                    }
-                    updatePlayPauseButtonState();
-                    timerHandler.post(timerRunnable);
-                    return;
-                }
-            } catch (Exception ignored) {
-            }
-        } else {
-            updateTimerText(0);
+        if (viewModel != null && viewModel.getExecutionState() != AppExecutionState.IDLE) {
+            updateUiControlsState();
+            return;
         }
-        currentState = AudioState.PAUSED;
+        timerHandler.removeCallbacks(timerRunnable);
+        releaseMediaPlayer();
+        if (recordedWavFile != null) {
+            File fileToDelete = recordedWavFile;
+            recordedWavFile = null;
+            deleteFileIfNotTranscribingAsync(fileToDelete);
+        }
+        savedPlaybackPosMs = 0;
+        if (fileNameTextView != null) {
+            fileNameTextView.setText(R.string.action_record_audio);
+        }
         if (statusTextView != null) {
             statusTextView.setText(R.string.audio_dialog_paused);
         }
-        updatePlayPauseButtonState();
+        updateTimerText(0);
+        updateUiControlsState();
+    }
+
+    private void onRewindBackAction() {
+        seekByDeltaMs(-5000);
     }
 
     private void onRewindForwardAction() {
-        if (isStitching()) return;
+        seekByDeltaMs(5000);
+    }
 
-        boolean wasPlaying = currentState == AudioState.PLAYING;
+    private void seekByDeltaMs(int deltaMs) {
         if (currentState == AudioState.RECORDING) {
-            onPauseAction();
             return;
-        } else if (currentState == AudioState.PLAYING && player != null) {
+        }
+        boolean wasPlaying = currentState == AudioState.PLAYING;
+        if (abortSeekIfBlocked(wasPlaying)) {
+            return;
+        }
+        if (wasPlaying && player != null) {
             try {
                 if (player.isPlaying()) {
                     player.pause();
                 }
             } catch (Exception ignored) {
+            }
+        }
+
+        if (player == null) {
+            File targetFile = resolveValidAudioFile();
+            if (targetFile != null) {
+                prepareMediaPlayer(targetFile);
             }
         }
 
         if (player != null) {
             try {
                 int duration = player.getDuration();
-                int newPos = Math.min(duration, player.getCurrentPosition() + 5000);
+                int basePos = getEffectivePlaybackPositionMs();
+                int unclamped = basePos + deltaMs;
+                int newPos = duration > 0
+                        ? Math.max(0, Math.min(duration, unclamped))
+                        : Math.max(0, unclamped);
+                isSeekPending = true;
                 player.seekTo(newPos);
+                savedPlaybackPosMs = newPos;
                 updateTimerTextWithDuration(newPos, duration);
                 if (wasPlaying) {
                     timerHandler.removeCallbacks(timerRunnable);
@@ -700,248 +769,132 @@ public class AudioRecordDialogFragment extends DialogFragment {
                     if (statusTextView != null) {
                         statusTextView.setText(R.string.audio_dialog_playing);
                     }
-                    updatePlayPauseButtonState();
+                    updateUiControlsState();
                     timerHandler.post(timerRunnable);
                     return;
                 }
             } catch (Exception ignored) {
+                isSeekPending = false;
             }
         } else {
+            savedPlaybackPosMs = 0;
             updateTimerText(0);
         }
+
         currentState = AudioState.PAUSED;
         if (statusTextView != null) {
             statusTextView.setText(R.string.audio_dialog_paused);
         }
-        updatePlayPauseButtonState();
+        updateUiControlsState();
+    }
+
+    private boolean abortSeekIfBlocked(boolean isPlaying) {
+        if (viewModel != null && viewModel.getExecutionState() == AppExecutionState.TRANSCRIBING) {
+            if (isPlaying) {
+                onPauseAction();
+            } else {
+                updateUiControlsState();
+            }
+            return true;
+        }
+        File targetFile = resolveValidAudioFile();
+        if (targetFile == null) {
+            if (isPlaying) {
+                onPauseAction();
+            }
+            handleMissingAudioFile();
+            return true;
+        }
+        if (isFileBeingTranscribed(targetFile)) {
+            if (isPlaying) {
+                onPauseAction();
+            } else {
+                updateUiControlsState();
+            }
+            return true;
+        }
+        return false;
     }
 
     private void prepareMediaPlayer(@NonNull File file) {
         releaseMediaPlayer();
         try {
-            player = new MediaPlayer();
-            player.setDataSource(file.getAbsolutePath());
-            player.prepare();
-            player.setOnCompletionListener(mp -> {
+            MediaPlayer mp = new MediaPlayer();
+            mp.setDataSource(file.getAbsolutePath());
+            mp.prepare();
+            mp.setOnSeekCompleteListener(mediaPlayer -> {
+                isSeekPending = false;
+                updateUiControlsState();
+            });
+            mp.setOnCompletionListener(mediaPlayer -> {
                 currentState = AudioState.PAUSED;
+                savedPlaybackPosMs = 0;
+                isSeekPending = false;
                 if (statusTextView != null) {
                     statusTextView.setText(R.string.audio_dialog_paused);
                 }
-                updatePlayPauseButtonState();
                 timerHandler.removeCallbacksAndMessages(null);
                 try {
-                    mp.seekTo(0);
-                    updateTimerTextWithDuration(0, mp.getDuration());
+                    isSeekPending = true;
+                    mediaPlayer.seekTo(0);
+                    updateTimerTextWithDuration(0, mediaPlayer.getDuration());
                 } catch (Exception ignored) {
+                    isSeekPending = false;
                 }
+                updateUiControlsState();
             });
-            player.setOnErrorListener((mp, what, extra) -> {
-                Logger.e(TAG, "MediaPlayer error during playback: what=" + what + ", extra=" + extra);
-                stopAllMedia();
-                if (statusTextView != null) {
-                    statusTextView.setText(R.string.audio_dialog_paused);
-                }
-                updatePlayPauseButtonState();
+            mp.setOnErrorListener((mediaPlayer, what, extra) -> {
+                handlePlaybackError("MediaPlayer error during playback: what=" + what + ", extra=" + extra, null);
                 return true;
             });
-            updateTimerTextWithDuration(0, player.getDuration());
+            player = mp;
+            int duration = mp.getDuration();
+            int restoredPos = clampPlaybackPosition(savedPlaybackPosMs, duration);
+            savedPlaybackPosMs = restoredPos;
+            if (restoredPos > 0) {
+                isSeekPending = true;
+                mp.seekTo(restoredPos);
+            }
+            updateTimerTextWithDuration(restoredPos, duration);
         } catch (Exception e) {
             Logger.e(TAG, "Failed to prepare MediaPlayer for " + file.getName(), e);
             releaseMediaPlayer();
         }
     }
 
-    @SuppressWarnings("deprecation")
-    @NonNull
-    private MediaRecorder createMediaRecorder(@NonNull Context context) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            return new MediaRecorder(context);
-        } else {
-            return new MediaRecorder();
-        }
-    }
-
-    private boolean startRecording() {
-        if (!isAdded() || getContext() == null) {
-            return false;
-        }
-        try {
-            if (tempRecordedSegment != null && tempRecordedSegment.exists()) {
-                if (!tempRecordedSegment.delete()) {
-                    Logger.w(TAG, "Failed to delete previous temp recording segment");
-                }
-            }
-            File cacheDir = requireContext().getCacheDir();
-            tempRecordedSegment = new File(cacheDir, "temp_rec_" + System.currentTimeMillis() + ".m4a");
-
-            recorder = createMediaRecorder(requireContext());
-
-            recorder.setAudioSource(MediaRecorder.AudioSource.MIC);
-            recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
-            recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
-            recorder.setAudioSamplingRate(16000);
-            recorder.setAudioChannels(1);
-            recorder.setOutputFile(tempRecordedSegment.getAbsolutePath());
-
-            recorder.prepare();
-            recorder.start();
-
-            if (viewModel != null) {
-                viewModel.updateExecutionState(AppExecutionState.RECORDING);
-            }
-
-            currentState = AudioState.RECORDING;
-            if (statusTextView != null) {
-                statusTextView.setText(R.string.audio_dialog_recording);
-            }
-            updatePlayPauseButtonState();
-
-            startTimeMs = System.currentTimeMillis();
-            timerHandler.post(timerRunnable);
-            updateRecordButtonState();
-            return true;
-        } catch (Exception e) {
-            Logger.e(TAG, "Failed to start MediaRecorder", e);
-            if (recorder != null) {
-                try {
-                    recorder.release();
-                } catch (Exception ignored) {
-                }
-                recorder = null;
-            }
-            currentState = AudioState.PAUSED;
-            if (statusTextView != null) {
-                statusTextView.setText(R.string.audio_dialog_paused);
-            }
-            updatePlayPauseButtonState();
-            updateRecordButtonState();
-            if (viewModel != null && viewModel.getExecutionState() == AppExecutionState.RECORDING) {
-                viewModel.updateExecutionState(AppExecutionState.IDLE);
-            }
-            if (tempRecordedSegment != null && tempRecordedSegment.exists()) {
-                if (!tempRecordedSegment.delete()) {
-                    Logger.w(TAG, "Failed to delete temp recording segment after start failure");
-                }
-            }
-            return false;
-        }
-    }
-
-    private void abortRecording() {
-        timerHandler.removeCallbacksAndMessages(null);
-        if (recorder != null) {
-            try {
-                if (currentState == AudioState.RECORDING) {
-                    recorder.stop();
-                }
-            } catch (Exception e) {
-                Logger.e(TAG, "Failed to stop MediaRecorder during abort", e);
-            } finally {
-                try {
-                    recorder.release();
-                } catch (Exception e) {
-                    Logger.e(TAG, "Failed to release MediaRecorder during abort", e);
-                }
-                recorder = null;
-            }
-        }
+    private void stopRecording(boolean preparePlayerForPreview) {
+        timerHandler.removeCallbacks(timerRunnable);
+        wavRecorder.stop();
         currentState = AudioState.PAUSED;
+        if (viewModel != null && viewModel.getExecutionState() == AppExecutionState.RECORDING) {
+            viewModel.finishRecording();
+        }
+        savedPlaybackPosMs = 0;
+        if (!isValidAudioFile(recordedWavFile)) {
+            recordedWavFile = null;
+            if (fileNameTextView != null) {
+                fileNameTextView.setText(R.string.action_record_audio);
+            }
+            updateTimerText(0);
+        } else if (preparePlayerForPreview && isAdded() && getContext() != null && recordedWavFile != null) {
+            prepareMediaPlayer(recordedWavFile);
+            if (player == null) {
+                updateTimerText(PcmWavRecorder.getWavDurationMs(recordedWavFile));
+            }
+        }
         if (statusTextView != null) {
             statusTextView.setText(R.string.audio_dialog_paused);
         }
-        updatePlayPauseButtonState();
-        updateRecordButtonState();
-        if (tempRecordedSegment != null && tempRecordedSegment.exists()) {
-            if (!tempRecordedSegment.delete()) {
-                Logger.w(TAG, "Failed to delete temp segment file during abort");
-            }
-            tempRecordedSegment = null;
-        }
-        if (viewModel != null && viewModel.getExecutionState() == AppExecutionState.RECORDING) {
-            viewModel.updateExecutionState(AppExecutionState.IDLE);
-        }
-    }
-
-    private void stopRecording() {
-        timerHandler.removeCallbacksAndMessages(null);
-        if (recorder != null) {
-            boolean stopSuccess = false;
-            try {
-                if (currentState == AudioState.RECORDING) {
-                    recorder.stop();
-                    stopSuccess = true;
-                }
-            } catch (Exception e) {
-                Logger.e(TAG, "Failed to stop MediaRecorder", e);
-            } finally {
-                try {
-                    recorder.release();
-                } catch (Exception e) {
-                    Logger.e(TAG, "Failed to release MediaRecorder", e);
-                }
-                recorder = null;
-            }
-
-            if (stopSuccess && tempRecordedSegment != null && tempRecordedSegment.exists() && tempRecordedSegment.length() > 0) {
-                final File segmentToStitch = tempRecordedSegment;
-                final File sourceFile = newlyRecordedFile != null && newlyRecordedFile.exists() ? newlyRecordedFile : activeFile;
-                final long offsetMs = recordStartOffsetMs;
-                final File cacheDir = getContext() != null ? requireContext().getCacheDir() : segmentToStitch.getParentFile();
-
-                if (viewModel != null) {
-                    viewModel.updateExecutionState(AppExecutionState.STITCHING);
-                }
-                setControlsEnabled(false);
-                if (statusTextView != null) {
-                    statusTextView.setText(R.string.converting_shared_file);
-                }
-
-                try {
-                    if (viewModel != null) {
-                        viewModel.stitchAudio(sourceFile, offsetMs, segmentToStitch, cacheDir);
-                    }
-                } catch (Exception e) {
-                    Logger.e(TAG, "Failed to dispatch stitching task", e);
-                    pendingTranscribe = false;
-                    currentState = AudioState.PAUSED;
-                    if (viewModel != null && viewModel.getExecutionState() == AppExecutionState.STITCHING) {
-                        viewModel.updateExecutionState(AppExecutionState.IDLE);
-                    }
-                    if (isAdded()) {
-                        if (statusTextView != null) {
-                            statusTextView.setText(R.string.audio_dialog_paused);
-                        }
-                        setControlsEnabled(true);
-                        updatePlayPauseButtonState();
-                        updateRecordButtonState();
-                    }
-                }
-                return;
-            } else if (tempRecordedSegment != null && tempRecordedSegment.exists()) {
-                if (!tempRecordedSegment.delete()) {
-                    Logger.w(TAG, "Failed to delete corrupted temp segment after MediaRecorder stop failure");
-                }
-                tempRecordedSegment = null;
-            }
-        }
-        if (viewModel != null && viewModel.getExecutionState() == AppExecutionState.RECORDING) {
-            viewModel.updateExecutionState(AppExecutionState.IDLE);
-        }
-        currentState = AudioState.PAUSED;
-        if (statusTextView != null) {
-            statusTextView.setText(R.string.audio_dialog_paused);
-        }
-        setControlsEnabled(true);
-        updatePlayPauseButtonState();
-        updateRecordButtonState();
+        updateUiControlsState();
     }
 
     private void stopAllMedia() {
         timerHandler.removeCallbacksAndMessages(null);
-        if (currentState == AudioState.RECORDING) {
-            stopRecording();
+        if (currentState == AudioState.RECORDING || wavRecorder.isRecording()) {
+            stopRecording(false);
         }
         if (player != null) {
+            captureCurrentPlaybackPosition();
             try {
                 if (player.isPlaying()) {
                     player.stop();
@@ -951,30 +904,58 @@ public class AudioRecordDialogFragment extends DialogFragment {
             releaseMediaPlayer();
         }
         currentState = AudioState.PAUSED;
-        updatePlayPauseButtonState();
+        if (statusTextView != null) {
+            statusTextView.setText(R.string.audio_dialog_paused);
+        }
+        updateUiControlsState();
+    }
+
+    private void cleanupOnCancelOrDismiss() {
+        timerHandler.removeCallbacksAndMessages(null);
+        if (currentState == AudioState.RECORDING || wavRecorder.isRecording()) {
+            wavRecorder.stop();
+            currentState = AudioState.PAUSED;
+        }
+        releaseMediaPlayer();
+        if (!isReadOnlyPlayback() && recordedWavFile != null) {
+            File fileToDelete = recordedWavFile;
+            recordedWavFile = null;
+            savedPlaybackPosMs = 0;
+            deleteFileIfNotTranscribingAsync(fileToDelete);
+        }
+        if (viewModel != null) {
+            viewModel.finishRecording();
+        }
     }
 
     @Override
     public void onDismiss(@NonNull DialogInterface dialog) {
         super.onDismiss(dialog);
         if (getActivity() != null && !getActivity().isChangingConfigurations()) {
-            pendingTranscribe = false;
-            if (isStitching()) {
-                if (isNewlyRecorded && newlyRecordedFile != null && newlyRecordedFile.exists()) {
-                    final File fileToDelete = newlyRecordedFile;
-                    newlyRecordedFile = null;
-                    if (viewModel != null) {
-                        viewModel.deleteFileAsync(fileToDelete);
-                    }
-                }
-            }
-            if (viewModel != null && (viewModel.getExecutionState() == AppExecutionState.RECORDING || viewModel.getExecutionState() == AppExecutionState.STITCHING)) {
-                viewModel.updateExecutionState(AppExecutionState.IDLE);
-            }
+            cleanupOnCancelOrDismiss();
+        }
+    }
+
+    private void handlePlaybackError(@NonNull String logMessage, @Nullable Throwable error) {
+        if (error != null) {
+            Logger.e(TAG, logMessage, error);
+        } else {
+            Logger.e(TAG, logMessage);
+        }
+        timerHandler.removeCallbacks(timerRunnable);
+        releaseMediaPlayer();
+        currentState = AudioState.PAUSED;
+        if (statusTextView != null) {
+            statusTextView.setText(R.string.audio_dialog_paused);
+        }
+        updateUiControlsState();
+        if (viewModel != null && isAdded()) {
+            viewModel.showUserMessage(getString(R.string.error_failed_to_read_audio));
         }
     }
 
     private void releaseMediaPlayer() {
+        isSeekPending = false;
         if (player != null) {
             try {
                 player.release();
@@ -1000,7 +981,14 @@ public class AudioRecordDialogFragment extends DialogFragment {
 
         if (timerTextView != null) {
             if (durationMs > 0) {
-                timerTextView.setText(String.format(Locale.getDefault(), "%02d:%02d / %02d:%02d", curMin, curSec, durMin, durSec));
+                timerTextView.setText(String.format(
+                        Locale.getDefault(),
+                        "%02d:%02d / %02d:%02d",
+                        curMin,
+                        curSec,
+                        durMin,
+                        durSec
+                ));
             } else {
                 timerTextView.setText(String.format(Locale.getDefault(), "%02d:%02d", curMin, curSec));
             }
@@ -1009,17 +997,16 @@ public class AudioRecordDialogFragment extends DialogFragment {
 
     @Override
     public void onSaveInstanceState(@NonNull Bundle outState) {
-        if (currentState == AudioState.RECORDING) {
-            stopRecording();
+        if (currentState == AudioState.RECORDING || wavRecorder.isRecording()) {
+            stopRecording(false);
+        } else if (player != null) {
+            captureCurrentPlaybackPosition();
         }
         super.onSaveInstanceState(outState);
-        File fileToSave = newlyRecordedFile != null ? newlyRecordedFile : tempRecordedSegment;
-        if (fileToSave != null) {
-            outState.putString(KEY_NEWLY_RECORDED_PATH, fileToSave.getAbsolutePath());
+        if (!isReadOnlyPlayback() && recordedWavFile != null) {
+            outState.putString(KEY_RECORDED_WAV_PATH, recordedWavFile.getAbsolutePath());
         }
-        outState.putBoolean(KEY_IS_NEWLY_RECORDED, isNewlyRecorded || fileToSave != null);
-        outState.putLong(KEY_RECORD_START_OFFSET_MS, recordStartOffsetMs);
-        outState.putBoolean(KEY_PENDING_TRANSCRIBE, pendingTranscribe);
+        outState.putInt(KEY_SAVED_PLAYBACK_POS_MS, savedPlaybackPosMs);
     }
 
     @Override
@@ -1031,6 +1018,10 @@ public class AudioRecordDialogFragment extends DialogFragment {
     @Override
     public void onDestroy() {
         super.onDestroy();
-        stopAllMedia();
+        if (getActivity() == null || !getActivity().isChangingConfigurations()) {
+            cleanupOnCancelOrDismiss();
+        } else {
+            stopAllMedia();
+        }
     }
 }
