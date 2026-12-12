@@ -17,8 +17,8 @@ import androidx.lifecycle.ViewModelProvider;
 
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
-import il.co.bensavit.beep.MainViewModel;
 import il.co.bensavit.beep.R;
+import il.co.bensavit.beep.SettingsViewModel;
 import il.co.bensavit.beep.utils.Logger;
 
 /**
@@ -34,12 +34,12 @@ import il.co.bensavit.beep.utils.Logger;
  */
 public class GeminiConfigDialogFragment extends DialogFragment {
 
-    private MainViewModel viewModel;
+    private SettingsViewModel viewModel;
 
     @NonNull
     @Override
     public Dialog onCreateDialog(@Nullable Bundle savedInstanceState) {
-        viewModel = new ViewModelProvider(requireActivity()).get(MainViewModel.class);
+        viewModel = new ViewModelProvider(requireActivity()).get(SettingsViewModel.class);
         String currentKey = viewModel.getGeminiApiKey();
 
         View view = getLayoutInflater().inflate(R.layout.dialog_gemini_config, null);

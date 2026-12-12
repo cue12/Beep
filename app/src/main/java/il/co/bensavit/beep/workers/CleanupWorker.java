@@ -8,6 +8,7 @@ import androidx.work.WorkerParameters;
 
 import java.io.File;
 
+import il.co.bensavit.beep.data.SharedHistoryStorage;
 import il.co.bensavit.beep.utils.Logger;
 import il.co.bensavit.beep.utils.StorageUtils;
 
@@ -42,7 +43,7 @@ public class CleanupWorker extends Worker {
                 if (files != null) {
                     long now = System.currentTimeMillis();
                     for (File file : files) {
-                        if ("jfk.wav".equals(file.getName())) continue; // Preserve sample
+                        if (SharedHistoryStorage.SAMPLE_FILE_NAME.equals(file.getName())) continue; // Preserve sample
 
                         if (now - file.lastModified() > MAX_AGE_MS) {
                             if (file.delete()) {

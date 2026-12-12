@@ -15,6 +15,7 @@ import java.util.concurrent.TimeUnit;
 import il.co.bensavit.beep.TranscriptionTaskViewModel;
 import il.co.bensavit.beep.data.ModelRepository;
 import il.co.bensavit.beep.data.SettingsManager;
+import il.co.bensavit.beep.data.SharedHistoryStorage;
 import il.co.bensavit.beep.services.GeminiService;
 import il.co.bensavit.beep.services.WhisperService;
 import android.os.Process;
@@ -45,6 +46,7 @@ public class App extends Application {
   private SettingsManager settingsManager;
   private ModelRepository modelRepository;
   private ExecutorService executorService;
+  private SharedHistoryStorage sharedHistoryStorage;
 
   @Override
   public void onCreate() {
@@ -57,6 +59,9 @@ public class App extends Application {
     settingsManager = new SettingsManager(this);
     modelRepository = new ModelRepository(this);
     executorService = Executors.newFixedThreadPool(Math.max(2, Runtime.getRuntime().availableProcessors()));
+    sharedHistoryStorage = new SharedHistoryStorage(this, executorService);
+    sharedHistoryStorage.ensureSampleFileAsync();
+    sharedHistoryStorage.pruneOldHistoryFilesAsync();
 
     String apiKey = settingsManager.getGeminiApiKey();
     if (apiKey != null && !apiKey.trim().isEmpty()) {
@@ -90,6 +95,10 @@ public class App extends Application {
 
   public ExecutorService getExecutorService() {
     return executorService;
+  }
+
+  public SharedHistoryStorage getSharedHistoryStorage() {
+    return sharedHistoryStorage;
   }
 
   private void setupUncaughtExceptionHandler() {

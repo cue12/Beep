@@ -13,6 +13,7 @@ import java.util.List;
 
 import il.co.bensavit.beep.MainViewModel;
 import il.co.bensavit.beep.R;
+import il.co.bensavit.beep.SettingsViewModel;
 import il.co.bensavit.beep.data.ModelRepository;
 import il.co.bensavit.beep.ui.dialogs.GeminiConfigDialogFragment;
 import il.co.bensavit.beep.utils.ModelUtils;
@@ -46,7 +47,13 @@ public final class ModelPickerAndDownloader {
         void onError(String message);
     }
 
-    public static void show(AppCompatActivity activity, MainViewModel viewModel, View anchorView, OnModelLoadingListener listener) {
+    public static void show(
+            AppCompatActivity activity,
+            MainViewModel viewModel,
+            SettingsViewModel settingsViewModel,
+            View anchorView,
+            OnModelLoadingListener listener
+    ) {
         List<String> downloadedModels = getDownloadedModels(activity);
 
         ModelDownloadListAdapter adapter = new ModelDownloadListAdapter(
@@ -56,7 +63,7 @@ public final class ModelPickerAndDownloader {
                 .setTitle(R.string.dialog_download_model_title)
                 .setAdapter(adapter, (dialog, which) -> {
                     String selection = adapter.getItem(which);
-                    handleModelSelection(activity, viewModel, selection, listener);
+                    handleModelSelection(activity, viewModel, settingsViewModel, selection, listener);
                 })
                 .setNeutralButton(R.string.action_configure_gemini, (dialog, which) -> showGeminiConfig(activity))
                 .setNegativeButton(R.string.button_cancel, null)
@@ -72,17 +79,21 @@ public final class ModelPickerAndDownloader {
         return localFiles != null ? new ArrayList<>(Arrays.asList(localFiles)) : new ArrayList<>();
     }
 
-    private static void handleModelSelection(AppCompatActivity activity, MainViewModel viewModel,
-                                             String selection, OnModelLoadingListener listener) {
-        String currentLang = viewModel.language.getValue();
+    private static void handleModelSelection(
+            AppCompatActivity activity,
+            MainViewModel viewModel,
+            SettingsViewModel settingsViewModel,
+            String selection,
+            OnModelLoadingListener listener
+    ) {
+        String currentLang = settingsViewModel.getLanguage();
         if (ModelUtils.isLanguageConflicting(activity, selection, currentLang)) {
             String modelDisplayName = ModelUtils.formatModelDisplayName(activity, selection);
             String errorMessage = activity.getString(R.string.error_language_model_conflict, modelDisplayName);
             viewModel.showUserMessage(errorMessage);
         }
 
-        viewModel.setCurrentModelName(selection);
-        viewModel.setGeminiSelected(false);
+        settingsViewModel.setGeminiSelected(false);
 
         boolean isDownloaded = isModelDownloaded(activity, selection);
 

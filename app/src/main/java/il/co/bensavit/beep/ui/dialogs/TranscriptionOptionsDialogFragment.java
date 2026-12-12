@@ -13,8 +13,8 @@ import androidx.lifecycle.ViewModelProvider;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.switchmaterial.SwitchMaterial;
 
-import il.co.bensavit.beep.MainViewModel;
 import il.co.bensavit.beep.R;
+import il.co.bensavit.beep.SettingsViewModel;
 import il.co.bensavit.beep.data.SettingsManager;
 
 /**
@@ -38,7 +38,7 @@ public class TranscriptionOptionsDialogFragment extends DialogFragment {
 
     private static final int[] TIMEOUT_OPTIONS = new int[]{5, 10, 15, 30, 60, 0};
 
-    private MainViewModel viewModel;
+    private SettingsViewModel viewModel;
     private SwitchMaterial switchSummary;
     private SwitchMaterial switchVibration;
     private SwitchMaterial switchAutoCopy;
@@ -49,7 +49,7 @@ public class TranscriptionOptionsDialogFragment extends DialogFragment {
     @NonNull
     @Override
     public Dialog onCreateDialog(@Nullable Bundle savedInstanceState) {
-        viewModel = new ViewModelProvider(requireActivity()).get(MainViewModel.class);
+        viewModel = new ViewModelProvider(requireActivity()).get(SettingsViewModel.class);
 
         View view = getLayoutInflater().inflate(R.layout.dialog_transcription_options, null);
         switchVibration = view.findViewById(R.id.switch_vibration);

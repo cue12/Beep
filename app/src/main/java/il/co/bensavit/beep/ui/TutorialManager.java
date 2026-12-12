@@ -22,8 +22,8 @@ import com.google.android.material.color.MaterialColors;
 
 import java.util.List;
 
-import il.co.bensavit.beep.MainViewModel;
 import il.co.bensavit.beep.R;
+import il.co.bensavit.beep.SettingsViewModel;
 import il.co.bensavit.beep.databinding.ActivityMainBinding;
 import uk.co.samuelwall.materialtaptargetprompt.MaterialTapTargetPrompt;
 import uk.co.samuelwall.materialtaptargetprompt.MaterialTapTargetSequence;
@@ -51,7 +51,7 @@ public class TutorialManager {
     public static MaterialTapTargetSequence showTutorialPrompt(
             Activity activity,
             ActivityMainBinding binding,
-            MainViewModel viewModel,
+            SettingsViewModel viewModel,
             Runnable showTutorialRunnable,
             TutorialListener listener
     ) {

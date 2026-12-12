@@ -19,8 +19,8 @@ import java.util.List;
 import java.util.Objects;
 import java.util.regex.Pattern;
 
-import il.co.bensavit.beep.MainViewModel;
 import il.co.bensavit.beep.R;
+import il.co.bensavit.beep.SettingsViewModel;
 
 /**
  * Modal DialogFragment allowing selection of available Google Gemini cloud models.
@@ -47,7 +47,7 @@ public class ChooseGeminiModelDialogFragment extends DialogFragment {
         return fragment;
     }
 
-    private MainViewModel viewModel;
+    private SettingsViewModel viewModel;
     private ArrayAdapter<String> adapter;
     private final List<String> modelList = new ArrayList<>();
     private String selectedModel;
@@ -55,7 +55,7 @@ public class ChooseGeminiModelDialogFragment extends DialogFragment {
     @NonNull
     @Override
     public Dialog onCreateDialog(@Nullable Bundle savedInstanceState) {
-        viewModel = new ViewModelProvider(requireActivity()).get(MainViewModel.class);
+        viewModel = new ViewModelProvider(requireActivity()).get(SettingsViewModel.class);
         String currentModel = viewModel.getGeminiModelName();
         selectedModel = (savedInstanceState != null) 
                 ? savedInstanceState.getString(KEY_SELECTED_MODEL, currentModel) 

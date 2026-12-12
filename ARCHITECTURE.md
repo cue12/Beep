@@ -27,7 +27,7 @@ graph TD
         APP[App Application]
     end
 
-    subgraph Layer 1: Presentation & UI Layer
+    subgraph Layer 1: Presentation and UI Layer
         MA[MainActivity]
         MVM[MainViewModel]
         TTVM[TranscriptionTaskViewModel]

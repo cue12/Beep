@@ -1,0 +1,187 @@
+package il.co.bensavit.beep;
+
+import android.app.Application;
+
+import androidx.annotation.Keep;
+import androidx.annotation.NonNull;
+import androidx.lifecycle.AndroidViewModel;
+import androidx.lifecycle.LiveData;
+import androidx.lifecycle.MutableLiveData;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Consumer;
+
+import il.co.bensavit.beep.app.App;
+import il.co.bensavit.beep.data.SettingsManager;
+import il.co.bensavit.beep.services.GeminiService;
+import il.co.bensavit.beep.utils.Logger;
+
+/**
+ * Activity-scoped ViewModel responsible for user preferences, onboarding tutorial state,
+ * and Google Gemini API configuration / remote model discovery.
+ *
+ * <p>Consumes and mutates persistent settings via the reactive {@link SettingsManager} SSOT
+ * so all screens and ViewModels remain automatically synchronized without duplicate state.</p>
+ *
+ * <p><b>Architecture Metadata:</b></p>
+ * <ul>
+ *   <li><b>Threading Model:</b> Main Thread (UI Thread / State Owner) - Dispatches Gemini API requests asynchronously</li>
+ *   <li><b>Singleton / Scope:</b> ViewModel-Scoped (Activity ViewModel store scope)</li>
+ *   <li><b>Architectural Role:</b> Presentation ViewModel / Settings &amp; Gemini Configuration State Holder</li>
+ *   <li><b>Statefulness:</b> Stateful (Holds transient Gemini model fetch state and exposes SettingsManager LiveData)</li>
+ * </ul>
+ */
+@Keep
+public class SettingsViewModel extends AndroidViewModel {
+
+    private static final String TAG = "SettingsViewModel";
+
+    private final SettingsManager settingsManager;
+
+    public final LiveData<Boolean> isGeminiSelected;
+    public final LiveData<String> currentModelName;
+    public final LiveData<String> geminiModelName;
+    public final LiveData<String> language;
+    public final LiveData<Boolean> isSortTasksNewestFirst;
+    public final LiveData<Boolean> isGeminiSummaryEnabled;
+    public final LiveData<Boolean> isVibrationEnabledLiveData;
+    public final LiveData<Boolean> isAutoCopyEnabledLiveData;
+    public final LiveData<Integer> transcriptionTimeoutMinutes;
+
+    private final MutableLiveData<List<String>> _geminiModels = new MutableLiveData<>(new ArrayList<>());
+    public final LiveData<List<String>> geminiModels = _geminiModels;
+
+    private final MutableLiveData<Boolean> _isFetchingGeminiModels = new MutableLiveData<>(false);
+    public final LiveData<Boolean> isFetchingGeminiModels = _isFetchingGeminiModels;
+
+    public SettingsViewModel(@NonNull Application application) {
+        super(application);
+        App app = (App) application;
+        this.settingsManager = app.getSettingsManager();
+
+        this.isGeminiSelected = settingsManager.isGeminiSelectedLiveData;
+        this.currentModelName = settingsManager.modelNameLiveData;
+        this.geminiModelName = settingsManager.geminiModelNameLiveData;
+        this.language = settingsManager.languageLiveData;
+        this.isSortTasksNewestFirst = settingsManager.isSortTasksNewestFirstLiveData;
+        this.isGeminiSummaryEnabled = settingsManager.isGeminiSummaryEnabledLiveData;
+        this.isVibrationEnabledLiveData = settingsManager.isVibrationEnabledLiveData;
+        this.isAutoCopyEnabledLiveData = settingsManager.isAutoCopyEnabledLiveData;
+        this.transcriptionTimeoutMinutes = settingsManager.transcriptionTimeoutMinutesLiveData;
+
+        String apiKey = settingsManager.getGeminiApiKey();
+        if (!apiKey.isEmpty()) {
+            fetchGeminiModels();
+        }
+    }
+
+    public boolean isGeminiSelectedValue() {
+        return Boolean.TRUE.equals(isGeminiSelected.getValue());
+    }
+
+    public void setGeminiSelected(boolean selected) {
+        settingsManager.setGeminiSelected(selected);
+    }
+
+    public String getCurrentModelName() {
+        return settingsManager.getModelName();
+    }
+
+    public void setCurrentModelName(String modelName) {
+        settingsManager.setModelName(modelName);
+    }
+
+    public String getGeminiApiKey() {
+        return settingsManager.getGeminiApiKey();
+    }
+
+    public void setGeminiApiKey(String key) {
+        settingsManager.setGeminiApiKey(key);
+        if (key != null && !key.isEmpty()) {
+            fetchGeminiModels();
+        }
+    }
+
+    public void fetchGeminiModels() {
+        String apiKey = getGeminiApiKey();
+        if (apiKey.isEmpty()) return;
+
+        _isFetchingGeminiModels.setValue(true);
+        GeminiService.INSTANCE.fetchGeminiModels(apiKey, models -> {
+            _geminiModels.postValue(models);
+            _isFetchingGeminiModels.postValue(false);
+        }, error -> {
+            Logger.e(TAG, "Failed to fetch Gemini models: " + error);
+            _isFetchingGeminiModels.postValue(false);
+        });
+    }
+
+    public String getGeminiModelName() {
+        return settingsManager.getGeminiModelName();
+    }
+
+    public void setGeminiModel(String model) {
+        settingsManager.setGeminiModelName(model);
+    }
+
+    public void testGeminiApiKey(String apiKey, Consumer<String> onSuccess, Consumer<String> onError) {
+        GeminiService.INSTANCE.testApiKey(getApplication(), apiKey, onSuccess, onError);
+    }
+
+    public boolean isTutorialShown() {
+        return settingsManager.isTutorialShown();
+    }
+
+    public void setTutorialShown(boolean shown) {
+        settingsManager.setTutorialShown(shown);
+    }
+
+    public String getLanguage() {
+        return settingsManager.getLanguage();
+    }
+
+    public void setLanguage(String languageCode) {
+        settingsManager.setLanguage(languageCode);
+    }
+
+    public boolean isSortTasksNewestFirst() {
+        return !Boolean.FALSE.equals(isSortTasksNewestFirst.getValue());
+    }
+
+    public void setSortTasksNewestFirst(boolean newestFirst) {
+        settingsManager.setSortTasksNewestFirst(newestFirst);
+    }
+
+    public boolean isGeminiSummaryEnabled() {
+        return settingsManager.isGeminiSummaryEnabled();
+    }
+
+    public void setGeminiSummaryEnabled(boolean enabled) {
+        settingsManager.setGeminiSummaryEnabled(enabled);
+    }
+
+    public boolean isVibrationEnabled() {
+        return settingsManager.isVibrationEnabled();
+    }
+
+    public void setVibrationEnabled(boolean enabled) {
+        settingsManager.setVibrationEnabled(enabled);
+    }
+
+    public boolean isAutoCopyEnabled() {
+        return settingsManager.isAutoCopyEnabled();
+    }
+
+    public void setAutoCopyEnabled(boolean enabled) {
+        settingsManager.setAutoCopyEnabled(enabled);
+    }
+
+    public int getTranscriptionTimeoutMinutes() {
+        return settingsManager.getTranscriptionTimeoutMinutes();
+    }
+
+    public void setTranscriptionTimeoutMinutes(int minutes) {
+        settingsManager.setTranscriptionTimeoutMinutes(minutes);
+    }
+}

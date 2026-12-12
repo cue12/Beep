@@ -2,8 +2,12 @@ package il.co.bensavit.beep.data;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.Looper;
 import android.util.Log;
 
+import androidx.annotation.NonNull;
+import androidx.lifecycle.LiveData;
+import androidx.lifecycle.MutableLiveData;
 import androidx.security.crypto.EncryptedSharedPreferences;
 import androidx.security.crypto.MasterKey;
 
@@ -12,14 +16,14 @@ import androidx.security.crypto.MasterKey;
  * All preference mutations and persistent user configurations (e.g., selected model,
  * Gemini API key, summary toggles, sorting preferences) MUST be managed through this class.
  * Presentation layers (ViewModels/Activities) should consume preference data via this SSOT
- * rather than maintaining duplicate local mutable fields.
+ * (including its reactive {@link LiveData} streams) rather than maintaining duplicate local mutable fields.
  *
  * <p><b>Architecture Metadata:</b></p>
  * <ul>
  *   <li><b>Threading Model:</b> Multiple Threads / Thread-Safe - EncryptedSharedPreferences backed by thread-safe Android storage</li>
- *   <li><b>Singleton / Scope:</b> Application-Scoped (Instantiated via `App.getInstance().getSettingsManager()`)</li>
- *   <li><b>Architectural Role:</b> Data Layer / Encrypted User Preferences (SSOT)</li>
- *   <li><b>Statefulness:</b> Stateful (Wraps SharedPreferences and EncryptedSharedPreferences)</li>
+ *   <li><b>Singleton / Scope:</b> Application-Scoped (Instantiated via {@code App.getInstance().getSettingsManager()})</li>
+ *   <li><b>Architectural Role:</b> Data Layer / Reactive Encrypted User Preferences (SSOT)</li>
+ *   <li><b>Statefulness:</b> Stateful (Wraps SharedPreferences, EncryptedSharedPreferences, and LiveData mirrors)</li>
  * </ul>
  */
 public class SettingsManager {
@@ -44,10 +48,73 @@ public class SettingsManager {
     private final SharedPreferences prefs;
     private SharedPreferences securePrefs;
 
+    private final MutableLiveData<Boolean> _isGeminiSelected;
+    public final LiveData<Boolean> isGeminiSelectedLiveData;
+
+    private final MutableLiveData<String> _modelName;
+    public final LiveData<String> modelNameLiveData;
+
+    private final MutableLiveData<String> _geminiModelName;
+    public final LiveData<String> geminiModelNameLiveData;
+
+    private final MutableLiveData<String> _language;
+    public final LiveData<String> languageLiveData;
+
+    private final MutableLiveData<Boolean> _isSortTasksNewestFirst;
+    public final LiveData<Boolean> isSortTasksNewestFirstLiveData;
+
+    private final MutableLiveData<Boolean> _isGeminiSummaryEnabled;
+    public final LiveData<Boolean> isGeminiSummaryEnabledLiveData;
+
+    private final MutableLiveData<Boolean> _isVibrationEnabled;
+    public final LiveData<Boolean> isVibrationEnabledLiveData;
+
+    private final MutableLiveData<Boolean> _isAutoCopyEnabled;
+    public final LiveData<Boolean> isAutoCopyEnabledLiveData;
+
+    private final MutableLiveData<Integer> _transcriptionTimeoutMinutes;
+    public final LiveData<Integer> transcriptionTimeoutMinutesLiveData;
+
     public SettingsManager(Context context) {
         this.appContext = context.getApplicationContext();
         this.prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         migrateLegacyPreferences();
+
+        this._isGeminiSelected = new MutableLiveData<>(isGeminiSelected());
+        this.isGeminiSelectedLiveData = this._isGeminiSelected;
+
+        this._modelName = new MutableLiveData<>(getModelName());
+        this.modelNameLiveData = this._modelName;
+
+        this._geminiModelName = new MutableLiveData<>(getGeminiModelName());
+        this.geminiModelNameLiveData = this._geminiModelName;
+
+        this._language = new MutableLiveData<>(getLanguage());
+        this.languageLiveData = this._language;
+
+        this._isSortTasksNewestFirst = new MutableLiveData<>(isSortTasksNewestFirst());
+        this.isSortTasksNewestFirstLiveData = this._isSortTasksNewestFirst;
+
+        this._isGeminiSummaryEnabled = new MutableLiveData<>(isGeminiSummaryEnabled());
+        this.isGeminiSummaryEnabledLiveData = this._isGeminiSummaryEnabled;
+
+        this._isVibrationEnabled = new MutableLiveData<>(isVibrationEnabled());
+        this.isVibrationEnabledLiveData = this._isVibrationEnabled;
+
+        this._isAutoCopyEnabled = new MutableLiveData<>(isAutoCopyEnabled());
+        this.isAutoCopyEnabledLiveData = this._isAutoCopyEnabled;
+
+        this._transcriptionTimeoutMinutes = new MutableLiveData<>(getTranscriptionTimeoutMinutes());
+        this.transcriptionTimeoutMinutesLiveData = this._transcriptionTimeoutMinutes;
+    }
+
+    private <T> void publish(@NonNull MutableLiveData<T> liveData, T value) {
+        Looper mainLooper = Looper.getMainLooper();
+        if (mainLooper != null && Looper.myLooper() == mainLooper) {
+            liveData.setValue(value);
+        } else {
+            liveData.postValue(value);
+        }
     }
 
     private void migrateLegacyPreferences() {
@@ -89,6 +156,7 @@ public class SettingsManager {
 
     public void setGeminiSelected(boolean selected) {
         prefs.edit().putBoolean(KEY_IS_GEMINI, selected).apply();
+        publish(_isGeminiSelected, selected);
     }
 
     public String getModelName() {
@@ -97,6 +165,7 @@ public class SettingsManager {
 
     public void setModelName(String modelName) {
         prefs.edit().putString(KEY_MODEL_NAME, modelName).apply();
+        publish(_modelName, modelName);
     }
 
     public String getGeminiModelName() {
@@ -105,6 +174,7 @@ public class SettingsManager {
 
     public void setGeminiModelName(String modelName) {
         prefs.edit().putString(KEY_GEMINI_MODEL_NAME, modelName).apply();
+        publish(_geminiModelName, modelName);
     }
 
     public String getGeminiApiKey() {
@@ -150,6 +220,7 @@ public class SettingsManager {
 
     public void setLanguage(String language) {
         prefs.edit().putString(KEY_LANGUAGE, language).apply();
+        publish(_language, language);
     }
 
     public boolean isSortTasksNewestFirst() {
@@ -158,6 +229,7 @@ public class SettingsManager {
 
     public void setSortTasksNewestFirst(boolean newestFirst) {
         prefs.edit().putBoolean(KEY_SORT_TASKS_NEWEST_FIRST, newestFirst).apply();
+        publish(_isSortTasksNewestFirst, newestFirst);
     }
 
     public boolean isGeminiSummaryEnabled() {
@@ -166,6 +238,7 @@ public class SettingsManager {
 
     public void setGeminiSummaryEnabled(boolean enabled) {
         prefs.edit().putBoolean(KEY_GEMINI_SUMMARY_ENABLED, enabled).apply();
+        publish(_isGeminiSummaryEnabled, enabled);
     }
 
     public boolean isVibrationEnabled() {
@@ -174,6 +247,7 @@ public class SettingsManager {
 
     public void setVibrationEnabled(boolean enabled) {
         prefs.edit().putBoolean(KEY_VIBRATION_ENABLED, enabled).apply();
+        publish(_isVibrationEnabled, enabled);
     }
 
     public boolean isAutoCopyEnabled() {
@@ -182,6 +256,7 @@ public class SettingsManager {
 
     public void setAutoCopyEnabled(boolean enabled) {
         prefs.edit().putBoolean(KEY_AUTO_COPY_ENABLED, enabled).apply();
+        publish(_isAutoCopyEnabled, enabled);
     }
 
     public int getTranscriptionTimeoutMinutes() {
@@ -190,5 +265,6 @@ public class SettingsManager {
 
     public void setTranscriptionTimeoutMinutes(int minutes) {
         prefs.edit().putInt(KEY_TRANSCRIPTION_TIMEOUT_MINUTES, minutes).apply();
+        publish(_transcriptionTimeoutMinutes, minutes);
     }
 }

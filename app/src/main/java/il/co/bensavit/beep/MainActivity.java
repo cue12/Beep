@@ -8,6 +8,7 @@ import android.view.GestureDetector;
 import android.view.MenuItem;
 import android.view.MotionEvent;
 import android.view.View;
+import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -75,6 +76,7 @@ public class MainActivity extends AppCompatActivity {
 
     private ActivityMainBinding binding;
     private MainViewModel viewModel;
+    private SettingsViewModel settingsViewModel;
     private InAppUpdateManager inAppUpdateManager;
     private TranscriptionTaskAdapter taskAdapter;
     private Snackbar activeSnackbar;
@@ -104,12 +106,13 @@ public class MainActivity extends AppCompatActivity {
         setContentView(binding.getRoot());
 
         viewModel = new ViewModelProvider(this).get(MainViewModel.class);
+        settingsViewModel = new ViewModelProvider(this).get(SettingsViewModel.class);
 
         inAppUpdateManager = new InAppUpdateManager(this, updateActivityResultLauncher);
         inAppUpdateManager.checkForUpdates(false);
 
         setupRecyclerView();
-        cardShimmer = ShimmerDrawable.attachTo(binding.outputCard, BackgroundAnimator.getModeAccentColor(viewModel.isGeminiSelected.getValue()));
+        cardShimmer = ShimmerDrawable.attachTo(binding.outputCard, BackgroundAnimator.getModeAccentColor(settingsViewModel.isGeminiSelectedValue()));
         setupObservers();
         setupFragmentResultListeners();
 
@@ -143,7 +146,7 @@ public class MainActivity extends AppCompatActivity {
                 startActivity(intent);
                 return true;
             } else if (item.getItemId() == R.id.action_start_tutorial) {
-                viewModel.setTutorialShown(false);
+                settingsViewModel.setTutorialShown(false);
                 showTutorialPrompt();
                 return true;
             }
@@ -151,8 +154,8 @@ public class MainActivity extends AppCompatActivity {
         });
 
         binding.toolbar.setOnClickListener(v -> {
-            if (Boolean.TRUE.equals(viewModel.isGeminiSelected.getValue())) {
-                if (viewModel.getGeminiApiKey().trim().isEmpty()) {
+            if (settingsViewModel.isGeminiSelectedValue()) {
+                if (settingsViewModel.getGeminiApiKey().trim().isEmpty()) {
                     new GeminiConfigDialogFragment().show(getSupportFragmentManager(), "GeminiConfig");
                 }
             } else {
@@ -167,8 +170,8 @@ public class MainActivity extends AppCompatActivity {
         binding.buttonClear.setOnLongClickListener(this::onClearLongClick);
 
         binding.buttonSortTasks.setOnClickListener(v -> {
-            boolean nextSortOrder = !viewModel.isSortTasksNewestFirst();
-            viewModel.setSortTasksNewestFirst(nextSortOrder);
+            boolean nextSortOrder = !settingsViewModel.isSortTasksNewestFirst();
+            settingsViewModel.setSortTasksNewestFirst(nextSortOrder);
             showSnackbar(getString(nextSortOrder ? R.string.sort_newest_first : R.string.sort_oldest_first));
         });
 
@@ -185,12 +188,12 @@ public class MainActivity extends AppCompatActivity {
         updateToggleAllButtonState();
 
         binding.toolbar.setOnLongClickListener(v -> {
-            viewModel.setTutorialShown(false);
+            settingsViewModel.setTutorialShown(false);
             showSnackbar("Tutorial state reset!");
             showTutorialPrompt();
             return true;
         });
-        updateModeMenuTitle(viewModel.isGeminiSelected.getValue());
+        updateModeMenuTitle(settingsViewModel.isGeminiSelectedValue());
 
         setupToolbarSwipeGestures();
 
@@ -255,12 +258,7 @@ public class MainActivity extends AppCompatActivity {
 
             @Override
             public void onCopyTextRequested(@NonNull String text) {
-                ClipboardManager clipboard = getSystemService(ClipboardManager.class);
-                if (clipboard != null) {
-                    ClipData clip = ClipData.newPlainText("Transcription", text);
-                    clipboard.setPrimaryClip(clip);
-                    showSnackbar(getString(R.string.copied_to_clipboard));
-                }
+                copyTranscriptionToClipboard(text);
             }
         });
 
@@ -333,20 +331,21 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void setMode(boolean isNowGemini) {
-        if (Objects.equals(viewModel.isGeminiSelected.getValue(), isNowGemini)) {
+        if (settingsViewModel.isGeminiSelectedValue() == isNowGemini) {
             return;
         }
 
-        viewModel.setGeminiSelected(isNowGemini);
+        settingsViewModel.setGeminiSelected(isNowGemini);
 
         if (!isNowGemini && !il.co.bensavit.beep.single.LocalWhisper.INSTANCE.isInitialized()) {
-            if (viewModel.currentModelName.getValue() == null || viewModel.currentModelName.getValue().trim().isEmpty()) {
+            String currentModel = settingsViewModel.getCurrentModelName();
+            if (currentModel == null || currentModel.trim().isEmpty()) {
                 onDownloadModelClick(null);
             }
         }
 
         if (isNowGemini) {
-            if (viewModel.getGeminiApiKey().trim().isEmpty()) {
+            if (settingsViewModel.getGeminiApiKey().trim().isEmpty()) {
                 showSnackbar(getString(R.string.gemini_key_required), getString(R.string.action_configure_gemini),
                         v -> new GeminiConfigDialogFragment().show(getSupportFragmentManager(), "GeminiConfig"));
                 new GeminiConfigDialogFragment().show(getSupportFragmentManager(), "GeminiConfig");
@@ -358,7 +357,7 @@ public class MainActivity extends AppCompatActivity {
                 showSnackbar(getString(R.string.model_not_loaded_message), getString(R.string.button_load_model),
                         v -> onDownloadModelClick(null));
             } else {
-                String currentModel = viewModel.currentModelName.getValue();
+                String currentModel = settingsViewModel.getCurrentModelName();
                 if (ModelUtils.isTinyModel(currentModel)) {
                     showSnackbar(getString(R.string.warning_tiny_model_testing_only));
                 } else {
@@ -369,7 +368,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void toggleMode() {
-        boolean currentIsGemini = Boolean.TRUE.equals(viewModel.isGeminiSelected.getValue());
+        boolean currentIsGemini = settingsViewModel.isGeminiSelectedValue();
         setMode(!currentIsGemini);
     }
 
@@ -416,7 +415,7 @@ public class MainActivity extends AppCompatActivity {
                 float diffY = e2.getY() - e1.getY();
                 if (Math.abs(diffX) > Math.abs(diffY)) {
                     if (Math.abs(diffX) > SWIPE_THRESHOLD && Math.abs(velocityX) > SWIPE_VELOCITY_THRESHOLD) {
-                        boolean currentIsGemini = Boolean.TRUE.equals(viewModel.isGeminiSelected.getValue());
+                        boolean currentIsGemini = settingsViewModel.isGeminiSelectedValue();
                         if (diffX < 0 && !currentIsGemini) {
                             setMode(true);
                             return true;
@@ -440,7 +439,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void setupObservers() {
-        viewModel.isGeminiSelected.observe(this, selected -> {
+        settingsViewModel.isGeminiSelected.observe(this, selected -> {
             updateBackgroundAnimatorState();
             if (cardShimmer != null) {
                 cardShimmer.setHighlightColor(BackgroundAnimator.getModeAccentColor(selected));
@@ -449,7 +448,7 @@ public class MainActivity extends AppCompatActivity {
             updateModelSubtitle();
         });
 
-        viewModel.currentModelName.observe(this, this::updateModelSubtitle);
+        settingsViewModel.currentModelName.observe(this, this::updateModelSubtitle);
 
         viewModel.taskUiItems.observe(this, items -> {
             List<TaskCardUiState> safeItems = items != null ? items : Collections.emptyList();
@@ -539,6 +538,13 @@ public class MainActivity extends AppCompatActivity {
             }
         });
 
+        viewModel.autoCopyTextEvent.observe(this, copyText -> {
+            if (copyText != null && !copyText.isEmpty()) {
+                viewModel.consumeAutoCopyTextEvent();
+                copyTranscriptionToClipboard(copyText);
+            }
+        });
+
         viewModel.isProgressVisible.observe(this, isVisible -> {
             if (binding != null) {
                 boolean show = Boolean.TRUE.equals(isVisible);
@@ -556,6 +562,21 @@ public class MainActivity extends AppCompatActivity {
                 }
             }
         });
+    }
+
+    private void copyTranscriptionToClipboard(@NonNull String copyText) {
+        try {
+            ClipboardManager clipboard = getSystemService(ClipboardManager.class);
+            if (clipboard != null) {
+                ClipData clip = ClipData.newPlainText("Transcription", copyText);
+                clipboard.setPrimaryClip(clip);
+                Toast.makeText(this, R.string.copied_to_clipboard, Toast.LENGTH_SHORT).show();
+            }
+        } catch (SecurityException e) {
+            Logger.w(TAG, "Auto-copy suppressed: clipboard access prohibited while app in background (" + e.getMessage() + ")");
+        } catch (Exception e) {
+            Logger.e(TAG, "Auto-copy to clipboard failed", e);
+        }
     }
 
     private void setupFragmentResultListeners() {
@@ -617,7 +638,7 @@ public class MainActivity extends AppCompatActivity {
         MaterialTapTargetSequence sequence = TutorialManager.showTutorialPrompt(
                 this,
                 binding,
-                viewModel,
+                settingsViewModel,
                 showTutorialRunnable,
                 new TutorialManager.TutorialListener() {
                     @Override
@@ -646,7 +667,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void handleSharedUri(android.net.Uri uri) {
-        boolean isGemini = Objects.equals(viewModel.isGeminiSelected.getValue(), true);
+        boolean isGemini = settingsViewModel.isGeminiSelectedValue();
         if (!isGemini && !il.co.bensavit.beep.single.LocalWhisper.INSTANCE.isInitialized()) {
             viewModel.handleSharedUri(uri, FileUtils.getFileName(this, uri), false);
             return;
@@ -708,7 +729,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void onDownloadModelClick(View view, Runnable onModelLoaded) {
-        ModelPickerAndDownloader.show(this, viewModel, view, new ModelPickerAndDownloader.OnModelLoadingListener() {
+        ModelPickerAndDownloader.show(this, viewModel, settingsViewModel, view, new ModelPickerAndDownloader.OnModelLoadingListener() {
             @Override
             public void onLoadingStarted() {
                 if (view != null) view.setEnabled(false);
@@ -731,19 +752,19 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void updateModelSubtitle() {
-        updateModelSubtitle(viewModel.currentModelName.getValue());
+        updateModelSubtitle(settingsViewModel.getCurrentModelName());
     }
 
     private void updateModelSubtitle(String rawModelName) {
         if (binding == null) return;
 
-        boolean isOnline = Boolean.TRUE.equals(viewModel.isGeminiSelected.getValue());
+        boolean isOnline = settingsViewModel.isGeminiSelectedValue();
         boolean isReady;
         String displayName;
 
         if (isOnline) {
             displayName = getString(R.string.mode_online);
-            isReady = !viewModel.getGeminiApiKey().trim().isEmpty();
+            isReady = !settingsViewModel.getGeminiApiKey().trim().isEmpty();
         } else {
             displayName = ModelUtils.formatModelDisplayName(this, rawModelName);
             isReady = il.co.bensavit.beep.single.LocalWhisper.INSTANCE.isInitialized();
@@ -803,8 +824,8 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private boolean isModelMissing() {
-        if (Objects.equals(viewModel.isGeminiSelected.getValue(), true)) {
-            String apiKey = viewModel.getGeminiApiKey();
+        if (settingsViewModel.isGeminiSelectedValue()) {
+            String apiKey = settingsViewModel.getGeminiApiKey();
             if (apiKey.trim().isEmpty()) {
                 showSnackbar(getString(R.string.gemini_key_required), getString(R.string.action_configure_gemini),
                         v -> new GeminiConfigDialogFragment().show(getSupportFragmentManager(), "GeminiConfig"));
@@ -812,10 +833,7 @@ public class MainActivity extends AppCompatActivity {
                 return true;
             }
         } else {
-            String modelName = viewModel.currentModelName.getValue();
-            if (modelName == null || modelName.isEmpty()) {
-                modelName = viewModel.getSettingsManager().getModelName();
-            }
+            String modelName = settingsViewModel.getCurrentModelName();
             boolean modelOnDisk = il.co.bensavit.beep.data.ModelRepository.verifyModel(this, modelName);
             boolean isInitialized = il.co.bensavit.beep.single.LocalWhisper.INSTANCE.isInitialized();
             if (!modelOnDisk && !isInitialized) {
@@ -845,7 +863,7 @@ public class MainActivity extends AppCompatActivity {
             languages[0] = getString(R.string.default_language);
         }
         String[] languageCodes = getResources().getStringArray(R.array.language_codes);
-        String currentCode = viewModel.language.getValue();
+        String currentCode = settingsViewModel.getLanguage();
         if (currentCode == null || currentCode.trim().isEmpty()) {
             currentCode = "auto";
         }
@@ -867,10 +885,10 @@ public class MainActivity extends AppCompatActivity {
                 .setSingleChoiceItems(languages, selectedIndex, (dialog, which) -> {
                     if (which >= 0 && which < languageCodes.length) {
                         String selectedCode = languageCodes[which];
-                        viewModel.setLanguage(selectedCode);
+                        settingsViewModel.setLanguage(selectedCode);
 
-                        String currentModel = viewModel.currentModelName.getValue();
-                        boolean isGemini = Boolean.TRUE.equals(viewModel.isGeminiSelected.getValue());
+                        String currentModel = settingsViewModel.getCurrentModelName();
+                        boolean isGemini = settingsViewModel.isGeminiSelectedValue();
                         if (!isGemini && ModelUtils.isLanguageConflicting(MainActivity.this, currentModel, selectedCode)) {
                             String modelDisplayName = ModelUtils.formatModelDisplayName(MainActivity.this, currentModel);
                             String errorMessage = getString(R.string.error_language_model_conflict, modelDisplayName);
@@ -1035,27 +1053,27 @@ public class MainActivity extends AppCompatActivity {
                 .setTitle(R.string.dialog_resend_title)
                 .setMessage(getString(R.string.dialog_resend_message, item.fileName))
                 .setPositiveButton(R.string.button_resend_current, (dialog, which) -> {
-                    boolean isGemini = Boolean.TRUE.equals(viewModel.isGeminiSelected.getValue());
-                    String currentModel = isGemini ? viewModel.getGeminiModelName() : viewModel.currentModelName.getValue();
+                    boolean isGemini = settingsViewModel.isGeminiSelectedValue();
+                    String currentModel = isGemini ? settingsViewModel.getGeminiModelName() : settingsViewModel.getCurrentModelName();
                     if (!isGemini && isModelMissing()) {
                         return;
                     }
                     viewModel.resendTask(item.taskKey, item.file, currentModel, isGemini);
                 })
                 .setNeutralButton(R.string.button_choose_model, (dialog, which) -> {
-                    boolean isGemini = Boolean.TRUE.equals(viewModel.isGeminiSelected.getValue());
+                    boolean isGemini = settingsViewModel.isGeminiSelectedValue();
                     if (isGemini) {
                         String resendRequestKey = "ChooseGeminiModelResult_resend_" + item.taskKey;
                         getSupportFragmentManager().setFragmentResultListener(resendRequestKey, MainActivity.this, (requestKey, bundle) -> {
                             getSupportFragmentManager().clearFragmentResultListener(resendRequestKey);
-                            String selectedModel = bundle.getString("selected_model", viewModel.getGeminiModelName());
+                            String selectedModel = bundle.getString("selected_model", settingsViewModel.getGeminiModelName());
                             viewModel.resendTask(item.taskKey, item.file, selectedModel, true);
                         });
                         ChooseGeminiModelDialogFragment.newInstance(resendRequestKey).show(getSupportFragmentManager(), "ChooseGeminiModel");
                         showSnackbar(getString(R.string.action_choose_gemini_model));
                     } else {
                         onDownloadModelClick(null, () -> {
-                            String selectedModel = viewModel.currentModelName.getValue();
+                            String selectedModel = settingsViewModel.getCurrentModelName();
                             viewModel.resendTask(item.taskKey, item.file, selectedModel, false);
                         });
                     }
