@@ -7,6 +7,7 @@ import android.content.SharedPreferences;
 import androidx.annotation.NonNull;
 import androidx.arch.core.executor.ArchTaskExecutor;
 import androidx.arch.core.executor.TaskExecutor;
+import androidx.lifecycle.Observer;
 
 import org.junit.After;
 import org.junit.Before;
@@ -14,8 +15,13 @@ import org.junit.Test;
 
 import java.io.File;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.Assert.*;
 
@@ -156,5 +162,195 @@ public class TaskRepositoryTest {
 
         assertTrue("If at least one TaskEntry for the file is RUNNING, isFileBeingTranscribed must return true",
                 repository.isFileBeingTranscribed(file));
+    }
+
+    @Test
+    public void addTaskAtomic_emitsOnceWithWorkIdAndModelPopulated() {
+        java.util.concurrent.atomic.AtomicInteger emissionCount = new java.util.concurrent.atomic.AtomicInteger(0);
+        androidx.lifecycle.Observer<java.util.List<TaskEntry>> observer = list -> emissionCount.incrementAndGet();
+        repository.getTasksLiveData().observeForever(observer);
+        try {
+            emissionCount.set(0); // ignore initial sticky emission
+            File file = new File("/storage/atomic.wav");
+            repository.addTask(file, "key_atomic", "work-uuid-1", "ggml-base.bin", 12345L);
+
+            assertEquals("Atomic addTask must emit exactly once", 1, emissionCount.get());
+            TaskEntry saved = repository.getTask("key_atomic");
+            assertNotNull(saved);
+            assertEquals("work-uuid-1", saved.workId);
+            assertEquals("ggml-base.bin", saved.modelName);
+            assertEquals(12345L, saved.timestamp);
+            assertEquals(TaskStatus.RUNNING, saved.status);
+        } finally {
+            repository.getTasksLiveData().removeObserver(observer);
+        }
+    }
+
+    @Test
+    public void resetTaskForResend_clearsStaleResultAndElapsedTimeInSingleEmission() {
+        File file = new File("/storage/resend.wav");
+        repository.addTask(file, "key_resend", "work-old", "ggml-tiny.bin", 1000L);
+        repository.updateTaskResult("key_resend", TaskStatus.SUCCEEDED, "Old result", "ggml-tiny.bin", 4200L);
+
+        java.util.concurrent.atomic.AtomicInteger emissionCount = new java.util.concurrent.atomic.AtomicInteger(0);
+        androidx.lifecycle.Observer<java.util.List<TaskEntry>> observer = list -> emissionCount.incrementAndGet();
+        repository.getTasksLiveData().observeForever(observer);
+        try {
+            emissionCount.set(0);
+            repository.resetTaskForResend("key_resend", "work-new", "gemini-2.5-flash");
+
+            assertEquals("resetTaskForResend must emit exactly once", 1, emissionCount.get());
+            TaskEntry reset = repository.getTask("key_resend");
+            assertNotNull(reset);
+            assertEquals(TaskStatus.RUNNING, reset.status);
+            assertNull(reset.resultText);
+            assertEquals(0L, reset.elapsedTimeMs);
+            assertEquals("work-new", reset.workId);
+            assertEquals("gemini-2.5-flash", reset.modelName);
+            assertEquals(1000L, reset.timestamp);
+        } finally {
+            repository.getTasksLiveData().removeObserver(observer);
+        }
+    }
+
+    @Test
+    public void reconcileTerminalStateIfRunning_updatesOnlyWhenRunningAndPreventsDuplicateEmissions() {
+        File file = new File("/storage/reconcile.wav");
+        repository.addTask(file, "key_rec", "work-1", null, 1000L);
+
+        java.util.concurrent.atomic.AtomicInteger emissionCount = new java.util.concurrent.atomic.AtomicInteger(0);
+        androidx.lifecycle.Observer<java.util.List<TaskEntry>> observer = list -> emissionCount.incrementAndGet();
+        repository.getTasksLiveData().observeForever(observer);
+        try {
+            emissionCount.set(0);
+            repository.updateTaskResult("key_rec", TaskStatus.SUCCEEDED, "Worker result", "gemini-2.5-flash", 3100L);
+            assertEquals(1, emissionCount.get());
+
+            // Fallback reconciliation with a different elapsed time must be a no-op
+            boolean reconciled = repository.reconcileTerminalStateIfRunning(
+                    "key_rec", TaskStatus.SUCCEEDED, "Worker result", "gemini-2.5-flash", 3500L
+            );
+            assertFalse("Already terminal task must not be overwritten", reconciled);
+            assertEquals("No duplicate emission allowed", 1, emissionCount.get());
+            assertEquals(3100L, repository.getTask("key_rec").elapsedTimeMs);
+
+            // Running task that terminated externally is reconciled once
+            repository.addTask(file, "key_ext_cancel", "work-2", null, 2000L);
+            emissionCount.set(0);
+            boolean cancelled = repository.reconcileTerminalStateIfRunning(
+                    "key_ext_cancel", TaskStatus.CANCELLED, null, null, 500L
+            );
+            assertTrue(cancelled);
+            assertEquals(1, emissionCount.get());
+            assertEquals(TaskStatus.CANCELLED, repository.getTask("key_ext_cancel").status);
+        } finally {
+            repository.getTasksLiveData().removeObserver(observer);
+        }
+    }
+
+    @Test
+    public void toggleExpansionMethods_flipStateAtomically() {
+        repository.addTask(new File("/storage/exp.wav"), "key_exp");
+        assertTrue(repository.getTask("key_exp").isSummaryExpanded);
+        assertTrue(repository.getTask("key_exp").isTranscriptionExpanded);
+
+        repository.toggleSummaryExpanded("key_exp");
+        assertFalse(repository.getTask("key_exp").isSummaryExpanded);
+        assertTrue(repository.getTask("key_exp").isTranscriptionExpanded);
+
+        repository.toggleCardExpanded("key_exp");
+        assertFalse(repository.getTask("key_exp").isSummaryExpanded);
+        assertFalse(repository.getTask("key_exp").isTranscriptionExpanded);
+
+        repository.toggleCardExpanded("key_exp");
+        assertTrue(repository.getTask("key_exp").isSummaryExpanded);
+        assertTrue(repository.getTask("key_exp").isTranscriptionExpanded);
+    }
+
+    @Test
+    public void resetTaskForResend_returnsFalseForUnknownTask_andTrueForExistingTask() {
+        AtomicInteger emissionCount = new AtomicInteger(0);
+        Observer<List<TaskEntry>> observer = list -> emissionCount.incrementAndGet();
+        repository.getTasksLiveData().observeForever(observer);
+        try {
+            emissionCount.set(0);
+            assertFalse("Unknown task key must return false",
+                    repository.resetTaskForResend("missing_key", "work-1", "ggml-base.bin"));
+            assertEquals("No LiveData emission expected for missing task", 0, emissionCount.get());
+
+            repository.addTask(new File("/storage/exists.wav"), "key_exists", "work-1", "ggml-tiny.bin", 1000L);
+            emissionCount.set(0);
+            assertTrue("Existing task key must return true",
+                    repository.resetTaskForResend("key_exists", "work-2", "gemini-2.5-flash"));
+            assertEquals(1, emissionCount.get());
+        } finally {
+            repository.getTasksLiveData().removeObserver(observer);
+        }
+    }
+
+    @Test
+    public void updateTaskResult_ignoresStaleWorkIdAfterResend_andAcceptsCurrentWorkId() {
+        File file = new File("/storage/race.wav");
+        repository.addTask(file, "key_race", "work-old", "ggml-tiny.bin", 1000L);
+        assertTrue(repository.resetTaskForResend("key_race", "work-new", "gemini-2.5-flash"));
+
+        AtomicInteger emissionCount = new AtomicInteger(0);
+        Observer<List<TaskEntry>> observer = list -> emissionCount.incrementAndGet();
+        repository.getTasksLiveData().observeForever(observer);
+        try {
+            emissionCount.set(0);
+            repository.updateTaskResult("key_race", "work-old", TaskStatus.CANCELLED, null, "ggml-tiny.bin", 300L);
+
+            assertEquals("Stale cancelled worker must emit zero LiveData updates", 0, emissionCount.get());
+            TaskEntry current = repository.getTask("key_race");
+            assertNotNull(current);
+            assertEquals("Resent task must remain RUNNING", TaskStatus.RUNNING, current.status);
+            assertEquals("work-new", current.workId);
+            assertEquals("gemini-2.5-flash", current.modelName);
+
+            repository.updateTaskResult("key_race", "work-new", TaskStatus.SUCCEEDED, "Fresh output", "gemini-2.5-flash", 1500L);
+            assertEquals(1, emissionCount.get());
+            TaskEntry completed = repository.getTask("key_race");
+            assertNotNull(completed);
+            assertEquals(TaskStatus.SUCCEEDED, completed.status);
+            assertEquals("Fresh output", completed.resultText);
+            assertEquals(1500L, completed.elapsedTimeMs);
+        } finally {
+            repository.getTasksLiveData().removeObserver(observer);
+        }
+    }
+
+    @Test
+    public void liveDataObserver_doesNotHoldRepositoryLock_allowingConcurrentAccess() {
+        CountDownLatch backgroundReadCompleted = new CountDownLatch(1);
+        AtomicReference<TaskEntry> readResult = new AtomicReference<>();
+
+        Observer<List<TaskEntry>> observer = tasks -> {
+            if (tasks != null && !tasks.isEmpty()) {
+                Thread worker = new Thread(() -> {
+                    readResult.set(repository.getTask("key_lock_check"));
+                    backgroundReadCompleted.countDown();
+                });
+                worker.start();
+                try {
+                    assertTrue(
+                            "Background thread must acquire TaskRepository lock while LiveData observer runs",
+                            backgroundReadCompleted.await(2, TimeUnit.SECONDS)
+                    );
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    fail("Interrupted while waiting for background TaskRepository read");
+                }
+            }
+        };
+
+        repository.getTasksLiveData().observeForever(observer);
+        try {
+            repository.addTask(new File("/storage/lock.wav"), "key_lock_check", "work-lock", "ggml-base.bin", 1000L);
+            assertNotNull("Background read should see the newly added task", readResult.get());
+            assertEquals("key_lock_check", readResult.get().taskKey);
+        } finally {
+            repository.getTasksLiveData().removeObserver(observer);
+        }
     }
 }

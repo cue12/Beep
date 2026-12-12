@@ -4,7 +4,6 @@ import android.app.Application;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
-import android.content.SharedPreferences;
 import android.media.MediaCodec;
 import android.net.Uri;
 import android.os.Handler;
@@ -13,33 +12,27 @@ import android.os.Process;
 import android.widget.Toast;
 import android.annotation.SuppressLint;
 
-import org.json.JSONArray;
-import org.json.JSONException;
-import org.json.JSONObject;
-
 import androidx.annotation.Keep;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.core.os.HandlerCompat;
 import androidx.lifecycle.AndroidViewModel;
 import androidx.lifecycle.LiveData;
+import androidx.lifecycle.MediatorLiveData;
 import androidx.lifecycle.MutableLiveData;
 import androidx.lifecycle.Observer;
-import androidx.lifecycle.ViewModelStore;
-import androidx.security.crypto.EncryptedSharedPreferences;
-import androidx.security.crypto.MasterKey;
 
 import java.io.File;
 import java.io.IOException;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Deque;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -52,9 +45,12 @@ import il.co.bensavit.beep.data.TaskEntry;
 import il.co.bensavit.beep.data.TaskRepository;
 import il.co.bensavit.beep.data.TaskStatus;
 import il.co.bensavit.beep.services.GeminiService;
-import il.co.bensavit.beep.services.TranscriptionCallback;
 import il.co.bensavit.beep.services.WhisperService;
 import il.co.bensavit.beep.single.LocalWhisper;
+import il.co.bensavit.beep.ui.adapter.TaskCardUiState;
+import il.co.bensavit.beep.ui.adapter.TaskCardUiStateMapper;
+import il.co.bensavit.beep.ui.adapter.TaskProgress;
+import il.co.bensavit.beep.ui.adapter.TaskResultParser;
 import il.co.bensavit.beep.utils.AssetUtils;
 import il.co.bensavit.beep.utils.AudioConverter;
 import il.co.bensavit.beep.utils.FileUtils;
@@ -78,7 +74,7 @@ import il.co.bensavit.beep.utils.StorageUtils;
  * </ul>
  */
 @Keep
-public class MainViewModel extends AndroidViewModel implements TaskStateListener {
+public class MainViewModel extends AndroidViewModel {
 
     private static final String TAG = "MainViewModel";
 
@@ -87,7 +83,6 @@ public class MainViewModel extends AndroidViewModel implements TaskStateListener
     private final WhisperService whisperService = WhisperService.INSTANCE;
     private final ExecutorService executorService;
     private final Handler mainHandler;
-    private final ViewModelStore taskViewModelStore = new ViewModelStore();
 
     public static final Set<String> SUPPORTED_EXTENSIONS = FileUtils.SUPPORTED_MEDIA_EXTENSIONS;
 
@@ -149,10 +144,9 @@ public class MainViewModel extends AndroidViewModel implements TaskStateListener
 
     static boolean hasActiveTranscriptionWork(
             boolean hasRunningTask,
-            int activeSharedUriPreparations,
-            boolean hasPendingFileForTranscription
+            int activeSharedUriPreparations
     ) {
-        return hasRunningTask || activeSharedUriPreparations > 0 || hasPendingFileForTranscription;
+        return hasRunningTask || activeSharedUriPreparations > 0;
     }
 
     private final AtomicInteger activeSharedUriPreparations = new AtomicInteger(0);
@@ -161,17 +155,10 @@ public class MainViewModel extends AndroidViewModel implements TaskStateListener
         return hasRunningTask(taskRepository.getTasksSnapshot());
     }
 
-    static boolean hasPendingFilesForTranscription(@NonNull Deque<File> queue) {
-        synchronized (queue) {
-            return !queue.isEmpty();
-        }
-    }
-
     private boolean hasActiveTranscriptionWork(boolean hasRunningTask) {
         return hasActiveTranscriptionWork(
                 hasRunningTask,
-                activeSharedUriPreparations.get(),
-                hasPendingFilesForTranscription(pendingFilesForTranscription)
+                activeSharedUriPreparations.get()
         );
     }
 
@@ -358,218 +345,82 @@ public class MainViewModel extends AndroidViewModel implements TaskStateListener
     private final MutableLiveData<String> _language = new MutableLiveData<>("auto");
     public final LiveData<String> language = _language;
 
-    private final Deque<File> pendingFilesForTranscription = new ArrayDeque<>();
-    private final MutableLiveData<File> _onFileReadyForTranscription = new MutableLiveData<>();
-    public final LiveData<File> onFileReadyForTranscription = _onFileReadyForTranscription;
+    private final MutableLiveData<String> _newlyAddedTaskKey = new MutableLiveData<>(null);
+    public final LiveData<String> newlyAddedTaskKey = _newlyAddedTaskKey;
 
-    static void enqueuePendingFileForTranscription(
-            @NonNull Deque<File> queue,
-            @NonNull MutableLiveData<File> liveData,
-            @NonNull File file
-    ) {
-        File toEmit = null;
-        synchronized (queue) {
-            queue.addLast(file);
-            if (liveData.getValue() == null) {
-                toEmit = queue.peekFirst();
-            }
-        }
-        if (toEmit != null) {
-            liveData.setValue(toEmit);
-        }
-    }
-
-    static void advancePendingFileForTranscription(
-            @NonNull Deque<File> queue,
-            @NonNull MutableLiveData<File> liveData
-    ) {
-        File next;
-        boolean shouldEmit;
-        synchronized (queue) {
-            queue.pollFirst();
-            next = queue.peekFirst();
-            shouldEmit = next != null || liveData.getValue() != null;
-        }
-        if (shouldEmit) {
-            liveData.setValue(next);
-        }
-    }
-
-    private static final class MainThreadLiveDataPoster extends LiveData<Runnable> {
-        void post(@NonNull Runnable action) {
-            postValue(action);
-        }
-
-        @Override
-        protected void setValue(Runnable value) {
-            super.setValue(value);
-            if (value != null) {
-                value.run();
-            }
-        }
-    }
-
-    static void clearPendingFilesForTranscription(
-            @NonNull Deque<File> queue,
-            @NonNull MutableLiveData<File> liveData
-    ) {
-        clearPendingFilesForTranscription(queue, liveData, null);
-    }
-
-    static void clearPendingFilesForTranscription(
-            @NonNull Deque<File> queue,
-            @NonNull MutableLiveData<File> liveData,
-            @Nullable Runnable onCleared
-    ) {
-        Looper mainLooper = Looper.getMainLooper();
-        Consumer<Runnable> mainThreadDispatcher =
-                mainLooper != null ? HandlerCompat.createAsync(mainLooper)::post : null;
-        clearPendingFilesForTranscription(queue, liveData, isOnMainThread(), mainThreadDispatcher, onCleared);
-    }
-
-    static void clearPendingFilesForTranscription(
-            @NonNull Deque<File> queue,
-            @NonNull MutableLiveData<File> liveData,
-            boolean isMainThread,
-            @Nullable Consumer<Runnable> mainThreadDispatcher,
-            @Nullable Runnable onCleared
-    ) {
-        Runnable clearAndNotify = () -> {
-            synchronized (queue) {
-                queue.clear();
-            }
-            liveData.setValue(null);
-            if (onCleared != null) {
-                onCleared.run();
-            }
-        };
-        if (isMainThread) {
-            clearAndNotify.run();
-        } else if (mainThreadDispatcher != null) {
-            mainThreadDispatcher.accept(clearAndNotify);
-        } else {
-            new MainThreadLiveDataPoster().post(clearAndNotify);
-        }
-    }
-
-    private void enqueueFileReadyForTranscription(@NonNull File file) {
-        enqueuePendingFileForTranscription(pendingFilesForTranscription, _onFileReadyForTranscription, file);
-    }
-
-    public void clearOnFileReadyForTranscription() {
-        advancePendingFileForTranscription(pendingFilesForTranscription, _onFileReadyForTranscription);
-        AppExecutionState current = getExecutionState();
-        AppExecutionState next = resolveExecutionStateForTasks(
-                current,
-                hasActiveTranscriptionWork(hasRunningTranscriptionTask())
-        );
-        if (next != current) {
-            updateExecutionState(next);
+    public void consumeNewlyAddedTaskKey() {
+        if (_newlyAddedTaskKey.getValue() != null) {
+            _newlyAddedTaskKey.setValue(null);
         }
     }
 
     private final TaskRepository taskRepository;
-    private final java.util.Map<String, TranscriptionTaskViewModel> activeTaskViewModels = new java.util.HashMap<>();
-
-    public LiveData<List<TaskEntry>> getTasksLiveData() {
-        return taskRepository.getTasksLiveData();
-    }
-
-    public synchronized TranscriptionTaskViewModel getOrCreateTaskViewModel(String taskKey) {
-        TranscriptionTaskViewModel vm = activeTaskViewModels.get(taskKey);
-        if (vm == null) {
-            vm = new androidx.lifecycle.ViewModelProvider(taskViewModelStore,
-                    new androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory(getApplication()))
-                    .get(taskKey, TranscriptionTaskViewModel.class);
-            activeTaskViewModels.put(taskKey, vm);
-        }
-        return vm;
-    }
-
-    public synchronized void removeTaskViewModel(String taskKey) {
-        TranscriptionTaskViewModel vm = activeTaskViewModels.remove(taskKey);
-        if (vm != null) {
-            vm.dispose();
-        }
-    }
-
-    public synchronized List<TaskEntry> getActiveTaskEntries() {
-        return taskRepository.getTasksSnapshot();
-    }
-
-    public synchronized TaskEntry getTaskEntry(String taskKey) {
-        return taskRepository.getTask(taskKey);
-    }
+    private final TaskExecutionCoordinator taskExecutionCoordinator;
+    private final AtomicBoolean isCleared = new AtomicBoolean(false);
+    private final MediatorLiveData<List<TaskCardUiState>> _taskUiItems = new MediatorLiveData<>();
+    public final LiveData<List<TaskCardUiState>> taskUiItems = _taskUiItems;
 
     public boolean isFileBeingTranscribed(File file) {
         return taskRepository.isFileBeingTranscribed(file);
     }
 
-    public synchronized void addTaskEntry(File file, String taskKey) {
-        taskRepository.addTask(file, taskKey);
-    }
-
-    public synchronized void removeTaskEntry(String taskKey) {
-        taskRepository.removeTask(taskKey);
-        removeTaskViewModel(taskKey);
-    }
-
-    public synchronized void resendTask(TaskEntry taskEntry, String modelName, boolean useGemini) {
-        if (taskEntry == null) return;
-        String taskKey = taskEntry.taskKey;
-        TranscriptionTaskViewModel vm = getOrCreateTaskViewModel(taskKey);
-        vm.initTask(taskKey, this);
-        vm.stopTranscription();
-
-        taskRepository.updateTaskResult(taskKey, TaskStatus.RUNNING, null, modelName, 0);
-        if (modelName != null && !modelName.isEmpty()) {
-            taskRepository.updateTaskModelName(taskKey, modelName);
+    public void startTranscriptionTask(@NonNull File file) {
+        if (isCleared.get()) {
+            return;
         }
-
-        String selectedLang = language.getValue();
+        boolean isGemini = Boolean.TRUE.equals(_isGeminiSelected.getValue());
+        String selectedLang = _language.getValue();
         String lang = (selectedLang != null) ? selectedLang : "auto";
-        vm.runTranscription(taskEntry.file, lang, useGemini);
+        String initialModel = isGemini ? null : _currentModelName.getValue();
+
+        String taskKey = taskExecutionCoordinator.startTask(file, lang, isGemini, initialModel);
+        if (taskKey == null || taskKey.isEmpty()) {
+            return;
+        }
+        if (isOnMainThread()) {
+            _newlyAddedTaskKey.setValue(taskKey);
+        } else {
+            _newlyAddedTaskKey.postValue(taskKey);
+        }
     }
 
-    public synchronized void updateTaskEntryFile(String taskKey, File newFile) {
+    public void removeTaskEntry(@NonNull String taskKey) {
+        taskExecutionCoordinator.removeTask(taskKey);
+    }
+
+    public void resendTask(@NonNull String taskKey, @Nullable File file, @Nullable String modelName, boolean useGemini) {
+        if (file == null) return;
+        String selectedLang = _language.getValue();
+        String lang = (selectedLang != null) ? selectedLang : "auto";
+        taskExecutionCoordinator.resendTask(taskKey, file, lang, modelName, useGemini);
+    }
+
+    public void updateTaskEntryFile(@NonNull String taskKey, @NonNull File newFile) {
         taskRepository.updateTaskFile(taskKey, newFile);
     }
 
-    public synchronized void updateTaskWorkId(String taskKey, String workId) {
-        taskRepository.updateTaskWorkId(taskKey, workId);
+    public void toggleSummaryExpanded(@NonNull String taskKey) {
+        taskRepository.toggleSummaryExpanded(taskKey);
     }
 
-    public synchronized void updateTaskModelName(String taskKey, String modelName) {
-        taskRepository.updateTaskModelName(taskKey, modelName);
+    public void toggleTranscriptionExpanded(@NonNull String taskKey) {
+        taskRepository.toggleTranscriptionExpanded(taskKey);
     }
 
-    public synchronized void updateTaskResult(String taskKey, TaskStatus status, String resultText, long elapsedTimeMs) {
-        if (status == TaskStatus.SUCCEEDED && resultText != null) {
-            checkAndAutoCopy(resultText);
-        }
-        taskRepository.updateTaskResult(taskKey, status, resultText, null, elapsedTimeMs);
+    public void toggleCardExpanded(@NonNull String taskKey) {
+        taskRepository.toggleCardExpanded(taskKey);
     }
 
-    public synchronized void updateTaskExpandState(String taskKey, boolean isSummaryExpanded, boolean isTranscriptionExpanded) {
-        taskRepository.updateTaskExpandState(taskKey, isSummaryExpanded, isTranscriptionExpanded);
-    }
-
-    public synchronized void updateAllTaskExpandStates(boolean isSummaryExpanded, boolean isTranscriptionExpanded) {
+    public void updateAllTaskExpandStates(boolean isSummaryExpanded, boolean isTranscriptionExpanded) {
         taskRepository.updateAllTaskExpandStates(isSummaryExpanded, isTranscriptionExpanded);
     }
 
-    public synchronized void setOtherTasksMinimized(String keepTaskKey) {
+    public void setOtherTasksMinimized(@NonNull String keepTaskKey) {
         taskRepository.setOtherTasksMinimized(keepTaskKey);
     }
 
-    public synchronized void clearTaskEntries() {
-        taskRepository.clearAllTasks();
-        for (TranscriptionTaskViewModel vm : new ArrayList<>(activeTaskViewModels.values())) {
-            if (vm != null) {
-                vm.dispose();
-            }
-        }
-        activeTaskViewModels.clear();
+    public void clearTaskEntries() {
+        taskExecutionCoordinator.clearAllTasks();
     }
 
     private final File mSharedDir;
@@ -583,6 +434,25 @@ public class MainViewModel extends AndroidViewModel implements TaskStateListener
         this.modelRepository = app.getModelRepository();
         this.executorService = app.getExecutorService();
         this.mainHandler = HandlerCompat.createAsync(Looper.getMainLooper());
+        this.taskExecutionCoordinator = new TaskExecutionCoordinator(
+                application,
+                taskRepository,
+                new TaskExecutionCoordinator.CompletionCallback() {
+                    @Override
+                    public void onTaskSucceeded(@NonNull String resultText) {
+                        checkAndAutoCopy(resultText);
+                    }
+
+                    @Override
+                    public void onTaskOutOfMemory() {
+                        showUserMessage(
+                                getApplication().getString(R.string.error_low_memory),
+                                getApplication().getString(R.string.mode_online),
+                                () -> setGeminiSelected(true)
+                        );
+                    }
+                }
+        );
 
         mSharedDir = StorageUtils.getSharedDir(application);
 
@@ -649,6 +519,7 @@ public class MainViewModel extends AndroidViewModel implements TaskStateListener
         }
 
         tasksExecutionStateObserver = tasks -> {
+            taskExecutionCoordinator.reconcileRunningTasks(tasks);
             boolean hasActiveWork = hasActiveTranscriptionWork(hasRunningTask(tasks));
             AppExecutionState current = getExecutionState();
             AppExecutionState next = resolveExecutionStateForTasks(current, hasActiveWork);
@@ -657,6 +528,38 @@ public class MainViewModel extends AndroidViewModel implements TaskStateListener
             }
         };
         taskRepository.getTasksLiveData().observeForever(tasksExecutionStateObserver);
+
+        setupTaskUiItemsMediator();
+    }
+
+    private void setupTaskUiItemsMediator() {
+        _taskUiItems.addSource(taskRepository.getTasksLiveData(), tasks -> rebuildTaskUiItems());
+        _taskUiItems.addSource(_isSortTasksNewestFirst, newestFirst -> rebuildTaskUiItems());
+        _taskUiItems.addSource(taskExecutionCoordinator.taskProgressMap, progressMap -> rebuildTaskUiItems());
+        _taskUiItems.addSource(_isGeminiSelected, selected -> rebuildTaskUiItems());
+        _taskUiItems.addSource(_currentModelName, model -> rebuildTaskUiItems());
+        _taskUiItems.addSource(_geminiModelName, model -> rebuildTaskUiItems());
+    }
+
+    private void rebuildTaskUiItems() {
+        List<TaskEntry> tasks = taskRepository.getTasksLiveData().getValue();
+        boolean newestFirst = isSortTasksNewestFirst();
+        Map<String, TaskProgress> progressMap = taskExecutionCoordinator.taskProgressMap.getValue();
+        String defaultModelName = Boolean.TRUE.equals(_isGeminiSelected.getValue())
+                ? _geminiModelName.getValue()
+                : _currentModelName.getValue();
+
+        List<TaskCardUiState> previous = _taskUiItems.getValue();
+        List<TaskCardUiState> next = TaskCardUiStateMapper.mapSortedList(
+                tasks,
+                newestFirst,
+                progressMap,
+                defaultModelName,
+                previous
+        );
+        if (!Objects.equals(previous, next)) {
+            _taskUiItems.setValue(next);
+        }
     }
 
     public void setGeminiSelected(boolean selected) {
@@ -936,8 +839,14 @@ public class MainViewModel extends AndroidViewModel implements TaskStateListener
             }
             File finalFile = prepareAudioFile(copiedFile);
             if (autoTranscribe) {
+                if (isCleared.get()) {
+                    finishSharedUriPreparation();
+                    return;
+                }
                 mainHandler.post(() -> {
-                    enqueueFileReadyForTranscription(finalFile);
+                    if (!isCleared.get()) {
+                        startTranscriptionTask(finalFile);
+                    }
                     completeSharedUriPreparationOnMainThread();
                 });
             } else {
@@ -1048,10 +957,6 @@ public class MainViewModel extends AndroidViewModel implements TaskStateListener
         _showLogWindow.setValue(false);
     }
 
-    public ViewModelStore getTaskViewModelStore() {
-        return taskViewModelStore;
-    }
-
     public void clearAllResources() {
         clearAllResources(true);
     }
@@ -1062,23 +967,14 @@ public class MainViewModel extends AndroidViewModel implements TaskStateListener
             return;
         }
         clearTaskEntries();
-        clearPendingFilesForTranscription(
-                pendingFilesForTranscription,
-                _onFileReadyForTranscription,
-                isOnMainThread(),
-                mainHandler != null ? mainHandler::post : null,
-                () -> {
-                    AppExecutionState current = getExecutionState();
-                    AppExecutionState next = resolveExecutionStateForTasks(
-                            current,
-                            hasActiveTranscriptionWork(hasRunningTranscriptionTask())
-                    );
-                    if (next != current) {
-                        updateExecutionState(next);
-                    }
-                }
+        AppExecutionState current = getExecutionState();
+        AppExecutionState next = resolveExecutionStateForTasks(
+                current,
+                hasActiveTranscriptionWork(hasRunningTranscriptionTask())
         );
-        taskViewModelStore.clear();
+        if (next != current) {
+            updateExecutionState(next);
+        }
         whisperService.release(unloadNativeModel);
         modelRepository.cancelDownload();
     }
@@ -1149,20 +1045,7 @@ public class MainViewModel extends AndroidViewModel implements TaskStateListener
     }
 
     private String extractCleanTextForCopy(String rawResult) {
-        if (rawResult == null || rawResult.isEmpty()) {
-            return "";
-        }
-        try {
-            JSONObject json = new JSONObject(rawResult);
-            String transcription = json.optString("Transcription", "").trim();
-            String summary = json.optString("Summary", "").trim();
-            if (!transcription.isEmpty()) {
-                return transcription;
-            } else if (!summary.isEmpty()) {
-                return summary;
-            }
-        } catch (JSONException ignored) {}
-        return rawResult;
+        return TaskResultParser.parse(rawResult).getPrimaryText();
     }
 
     public int getTranscriptionTimeoutMinutes() {
@@ -1177,19 +1060,13 @@ public class MainViewModel extends AndroidViewModel implements TaskStateListener
     @Override
     protected void onCleared() {
         super.onCleared();
+        isCleared.set(true);
         if (mainHandler != null) {
             mainHandler.removeCallbacksAndMessages(null);
         }
         if (tasksExecutionStateObserver != null) {
             taskRepository.getTasksLiveData().removeObserver(tasksExecutionStateObserver);
         }
-        clearPendingFilesForTranscription(
-                pendingFilesForTranscription,
-                _onFileReadyForTranscription,
-                isOnMainThread(),
-                mainHandler != null ? mainHandler::post : null,
-                null
-        );
-        taskViewModelStore.clear();
+        taskExecutionCoordinator.dispose();
     }
 }

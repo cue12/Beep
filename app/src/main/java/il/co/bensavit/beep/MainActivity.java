@@ -1,6 +1,7 @@
 package il.co.bensavit.beep;
 
-import android.content.Context;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Intent;
 import android.os.Bundle;
 import android.view.GestureDetector;
@@ -21,13 +22,11 @@ import androidx.core.text.HtmlCompat;
 import androidx.lifecycle.ViewModelProvider;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
+import androidx.recyclerview.widget.SimpleItemAnimator;
 
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.snackbar.Snackbar;
 import uk.co.samuelwall.materialtaptargetprompt.MaterialTapTargetSequence;
-
-import org.json.JSONException;
-import org.json.JSONObject;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -37,12 +36,12 @@ import java.util.Objects;
 import java.util.regex.Pattern;
 
 import il.co.bensavit.beep.data.AppExecutionState;
-import il.co.bensavit.beep.data.TaskEntry;
 import il.co.bensavit.beep.databinding.ActivityMainBinding;
 import il.co.bensavit.beep.ui.HistoryFilePicker;
 import il.co.bensavit.beep.ui.ModelPickerAndDownloader;
 import il.co.bensavit.beep.ui.TutorialManager;
 import il.co.bensavit.beep.ui.adapter.TaskActionListener;
+import il.co.bensavit.beep.ui.adapter.TaskCardUiState;
 import il.co.bensavit.beep.ui.adapter.TranscriptionTaskAdapter;
 import il.co.bensavit.beep.ui.anim.BackgroundAnimator;
 import il.co.bensavit.beep.ui.anim.ShimmerDrawable;
@@ -94,33 +93,9 @@ public class MainActivity extends AppCompatActivity {
     private final BackgroundAnimator backgroundAnimator = new BackgroundAnimator();
     private ShimmerDrawable cardShimmer;
     private final Runnable showTutorialRunnable = this::showTutorialPrompt;
-
-    private final RecyclerView.AdapterDataObserver adapterDataObserver = new RecyclerView.AdapterDataObserver() {
-        @Override
-        public void onChanged() {
-            checkEmptyState();
-        }
-
-        @Override
-        public void onItemRangeInserted(int positionStart, int itemCount) {
-            checkEmptyState();
-        }
-
-        @Override
-        public void onItemRangeRemoved(int positionStart, int itemCount) {
-            checkEmptyState();
-        }
-
-        @Override
-        public void onItemRangeChanged(int positionStart, int itemCount) {
-            checkEmptyState();
-        }
-
-        @Override
-        public void onItemRangeMoved(int fromPosition, int toPosition, int itemCount) {
-            checkEmptyState();
-        }
-    };
+    private boolean hasLoadedTasks = false;
+    @Nullable
+    private String pendingScrollTaskKey;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -137,7 +112,6 @@ public class MainActivity extends AppCompatActivity {
         cardShimmer = ShimmerDrawable.attachTo(binding.outputCard, BackgroundAnimator.getModeAccentColor(viewModel.isGeminiSelected.getValue()));
         setupObservers();
         setupFragmentResultListeners();
-        restoreExistingTasks();
 
         binding.toolbar.setOnMenuItemClickListener(item -> {
             if (item.getItemId() == R.id.action_mode_toggle) {
@@ -227,37 +201,50 @@ public class MainActivity extends AppCompatActivity {
 
     private void setupRecyclerView() {
         binding.recyclerViewTasks.setLayoutManager(new LinearLayoutManager(this));
-        taskAdapter = new TranscriptionTaskAdapter(this, viewModel, new TaskActionListener() {
-            @Override
-            public void onTaskOptionsRequested(TaskEntry taskEntry, TranscriptionTaskViewModel taskViewModel) {
-                showTaskOptionsDialog(taskEntry, taskViewModel);
-            }
+        RecyclerView.ItemAnimator itemAnimator = binding.recyclerViewTasks.getItemAnimator();
+        if (itemAnimator instanceof SimpleItemAnimator) {
+            ((SimpleItemAnimator) itemAnimator).setSupportsChangeAnimations(false);
+        }
 
+        taskAdapter = new TranscriptionTaskAdapter(new TaskActionListener() {
             @Override
-            public void onTaskRemoveRequested(TaskEntry taskEntry, TranscriptionTaskViewModel taskViewModel) {
-                taskViewModel.stopTranscription();
-                viewModel.removeTaskEntry(taskEntry.taskKey);
-            }
-
-            @Override
-            public void onPlayAudioRequested(TaskEntry taskEntry) {
-                if (taskEntry != null && taskEntry.file != null) {
-                    showAudioRecordDialog(taskEntry.file);
+            public void onTaskLongClicked(@NonNull TaskCardUiState item) {
+                if (item.isRunning()) {
+                    new MaterialAlertDialogBuilder(MainActivity.this)
+                            .setTitle(R.string.dialog_cancel_and_remove_task_title)
+                            .setMessage(getString(R.string.dialog_cancel_and_remove_task_message, item.fileName))
+                            .setPositiveButton(R.string.remove, (dialog, which) -> viewModel.removeTaskEntry(item.taskKey))
+                            .setNegativeButton(R.string.button_cancel, null)
+                            .show();
+                } else {
+                    showTaskOptionsDialog(item);
                 }
             }
 
             @Override
-            public void onShowSnackbar(String message, String actionText, View.OnClickListener actionListener) {
-                showSnackbar(message, actionText, actionListener);
+            public void onPlayAudioRequested(@NonNull TaskCardUiState item) {
+                if (item.file != null) {
+                    showAudioRecordDialog(item.file);
+                }
             }
 
             @Override
-            public void onToggleAllStateChanged() {
-                updateToggleAllButtonState();
+            public void onToggleSummaryRequested(@NonNull String taskKey) {
+                viewModel.toggleSummaryExpanded(taskKey);
             }
 
             @Override
-            public void onMinimizeOtherTasks(String keepTaskKey) {
+            public void onToggleTranscriptionRequested(@NonNull String taskKey) {
+                viewModel.toggleTranscriptionExpanded(taskKey);
+            }
+
+            @Override
+            public void onToggleCardExpandedRequested(@NonNull String taskKey) {
+                viewModel.toggleCardExpanded(taskKey);
+            }
+
+            @Override
+            public void onMinimizeOtherTasks(@NonNull String keepTaskKey) {
                 minimizeOtherTasks(keepTaskKey);
             }
 
@@ -265,16 +252,24 @@ public class MainActivity extends AppCompatActivity {
             public void onSetAllTasksMinimized(boolean minimize) {
                 setAllTasksMinimized(minimize);
             }
+
+            @Override
+            public void onCopyTextRequested(@NonNull String text) {
+                ClipboardManager clipboard = getSystemService(ClipboardManager.class);
+                if (clipboard != null) {
+                    ClipData clip = ClipData.newPlainText("Transcription", text);
+                    clipboard.setPrimaryClip(clip);
+                    showSnackbar(getString(R.string.copied_to_clipboard));
+                }
+            }
         });
 
-        taskAdapter.registerAdapterDataObserver(adapterDataObserver);
         binding.recyclerViewTasks.setAdapter(taskAdapter);
         setupTaskContainerGesture();
-        checkEmptyState();
     }
 
     private void checkEmptyState() {
-        if (binding == null || taskAdapter == null) return;
+        if (binding == null || taskAdapter == null || !hasLoadedTasks) return;
         boolean isEmpty = taskAdapter.getItemCount() == 0;
         boolean showEmptyState = isEmpty && activeTutorialSequence == null;
         binding.containerEmptyState.setVisibility(showEmptyState ? View.VISIBLE : View.GONE);
@@ -294,12 +289,15 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    private void updateTaskList() {
-        if (viewModel == null || taskAdapter == null) return;
-        List<TaskEntry> entries = new ArrayList<>(viewModel.getActiveTaskEntries());
-        boolean newestFirst = viewModel.isSortTasksNewestFirst();
-        Collections.sort(entries, (e1, e2) -> newestFirst ? Long.compare(e2.timestamp, e1.timestamp) : Long.compare(e1.timestamp, e2.timestamp));
-        taskAdapter.submitList(entries, this::updateToggleAllButtonState);
+    private void scrollToPendingNewTask(@NonNull List<TaskCardUiState> items) {
+        if (binding == null || pendingScrollTaskKey == null) return;
+        for (int i = 0; i < items.size(); i++) {
+            if (Objects.equals(items.get(i).taskKey, pendingScrollTaskKey)) {
+                pendingScrollTaskKey = null;
+                binding.recyclerViewTasks.scrollToPosition(i);
+                return;
+            }
+        }
     }
 
     private void showSnackbar(String message) {
@@ -453,18 +451,22 @@ public class MainActivity extends AppCompatActivity {
 
         viewModel.currentModelName.observe(this, this::updateModelSubtitle);
 
-        viewModel.getTasksLiveData().observe(this, tasks -> updateTaskList());
-
-        viewModel.isSortTasksNewestFirst.observe(this, newestFirst -> {
-            if (newestFirst != null) {
-                updateTaskList();
-            }
+        viewModel.taskUiItems.observe(this, items -> {
+            List<TaskCardUiState> safeItems = items != null ? items : Collections.emptyList();
+            hasLoadedTasks = true;
+            taskAdapter.submitList(safeItems, () -> {
+                if (binding == null) return;
+                checkEmptyState();
+                updateToggleAllButtonState();
+                scrollToPendingNewTask(safeItems);
+            });
         });
 
-        viewModel.onFileReadyForTranscription.observe(this, file -> {
-            if (file != null) {
-                addTranscriptionTask(file);
-                viewModel.clearOnFileReadyForTranscription();
+        viewModel.newlyAddedTaskKey.observe(this, taskKey -> {
+            if (taskKey != null) {
+                pendingScrollTaskKey = taskKey;
+                viewModel.consumeNewlyAddedTaskKey();
+                scrollToPendingNewTask(taskAdapter.getCurrentList());
             }
         });
 
@@ -566,31 +568,6 @@ public class MainActivity extends AppCompatActivity {
                 showAudioRecordDialog(new File(filePath));
             }
         });
-    }
-
-    private void restoreExistingTasks() {
-        // Task list is automatically populated via getTasksLiveData() observer
-    }
-
-    private void addTranscriptionTask(File file) {
-        long timestamp = System.currentTimeMillis();
-        String taskKey = file.getAbsolutePath() + "_" + timestamp;
-        viewModel.addTaskEntry(file, taskKey);
-
-        TranscriptionTaskViewModel taskViewModel = viewModel.getOrCreateTaskViewModel(taskKey);
-        taskViewModel.initTask(taskKey, viewModel);
-
-        boolean isGemini = Boolean.TRUE.equals(viewModel.isGeminiSelected.getValue());
-        String selectedLang = viewModel.language.getValue();
-        String language = (selectedLang != null) ? selectedLang : "auto";
-        taskViewModel.runTranscription(file, language, isGemini);
-
-        boolean newestFirst = viewModel == null || viewModel.isSortTasksNewestFirst();
-        if (newestFirst) {
-            binding.recyclerViewTasks.post(() -> binding.recyclerViewTasks.scrollToPosition(0));
-        } else {
-            binding.recyclerViewTasks.post(() -> binding.recyclerViewTasks.scrollToPosition(Math.max(0, taskAdapter.getItemCount() - 1)));
-        }
     }
 
     @Override
@@ -910,9 +887,9 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private boolean hasTasksWithResult() {
-        if (viewModel == null) return false;
-        for (TaskEntry entry : viewModel.getActiveTaskEntries()) {
-            if (entry.resultText != null && !entry.resultText.isEmpty()) {
+        if (taskAdapter == null) return false;
+        for (TaskCardUiState item : taskAdapter.getCurrentList()) {
+            if (item.hasSucceededResult()) {
                 return true;
             }
         }
@@ -920,12 +897,10 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private boolean areAllTasksMinimized() {
-        if (viewModel == null) return true;
-        for (TaskEntry entry : viewModel.getActiveTaskEntries()) {
-            if (entry.resultText != null && !entry.resultText.isEmpty()) {
-                if (entry.isSummaryExpanded || entry.isTranscriptionExpanded) {
-                    return false;
-                }
+        if (taskAdapter == null) return true;
+        for (TaskCardUiState item : taskAdapter.getCurrentList()) {
+            if (item.hasSucceededResult() && item.isCardExpanded()) {
+                return false;
             }
         }
         return true;
@@ -975,8 +950,7 @@ public class MainActivity extends AppCompatActivity {
         popup.show();
     }
 
-    private void showTaskOptionsDialog(TaskEntry taskEntry, TranscriptionTaskViewModel taskViewModel) {
-        if (taskEntry == null) return;
+    private void showTaskOptionsDialog(@NonNull TaskCardUiState item) {
         String[] options = new String[]{
                 getString(R.string.option_play_audio),
                 getString(R.string.option_translate),
@@ -989,39 +963,36 @@ public class MainActivity extends AppCompatActivity {
                 .setTitle(R.string.dialog_task_options_title)
                 .setItems(options, (dialog, which) -> {
                     if (which == 0) {
-                        showAudioRecordDialog(taskEntry.file);
+                        if (item.file != null) {
+                            showAudioRecordDialog(item.file);
+                        }
                     } else if (which == 1) {
-                        shareTextForTranslation(taskEntry);
+                        shareTextForTranslation(item);
                     } else if (which == 2) {
-                        showResendTaskDialog(taskEntry, taskViewModel);
+                        showResendTaskDialog(item);
                     } else if (which == 3) {
-                        FileUtils.showRenameDialog(MainActivity.this, taskEntry.file, newFile -> {
-                            viewModel.updateTaskEntryFile(taskEntry.taskKey, newFile);
-                        });
+                        if (item.file != null) {
+                            FileUtils.showRenameDialog(MainActivity.this, item.file, newFile -> {
+                                viewModel.updateTaskEntryFile(item.taskKey, newFile);
+                            });
+                        }
                     } else if (which == 4) {
-                        taskViewModel.stopTranscription();
-                        viewModel.removeTaskEntry(taskEntry.taskKey);
+                        viewModel.removeTaskEntry(item.taskKey);
                     }
                 })
                 .setNegativeButton(R.string.button_cancel, null)
                 .show();
     }
 
-    private void shareTextForTranslation(TaskEntry taskEntry) {
-        if (taskEntry == null || taskEntry.resultText == null || taskEntry.resultText.trim().isEmpty()) {
+    private void shareTextForTranslation(@NonNull TaskCardUiState item) {
+        if (!item.hasSucceededResult()) {
             return;
         }
 
-        String rawText = taskEntry.resultText;
-        String cleanText = rawText;
-        try {
-            JSONObject json = new JSONObject(rawText);
-            if (json.has("Transcription") && !json.optString("Transcription").trim().isEmpty()) {
-                cleanText = json.optString("Transcription").trim();
-            } else if (json.has("Summary") && !json.optString("Summary").trim().isEmpty()) {
-                cleanText = json.optString("Summary").trim();
-            }
-        } catch (JSONException ignored) {}
+        String cleanText = item.parsedResult.getPrimaryText().trim();
+        if (cleanText.isEmpty()) {
+            return;
+        }
 
         if (cleanText.contains("<") && HTML_TAG_PATTERN.matcher(cleanText).find()) {
             cleanText = HtmlCompat.fromHtml(cleanText, HtmlCompat.FROM_HTML_MODE_LEGACY).toString().trim();
@@ -1059,34 +1030,33 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    private void showResendTaskDialog(TaskEntry taskEntry, TranscriptionTaskViewModel taskViewModel) {
-        if (taskEntry == null) return;
+    private void showResendTaskDialog(@NonNull TaskCardUiState item) {
         new MaterialAlertDialogBuilder(this)
                 .setTitle(R.string.dialog_resend_title)
-                .setMessage(getString(R.string.dialog_resend_message, taskEntry.file.getName()))
+                .setMessage(getString(R.string.dialog_resend_message, item.fileName))
                 .setPositiveButton(R.string.button_resend_current, (dialog, which) -> {
                     boolean isGemini = Boolean.TRUE.equals(viewModel.isGeminiSelected.getValue());
                     String currentModel = isGemini ? viewModel.getGeminiModelName() : viewModel.currentModelName.getValue();
                     if (!isGemini && isModelMissing()) {
                         return;
                     }
-                    viewModel.resendTask(taskEntry, currentModel, isGemini);
+                    viewModel.resendTask(item.taskKey, item.file, currentModel, isGemini);
                 })
                 .setNeutralButton(R.string.button_choose_model, (dialog, which) -> {
                     boolean isGemini = Boolean.TRUE.equals(viewModel.isGeminiSelected.getValue());
                     if (isGemini) {
-                        String resendRequestKey = "ChooseGeminiModelResult_resend_" + taskEntry.taskKey;
+                        String resendRequestKey = "ChooseGeminiModelResult_resend_" + item.taskKey;
                         getSupportFragmentManager().setFragmentResultListener(resendRequestKey, MainActivity.this, (requestKey, bundle) -> {
                             getSupportFragmentManager().clearFragmentResultListener(resendRequestKey);
                             String selectedModel = bundle.getString("selected_model", viewModel.getGeminiModelName());
-                            viewModel.resendTask(taskEntry, selectedModel, true);
+                            viewModel.resendTask(item.taskKey, item.file, selectedModel, true);
                         });
                         ChooseGeminiModelDialogFragment.newInstance(resendRequestKey).show(getSupportFragmentManager(), "ChooseGeminiModel");
                         showSnackbar(getString(R.string.action_choose_gemini_model));
                     } else {
                         onDownloadModelClick(null, () -> {
                             String selectedModel = viewModel.currentModelName.getValue();
-                            viewModel.resendTask(taskEntry, selectedModel, false);
+                            viewModel.resendTask(item.taskKey, item.file, selectedModel, false);
                         });
                     }
                 })
@@ -1168,9 +1138,6 @@ public class MainActivity extends AppCompatActivity {
         }
         if (inAppUpdateManager != null) {
             inAppUpdateManager.unregister();
-        }
-        if (taskAdapter != null) {
-            taskAdapter.unregisterAdapterDataObserver(adapterDataObserver);
         }
         backgroundAnimator.stop();
         binding = null;

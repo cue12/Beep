@@ -60,6 +60,7 @@ public class TranscriptionWorker extends Worker {
     public static final String KEY_RESULT = "transcription_result";
     public static final String KEY_ERROR = "error_msg";
     public static final String KEY_MODEL_NAME = "model_name";
+    public static final String ERROR_OUT_OF_MEMORY = "OUT_OF_MEMORY";
 
     private volatile String activeRequestId;
     private volatile CountDownLatch workLatch;
@@ -164,7 +165,7 @@ public class TranscriptionWorker extends Worker {
             workLatch = new CountDownLatch(1);
             if (isStopped()) {
                 cancelActiveRequest();
-                return finalizeWork(taskKey, startTime, new TaskOutcome(TaskStatus.FAILED, "Transcription cancelled", true), actualModelSelected.get());
+                return finalizeWork(taskKey, startTime, new TaskOutcome(TaskStatus.CANCELLED, null, true), actualModelSelected.get());
             }
 
             App app = (App) getApplicationContext();
@@ -310,9 +311,9 @@ public class TranscriptionWorker extends Worker {
         if (outcome.isError) {
             cancelActiveRequest();
             if (finalOutputText != null && (finalOutputText.contains("OutOfMemory") || finalOutputText.contains("alloc"))) {
-                finalOutputText = "OUT_OF_MEMORY";
+                finalOutputText = ERROR_OUT_OF_MEMORY;
             }
-            if (finalOutputText == null) {
+            if (finalOutputText == null && outcome.status != TaskStatus.CANCELLED && !isCancelledRequested()) {
                 finalOutputText = "Unknown error";
             }
         }
@@ -320,13 +321,16 @@ public class TranscriptionWorker extends Worker {
         if (taskKey != null) {
             try {
                 TaskStatus statusToSave = outcome.status;
+                String persistedResultText = finalOutputText;
                 if (outcome.isError && (statusToSave == TaskStatus.CANCELLED || isCancelledRequested())) {
                     statusToSave = TaskStatus.CANCELLED;
+                    persistedResultText = null;
                 }
                 TaskRepository.getInstance(getApplicationContext()).updateTaskResult(
                         taskKey,
+                        getId().toString(),
                         statusToSave,
-                        finalOutputText,
+                        persistedResultText,
                         selectedModel,
                         elapsedTimeMs
                 );
@@ -347,14 +351,16 @@ public class TranscriptionWorker extends Worker {
             }
             return Result.success(outputBuilder.build());
         } else {
-            if (finalOutputText.getBytes(StandardCharsets.UTF_8).length > 8000) {
+            if (finalOutputText != null && finalOutputText.getBytes(StandardCharsets.UTF_8).length > 8000) {
                 int limit = Math.min(finalOutputText.length(), 2000);
                 if (limit > 0 && Character.isHighSurrogate(finalOutputText.charAt(limit - 1))) {
                     limit--;
                 }
                 finalOutputText = finalOutputText.substring(0, limit) + "... [Truncated]";
             }
-            outputBuilder.putString(KEY_ERROR, finalOutputText);
+            if (finalOutputText != null) {
+                outputBuilder.putString(KEY_ERROR, finalOutputText);
+            }
             return Result.failure(outputBuilder.build());
         }
     }

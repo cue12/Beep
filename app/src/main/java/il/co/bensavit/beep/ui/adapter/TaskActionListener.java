@@ -1,26 +1,26 @@
 package il.co.bensavit.beep.ui.adapter;
 
-import android.view.View;
-import il.co.bensavit.beep.TranscriptionTaskViewModel;
-import il.co.bensavit.beep.data.TaskEntry;
+import androidx.annotation.NonNull;
 
 /**
- * Interface defining user action callbacks for transcription task cards.
+ * Unidirectional Data Flow (UDF) callback interface for user gestures originating from
+ * transcription task cards. Decoupled from ViewModels and persistence entities.
  *
  * <p><b>Architecture Metadata:</b></p>
  * <ul>
- *   <li><b>Threading Model:</b> Main Thread / Thread-Safe Callback Interface</li>
+ *   <li><b>Threading Model:</b> Main Thread / UI Event Callback Interface</li>
  *   <li><b>Singleton / Scope:</b> N/A (Interface contract)</li>
- *   <li><b>Architectural Role:</b> UI Event Callback Interface</li>
+ *   <li><b>Architectural Role:</b> Presentation UI Event Callback Interface</li>
  *   <li><b>Statefulness:</b> Stateless Interface</li>
  * </ul>
  */
 public interface TaskActionListener {
-    void onTaskOptionsRequested(TaskEntry taskEntry, TranscriptionTaskViewModel taskViewModel);
-    void onTaskRemoveRequested(TaskEntry taskEntry, TranscriptionTaskViewModel taskViewModel);
-    void onPlayAudioRequested(TaskEntry taskEntry);
-    void onShowSnackbar(String message, String actionText, View.OnClickListener actionListener);
-    void onToggleAllStateChanged();
-    void onMinimizeOtherTasks(String keepTaskKey);
+    void onTaskLongClicked(@NonNull TaskCardUiState item);
+    void onPlayAudioRequested(@NonNull TaskCardUiState item);
+    void onToggleSummaryRequested(@NonNull String taskKey);
+    void onToggleTranscriptionRequested(@NonNull String taskKey);
+    void onToggleCardExpandedRequested(@NonNull String taskKey);
+    void onMinimizeOtherTasks(@NonNull String keepTaskKey);
     void onSetAllTasksMinimized(boolean minimize);
+    void onCopyTextRequested(@NonNull String text);
 }

@@ -5,78 +5,51 @@ import android.view.View;
 import android.view.ViewGroup;
 
 import androidx.annotation.NonNull;
-import androidx.lifecycle.LifecycleOwner;
 import androidx.recyclerview.widget.DiffUtil;
 import androidx.recyclerview.widget.ListAdapter;
 
+import java.util.List;
 import java.util.Objects;
 
-import il.co.bensavit.beep.MainViewModel;
 import il.co.bensavit.beep.R;
-import il.co.bensavit.beep.data.TaskEntry;
 
 /**
- * RecyclerView ListAdapter managing transcription task item view binding and payload updates.
+ * Stateless RecyclerView ListAdapter diffing immutable {@link TaskCardUiState} snapshots
+ * and dispatching granular payloads to {@link TranscriptionTaskViewHolder} for flicker-free updates.
  *
  * <p><b>Architecture Metadata:</b></p>
  * <ul>
- *   <li><b>Threading Model:</b> Main Thread (UI Thread)</li>
+ *   <li><b>Threading Model:</b> Main Thread (UI Thread) with background DiffUtil computation</li>
  *   <li><b>Singleton / Scope:</b> Not a Singleton (RecyclerView ListAdapter)</li>
  *   <li><b>Architectural Role:</b> Presentation View / List Adapter</li>
- *   <li><b>Statefulness:</b> Stateful (Manages task list items and diffing payloads)</li>
+ *   <li><b>Statefulness:</b> Stateful (Manages AsyncListDiffer snapshot list only)</li>
  * </ul>
  */
-public class TranscriptionTaskAdapter extends ListAdapter<TaskEntry, TranscriptionTaskViewHolder> {
+public class TranscriptionTaskAdapter extends ListAdapter<TaskCardUiState, TranscriptionTaskViewHolder> {
 
-    public static final String PAYLOAD_EXPANSION_CHANGED = "payload_expansion_changed";
-
-    private final LifecycleOwner lifecycleOwner;
-    private final MainViewModel mainViewModel;
     private final TaskActionListener actionListener;
 
-    private static final DiffUtil.ItemCallback<TaskEntry> DIFF_CALLBACK =
-            new DiffUtil.ItemCallback<TaskEntry>() {
+    private static final DiffUtil.ItemCallback<TaskCardUiState> DIFF_CALLBACK =
+            new DiffUtil.ItemCallback<>() {
                 @Override
-                public boolean areItemsTheSame(@NonNull TaskEntry oldItem, @NonNull TaskEntry newItem) {
+                public boolean areItemsTheSame(@NonNull TaskCardUiState oldItem, @NonNull TaskCardUiState newItem) {
                     return Objects.equals(oldItem.taskKey, newItem.taskKey);
                 }
 
                 @Override
-                public boolean areContentsTheSame(@NonNull TaskEntry oldItem, @NonNull TaskEntry newItem) {
-                    return Objects.equals(oldItem.status, newItem.status)
-                            && Objects.equals(oldItem.resultText, newItem.resultText)
-                            && Objects.equals(oldItem.file, newItem.file)
-                            && Objects.equals(oldItem.modelName, newItem.modelName)
-                            && oldItem.elapsedTimeMs == newItem.elapsedTimeMs
-                            && Objects.equals(oldItem.workId, newItem.workId)
-                            && oldItem.isSummaryExpanded == newItem.isSummaryExpanded
-                            && oldItem.isTranscriptionExpanded == newItem.isTranscriptionExpanded
-                            && oldItem.timestamp == newItem.timestamp;
+                public boolean areContentsTheSame(@NonNull TaskCardUiState oldItem, @NonNull TaskCardUiState newItem) {
+                    return oldItem.equals(newItem);
                 }
 
-                @androidx.annotation.Nullable
+                @NonNull
                 @Override
-                public Object getChangePayload(@NonNull TaskEntry oldItem, @NonNull TaskEntry newItem) {
-                    if (Objects.equals(oldItem.status, newItem.status)
-                            && Objects.equals(oldItem.resultText, newItem.resultText)
-                            && Objects.equals(oldItem.file, newItem.file)
-                            && Objects.equals(oldItem.modelName, newItem.modelName)
-                            && oldItem.elapsedTimeMs == newItem.elapsedTimeMs
-                            && Objects.equals(oldItem.workId, newItem.workId)
-                            && oldItem.timestamp == newItem.timestamp
-                            && (oldItem.isSummaryExpanded != newItem.isSummaryExpanded || oldItem.isTranscriptionExpanded != newItem.isTranscriptionExpanded)) {
-                        return PAYLOAD_EXPANSION_CHANGED;
-                    }
-                    return super.getChangePayload(oldItem, newItem);
+                public Object getChangePayload(@NonNull TaskCardUiState oldItem, @NonNull TaskCardUiState newItem) {
+                    return TaskCardUiStateMapper.resolveChangePayload(oldItem, newItem);
                 }
             };
 
-    public TranscriptionTaskAdapter(@NonNull LifecycleOwner lifecycleOwner,
-                                    @NonNull MainViewModel mainViewModel,
-                                    @NonNull TaskActionListener actionListener) {
+    public TranscriptionTaskAdapter(@NonNull TaskActionListener actionListener) {
         super(DIFF_CALLBACK);
-        this.lifecycleOwner = lifecycleOwner;
-        this.mainViewModel = mainViewModel;
         this.actionListener = actionListener;
     }
 
@@ -90,35 +63,40 @@ public class TranscriptionTaskAdapter extends ListAdapter<TaskEntry, Transcripti
 
     @Override
     public void onBindViewHolder(@NonNull TranscriptionTaskViewHolder holder, int position) {
-        holder.bind(getItem(position), lifecycleOwner, mainViewModel, actionListener);
+        holder.bind(getItem(position), actionListener);
     }
 
     @Override
-    public void onBindViewHolder(@NonNull TranscriptionTaskViewHolder holder, int position, @NonNull java.util.List<Object> payloads) {
+    public void onBindViewHolder(
+            @NonNull TranscriptionTaskViewHolder holder,
+            int position,
+            @NonNull List<Object> payloads
+    ) {
         if (!payloads.isEmpty()) {
+            TaskCardUiState item = getItem(position);
+            boolean handledOnlyExpansion = true;
+            boolean handledOnlyProgress = true;
+
             for (Object payload : payloads) {
-                if (PAYLOAD_EXPANSION_CHANGED.equals(payload)) {
-                    holder.bindExpansionState(getItem(position));
-                    return;
+                if (!TaskCardUiStateMapper.PAYLOAD_EXPANSION_CHANGED.equals(payload)) {
+                    handledOnlyExpansion = false;
+                }
+                if (!TaskCardUiStateMapper.PAYLOAD_PROGRESS_CHANGED.equals(payload)) {
+                    handledOnlyProgress = false;
                 }
             }
+
+            if (handledOnlyExpansion) {
+                holder.bindExpansion(item, true);
+                return;
+            }
+            if (handledOnlyProgress) {
+                holder.bindProgress(item);
+                return;
+            }
+            holder.bind(item, actionListener);
+            return;
         }
         super.onBindViewHolder(holder, position, payloads);
-    }
-
-    @Override
-    public void onViewRecycled(@NonNull TranscriptionTaskViewHolder holder) {
-        super.onViewRecycled(holder);
-        holder.unbind();
-    }
-
-    public boolean hasTasksWithResult() {
-        for (int i = 0; i < getItemCount(); i++) {
-            TaskEntry entry = getItem(i);
-            if (entry != null && entry.resultText != null && !entry.resultText.isEmpty()) {
-                return true;
-            }
-        }
-        return false;
     }
 }

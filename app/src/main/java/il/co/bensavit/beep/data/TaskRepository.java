@@ -103,12 +103,13 @@ public class TaskRepository {
         }
 
         if (jsonStr == null || jsonStr.isEmpty()) {
-            notifyLiveData();
+            dispatchLiveDataSnapshot(getTasksSnapshot());
             return;
         }
 
         try {
             JSONArray array = new JSONArray(jsonStr);
+            List<TaskEntry> snapshot;
             synchronized (this) {
                 taskEntries.clear();
                 for (int i = 0; i < array.length(); i++) {
@@ -145,16 +146,16 @@ public class TaskRepository {
                         Logger.e(TAG, "Error parsing task entry at index " + i + ", skipping item", itemException);
                     }
                 }
+                snapshot = getTasksSnapshot();
             }
-            notifyLiveData();
+            dispatchLiveDataSnapshot(snapshot);
         } catch (Exception e) {
             Logger.e(TAG, "Failed to load task entries JSON array from disk", e);
-            notifyLiveData();
+            dispatchLiveDataSnapshot(getTasksSnapshot());
         }
     }
 
-    private synchronized void saveTaskEntriesToDisk() {
-        List<TaskEntry> copyForSave = getTasksSnapshot();
+    private void saveTaskEntriesToDisk(@NonNull List<TaskEntry> copyForSave) {
         executorService.execute(() -> {
             try {
                 JSONArray array = new JSONArray();
@@ -191,8 +192,7 @@ public class TaskRepository {
         });
     }
 
-    private synchronized void notifyLiveData() {
-        List<TaskEntry> snapshot = getTasksSnapshot();
+    private void dispatchLiveDataSnapshot(@NonNull List<TaskEntry> snapshot) {
         if (Looper.myLooper() == Looper.getMainLooper()) {
             _tasksLiveData.setValue(snapshot);
         } else {
@@ -236,165 +236,369 @@ public class TaskRepository {
         return false;
     }
 
-    public synchronized void addTask(@NonNull File file, @NonNull String taskKey) {
-        // Check if task exists first
-        for (TaskEntry entry : taskEntries) {
-            if (entry.taskKey.equals(taskKey)) {
-                return;
-            }
-        }
-        taskEntries.add(new TaskEntry(file, taskKey));
-        saveTaskEntriesToDisk();
-        notifyLiveData();
+    public void addTask(@NonNull File file, @NonNull String taskKey) {
+        addTask(file, taskKey, null, null, System.currentTimeMillis());
     }
 
-    public synchronized void removeTask(@NonNull String taskKey) {
-        boolean removed = false;
-        for (int i = taskEntries.size() - 1; i >= 0; i--) {
-            if (taskEntries.get(i).taskKey.equals(taskKey)) {
-                taskEntries.remove(i);
-                removed = true;
-                break;
+    public void addTask(
+            @NonNull File file,
+            @NonNull String taskKey,
+            @Nullable String workId,
+            @Nullable String modelName,
+            long timestamp
+    ) {
+        List<TaskEntry> snapshot;
+        synchronized (this) {
+            for (TaskEntry entry : taskEntries) {
+                if (entry.taskKey.equals(taskKey)) {
+                    return;
+                }
             }
+            taskEntries.add(new TaskEntry(
+                    file,
+                    taskKey,
+                    TaskStatus.RUNNING,
+                    null,
+                    workId,
+                    0,
+                    true,
+                    true,
+                    modelName,
+                    timestamp
+            ));
+            snapshot = getTasksSnapshot();
+            saveTaskEntriesToDisk(snapshot);
         }
-        if (removed) {
-            saveTaskEntriesToDisk();
-            notifyLiveData();
-        }
+        dispatchLiveDataSnapshot(snapshot);
     }
 
-    public synchronized void updateTaskResult(@NonNull String taskKey, @NonNull TaskStatus status, @Nullable String resultText, @Nullable String modelName, long elapsedTimeMs) {
-        boolean updated = false;
-        for (TaskEntry entry : taskEntries) {
-            if (entry.taskKey.equals(taskKey)) {
-                if (entry.status != status) {
-                    entry.status = status;
-                    updated = true;
-                }
-                if (resultText != null && !Objects.equals(entry.resultText, resultText)) {
-                    entry.resultText = resultText;
-                    updated = true;
-                }
-                if (modelName != null && !modelName.isEmpty() && !Objects.equals(entry.modelName, modelName)) {
-                    entry.modelName = modelName;
-                    updated = true;
-                }
-                if (elapsedTimeMs > 0 && entry.elapsedTimeMs != elapsedTimeMs) {
-                    entry.elapsedTimeMs = elapsedTimeMs;
-                    updated = true;
-                }
-                break;
-            }
-        }
-        if (updated) {
-            saveTaskEntriesToDisk();
-            notifyLiveData();
-        }
-    }
-
-    public synchronized void updateTaskModelName(@NonNull String taskKey, @NonNull String modelName) {
-        boolean updated = false;
-        for (TaskEntry entry : taskEntries) {
-            if (entry.taskKey.equals(taskKey)) {
-                if (!Objects.equals(entry.modelName, modelName)) {
-                    entry.modelName = modelName;
-                    updated = true;
-                }
-                break;
-            }
-        }
-        if (updated) {
-            saveTaskEntriesToDisk();
-            notifyLiveData();
-        }
-    }
-
-    public synchronized void updateTaskWorkId(@NonNull String taskKey, @NonNull String workId) {
-        boolean updated = false;
-        for (TaskEntry entry : taskEntries) {
-            if (entry.taskKey.equals(taskKey)) {
-                if (!Objects.equals(entry.workId, workId)) {
+    public boolean resetTaskForResend(
+            @NonNull String taskKey,
+            @Nullable String workId,
+            @Nullable String modelName
+    ) {
+        List<TaskEntry> snapshot = null;
+        synchronized (this) {
+            for (TaskEntry entry : taskEntries) {
+                if (entry.taskKey.equals(taskKey)) {
+                    entry.status = TaskStatus.RUNNING;
+                    entry.resultText = null;
+                    entry.elapsedTimeMs = 0;
                     entry.workId = workId;
-                    updated = true;
+                    entry.modelName = (modelName != null && !modelName.isEmpty()) ? modelName : null;
+                    snapshot = getTasksSnapshot();
+                    saveTaskEntriesToDisk(snapshot);
+                    break;
                 }
-                break;
             }
         }
-        if (updated) {
-            saveTaskEntriesToDisk();
-            notifyLiveData();
+        if (snapshot != null) {
+            dispatchLiveDataSnapshot(snapshot);
+            return true;
+        }
+        return false;
+    }
+
+    public void removeTask(@NonNull String taskKey) {
+        List<TaskEntry> snapshot = null;
+        synchronized (this) {
+            for (int i = taskEntries.size() - 1; i >= 0; i--) {
+                if (taskEntries.get(i).taskKey.equals(taskKey)) {
+                    taskEntries.remove(i);
+                    snapshot = getTasksSnapshot();
+                    saveTaskEntriesToDisk(snapshot);
+                    break;
+                }
+            }
+        }
+        if (snapshot != null) {
+            dispatchLiveDataSnapshot(snapshot);
         }
     }
 
-    public synchronized void updateTaskFile(@NonNull String taskKey, @NonNull File newFile) {
-        boolean updated = false;
-        for (TaskEntry entry : taskEntries) {
-            if (entry.taskKey.equals(taskKey)) {
-                entry.file = newFile;
-                updated = true;
-                break;
+    public void updateTaskResult(
+            @NonNull String taskKey,
+            @NonNull TaskStatus status,
+            @Nullable String resultText,
+            @Nullable String modelName,
+            long elapsedTimeMs
+    ) {
+        updateTaskResult(taskKey, null, status, resultText, modelName, elapsedTimeMs);
+    }
+
+    public void updateTaskResult(
+            @NonNull String taskKey,
+            @Nullable String expectedWorkId,
+            @NonNull TaskStatus status,
+            @Nullable String resultText,
+            @Nullable String modelName,
+            long elapsedTimeMs
+    ) {
+        List<TaskEntry> snapshot = null;
+        synchronized (this) {
+            boolean updated = false;
+            for (TaskEntry entry : taskEntries) {
+                if (entry.taskKey.equals(taskKey)) {
+                    if (expectedWorkId != null && entry.workId != null && !entry.workId.equals(expectedWorkId)) {
+                        return;
+                    }
+                    if (entry.status != status) {
+                        entry.status = status;
+                        updated = true;
+                    }
+                    if (status == TaskStatus.CANCELLED && entry.resultText != null && resultText == null) {
+                        entry.resultText = null;
+                        updated = true;
+                    } else if (resultText != null && !Objects.equals(entry.resultText, resultText)) {
+                        entry.resultText = resultText;
+                        updated = true;
+                    }
+                    if (modelName != null && !modelName.isEmpty() && !Objects.equals(entry.modelName, modelName)) {
+                        entry.modelName = modelName;
+                        updated = true;
+                    }
+                    if (elapsedTimeMs > 0 && entry.elapsedTimeMs != elapsedTimeMs) {
+                        entry.elapsedTimeMs = elapsedTimeMs;
+                        updated = true;
+                    }
+                    break;
+                }
+            }
+            if (updated) {
+                snapshot = getTasksSnapshot();
+                saveTaskEntriesToDisk(snapshot);
             }
         }
-        if (updated) {
-            saveTaskEntriesToDisk();
-            notifyLiveData();
+        if (snapshot != null) {
+            dispatchLiveDataSnapshot(snapshot);
         }
     }
 
-    public synchronized void updateTaskExpandState(@NonNull String taskKey, boolean isSummaryExpanded, boolean isTranscriptionExpanded) {
-        boolean updated = false;
-        for (TaskEntry entry : taskEntries) {
-            if (entry.taskKey.equals(taskKey)) {
+    /**
+     * Reconciles a task's terminal state only if it is still {@link TaskStatus#RUNNING}.
+     * Used as a fallback if WorkManager terminates externally without running worker finalization,
+     * ensuring a single canonical update and preventing duplicate emissions.
+     */
+    public boolean reconcileTerminalStateIfRunning(
+            @NonNull String taskKey,
+            @NonNull TaskStatus terminalStatus,
+            @Nullable String resultText,
+            @Nullable String modelName,
+            long elapsedTimeMs
+    ) {
+        if (terminalStatus == TaskStatus.RUNNING) {
+            return false;
+        }
+        List<TaskEntry> snapshot = null;
+        synchronized (this) {
+            for (TaskEntry entry : taskEntries) {
+                if (entry.taskKey.equals(taskKey)) {
+                    if (entry.status != TaskStatus.RUNNING) {
+                        return false;
+                    }
+                    entry.status = terminalStatus;
+                    entry.resultText = resultText;
+                    if (modelName != null && !modelName.isEmpty()) {
+                        entry.modelName = modelName;
+                    }
+                    if (elapsedTimeMs > 0) {
+                        entry.elapsedTimeMs = elapsedTimeMs;
+                    }
+                    snapshot = getTasksSnapshot();
+                    saveTaskEntriesToDisk(snapshot);
+                    break;
+                }
+            }
+        }
+        if (snapshot != null) {
+            dispatchLiveDataSnapshot(snapshot);
+            return true;
+        }
+        return false;
+    }
+
+    public void updateTaskModelName(@NonNull String taskKey, @NonNull String modelName) {
+        List<TaskEntry> snapshot = null;
+        synchronized (this) {
+            for (TaskEntry entry : taskEntries) {
+                if (entry.taskKey.equals(taskKey)) {
+                    if (!Objects.equals(entry.modelName, modelName)) {
+                        entry.modelName = modelName;
+                        snapshot = getTasksSnapshot();
+                        saveTaskEntriesToDisk(snapshot);
+                    }
+                    break;
+                }
+            }
+        }
+        if (snapshot != null) {
+            dispatchLiveDataSnapshot(snapshot);
+        }
+    }
+
+    public void updateTaskWorkId(@NonNull String taskKey, @NonNull String workId) {
+        List<TaskEntry> snapshot = null;
+        synchronized (this) {
+            for (TaskEntry entry : taskEntries) {
+                if (entry.taskKey.equals(taskKey)) {
+                    if (!Objects.equals(entry.workId, workId)) {
+                        entry.workId = workId;
+                        snapshot = getTasksSnapshot();
+                        saveTaskEntriesToDisk(snapshot);
+                    }
+                    break;
+                }
+            }
+        }
+        if (snapshot != null) {
+            dispatchLiveDataSnapshot(snapshot);
+        }
+    }
+
+    public void updateTaskFile(@NonNull String taskKey, @NonNull File newFile) {
+        List<TaskEntry> snapshot = null;
+        synchronized (this) {
+            for (TaskEntry entry : taskEntries) {
+                if (entry.taskKey.equals(taskKey)) {
+                    entry.file = newFile;
+                    snapshot = getTasksSnapshot();
+                    saveTaskEntriesToDisk(snapshot);
+                    break;
+                }
+            }
+        }
+        if (snapshot != null) {
+            dispatchLiveDataSnapshot(snapshot);
+        }
+    }
+
+    public void updateTaskExpandState(@NonNull String taskKey, boolean isSummaryExpanded, boolean isTranscriptionExpanded) {
+        List<TaskEntry> snapshot = null;
+        synchronized (this) {
+            for (TaskEntry entry : taskEntries) {
+                if (entry.taskKey.equals(taskKey)) {
+                    if (entry.isSummaryExpanded != isSummaryExpanded || entry.isTranscriptionExpanded != isTranscriptionExpanded) {
+                        entry.isSummaryExpanded = isSummaryExpanded;
+                        entry.isTranscriptionExpanded = isTranscriptionExpanded;
+                        snapshot = getTasksSnapshot();
+                        saveTaskEntriesToDisk(snapshot);
+                    }
+                    break;
+                }
+            }
+        }
+        if (snapshot != null) {
+            dispatchLiveDataSnapshot(snapshot);
+        }
+    }
+
+    public void toggleSummaryExpanded(@NonNull String taskKey) {
+        List<TaskEntry> snapshot = null;
+        synchronized (this) {
+            for (TaskEntry entry : taskEntries) {
+                if (entry.taskKey.equals(taskKey)) {
+                    entry.isSummaryExpanded = !entry.isSummaryExpanded;
+                    snapshot = getTasksSnapshot();
+                    saveTaskEntriesToDisk(snapshot);
+                    break;
+                }
+            }
+        }
+        if (snapshot != null) {
+            dispatchLiveDataSnapshot(snapshot);
+        }
+    }
+
+    public void toggleTranscriptionExpanded(@NonNull String taskKey) {
+        List<TaskEntry> snapshot = null;
+        synchronized (this) {
+            for (TaskEntry entry : taskEntries) {
+                if (entry.taskKey.equals(taskKey)) {
+                    entry.isTranscriptionExpanded = !entry.isTranscriptionExpanded;
+                    snapshot = getTasksSnapshot();
+                    saveTaskEntriesToDisk(snapshot);
+                    break;
+                }
+            }
+        }
+        if (snapshot != null) {
+            dispatchLiveDataSnapshot(snapshot);
+        }
+    }
+
+    public void toggleCardExpanded(@NonNull String taskKey) {
+        List<TaskEntry> snapshot = null;
+        synchronized (this) {
+            for (TaskEntry entry : taskEntries) {
+                if (entry.taskKey.equals(taskKey)) {
+                    boolean newState = !(entry.isSummaryExpanded || entry.isTranscriptionExpanded);
+                    entry.isSummaryExpanded = newState;
+                    entry.isTranscriptionExpanded = newState;
+                    snapshot = getTasksSnapshot();
+                    saveTaskEntriesToDisk(snapshot);
+                    break;
+                }
+            }
+        }
+        if (snapshot != null) {
+            dispatchLiveDataSnapshot(snapshot);
+        }
+    }
+
+    public void updateAllTaskExpandStates(boolean isSummaryExpanded, boolean isTranscriptionExpanded) {
+        List<TaskEntry> snapshot = null;
+        synchronized (this) {
+            boolean updated = false;
+            for (TaskEntry entry : taskEntries) {
                 if (entry.isSummaryExpanded != isSummaryExpanded || entry.isTranscriptionExpanded != isTranscriptionExpanded) {
                     entry.isSummaryExpanded = isSummaryExpanded;
                     entry.isTranscriptionExpanded = isTranscriptionExpanded;
                     updated = true;
                 }
-                break;
+            }
+            if (updated) {
+                snapshot = getTasksSnapshot();
+                saveTaskEntriesToDisk(snapshot);
             }
         }
-        if (updated) {
-            saveTaskEntriesToDisk();
-            notifyLiveData();
+        if (snapshot != null) {
+            dispatchLiveDataSnapshot(snapshot);
         }
     }
 
-    public synchronized void updateAllTaskExpandStates(boolean isSummaryExpanded, boolean isTranscriptionExpanded) {
-        boolean updated = false;
-        for (TaskEntry entry : taskEntries) {
-            if (entry.isSummaryExpanded != isSummaryExpanded || entry.isTranscriptionExpanded != isTranscriptionExpanded) {
-                entry.isSummaryExpanded = isSummaryExpanded;
-                entry.isTranscriptionExpanded = isTranscriptionExpanded;
-                updated = true;
+    public void setOtherTasksMinimized(@NonNull String keepTaskKey) {
+        List<TaskEntry> snapshot = null;
+        synchronized (this) {
+            boolean updated = false;
+            for (TaskEntry entry : taskEntries) {
+                boolean shouldExpand = Objects.equals(entry.taskKey, keepTaskKey);
+                if (entry.isSummaryExpanded != shouldExpand || entry.isTranscriptionExpanded != shouldExpand) {
+                    entry.isSummaryExpanded = shouldExpand;
+                    entry.isTranscriptionExpanded = shouldExpand;
+                    updated = true;
+                }
+            }
+            if (updated) {
+                snapshot = getTasksSnapshot();
+                saveTaskEntriesToDisk(snapshot);
             }
         }
-        if (updated) {
-            saveTaskEntriesToDisk();
-            notifyLiveData();
+        if (snapshot != null) {
+            dispatchLiveDataSnapshot(snapshot);
         }
     }
 
-    public synchronized void setOtherTasksMinimized(@NonNull String keepTaskKey) {
-        boolean updated = false;
-        for (TaskEntry entry : taskEntries) {
-            boolean shouldExpand = Objects.equals(entry.taskKey, keepTaskKey);
-            if (entry.isSummaryExpanded != shouldExpand || entry.isTranscriptionExpanded != shouldExpand) {
-                entry.isSummaryExpanded = shouldExpand;
-                entry.isTranscriptionExpanded = shouldExpand;
-                updated = true;
+    public void clearAllTasks() {
+        List<TaskEntry> snapshot = null;
+        synchronized (this) {
+            if (!taskEntries.isEmpty()) {
+                taskEntries.clear();
+                snapshot = getTasksSnapshot();
+                saveTaskEntriesToDisk(snapshot);
             }
         }
-        if (updated) {
-            saveTaskEntriesToDisk();
-            notifyLiveData();
-        }
-    }
-
-    public synchronized void clearAllTasks() {
-        if (!taskEntries.isEmpty()) {
-            taskEntries.clear();
-            saveTaskEntriesToDisk();
-            notifyLiveData();
+        if (snapshot != null) {
+            dispatchLiveDataSnapshot(snapshot);
         }
     }
 }

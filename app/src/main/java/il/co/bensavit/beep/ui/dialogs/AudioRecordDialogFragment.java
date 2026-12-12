@@ -259,7 +259,7 @@ public class AudioRecordDialogFragment extends DialogFragment {
         setupInitialUI();
         setupClickListeners();
 
-        viewModel.getTasksLiveData().observe(this, tasks -> syncPlaybackWithTranscriptionState());
+        viewModel.taskUiItems.observe(this, items -> syncPlaybackWithTranscriptionState());
         viewModel.appExecutionState.observe(this, state -> syncPlaybackWithTranscriptionState());
 
         int dialogTitleRes = isReadOnlyPlayback()

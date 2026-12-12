@@ -107,12 +107,16 @@ Responsible for handling user interactions, rendering system state, managing the
   * Hosts toolbar menu actions (Select Audio Language, Model Downloader, Log Window, Gemini Configuration, Check for Updates, About, Record Audio).
   * Orchestrates interactive user onboarding prompts via `MaterialTapTargetPrompt`.
 * **[MainViewModel](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/MainViewModel.java)**:
-  * Application-scoped ViewModel providing `LiveData` for UI state (`isProgressVisible`, `isGeminiSelected`, `currentModelName`, `downloadProgress`, `userMessage`).
-  * Manages audio/video file conversion and preparation pipelines (`prepareAudioFile`), extracting audio tracks from video containers and standardizing all incoming non-WAV media files to 16kHz mono WAV format using `AudioConverter` with elevated OS thread priority (`THREAD_PRIORITY_MORE_FAVORABLE`) prior to task dispatching for both Gemini and Whisper engines. Deletes original raw video stream files immediately after conversion so only `.wav` files remain in history.
-  * Maintains `activeTaskEntries` (`List<TaskEntry>`), tracking active transcription task handles (`file`, `taskKey`, `status`, `resultText`, `workId`, `elapsedTimeMs`, `isSummaryExpanded`, `isTranscriptionExpanded`) across Activity configuration changes and persisting task states to `EncryptedSharedPreferences` (`PREFS_NAME_TASKS_SECURE` / `beep_tasks_secure`) with automatic migration from legacy unencrypted SharedPreferences (`beep_tasks`).
-  * Exposes `getTaskEntry(taskKey)` and `updateTaskExpandState()` to manage and persist collapsible view section preferences for task cards.
+  * Presentation state facade exposing reactive `LiveData` streams (`taskUiItems`, `newlyAddedTaskKey`, `isProgressVisible`, `isGeminiSelected`, `currentModelName`, `downloadProgress`, `userMessage`, `appExecutionState`).
+  * Manages audio/video file conversion and preparation pipelines (`prepareAudioFile`), standardizing incoming non-WAV media files to 16kHz mono WAV format via `AudioConverter` and starting transcription tasks directly via `TaskExecutionCoordinator`.
+  * Combines `TaskRepository.getTasksLiveData()`, sort order, active model defaults, and transient in-memory `TaskProgress` via `MediatorLiveData<List<TaskCardUiState>>` and `TaskCardUiStateMapper`.
+* **[TaskExecutionCoordinator](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/TaskExecutionCoordinator.java)**:
+  * Single-responsibility task execution orchestrator owned by `MainViewModel`. Manages the per-task `ViewModelStore`, atomic `startTask` / `resendTask` / `removeTask` / `clearAllTasks` lifecycles, automatic process-death `workId` re-attachment, transient in-memory `LiveData<Map<String, TaskProgress>>`, and one-shot completion callbacks (auto-copy and `OUT_OF_MEMORY` fallback).
 * **[TranscriptionTaskViewModel](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/TranscriptionTaskViewModel.java)**:
-  * Dedicated Task ViewModel managing the state, progress messages, and execution lifecycle of an active transcription job enqueued via `WorkManager`.
+  * Internal per-task WorkManager execution and observation wrapper owned exclusively by `TaskExecutionCoordinator` (never observed directly by `RecyclerView` ViewHolders).
+* **Stateless Task Card Presentation Components (`il.co.bensavit.beep.ui.adapter`)**:
+  * **[TranscriptionTaskAdapter](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/ui/adapter/TranscriptionTaskAdapter.java)** & **[TranscriptionTaskViewHolder](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/ui/adapter/TranscriptionTaskViewHolder.java)**: Stateless `ListAdapter` + ViewHolder rendering immutable `TaskCardUiState` snapshots via granular payloads (`PAYLOAD_EXPANSION_CHANGED`, `PAYLOAD_PROGRESS_CHANGED`, `PAYLOAD_CONTENT_CHANGED`) and forwarding all gestures upward through `TaskActionListener`.
+  * **Pure JVM-Testable Models & Helpers**: `TaskProgress`, `TaskProgressParser`, `TaskResultParser`, `TaskCardUiState`, and `TaskCardUiStateMapper`.
 * **Modular UI Components & Dialogs**:
   * **[HistoryFilePicker](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/ui/HistoryFilePicker.java)**: Bottom sheet / dialog for managing and selecting previously processed audio files.
   * **[ModelPickerAndDownloader](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/ui/ModelPickerAndDownloader.java)**: Custom Material dialog displaying available remote models alongside local status badges via `ModelDownloadListAdapter`. Includes a neutral action button for quick access to Gemini API configuration and language-model conflict checking (`ModelUtils.isLanguageConflicting`) to warn users when an English-only model (`.en`) is selected with a non-English target language.
@@ -511,9 +515,10 @@ sequenceDiagram
 | Package & Class Name | Threading Model | Singleton Status / Scope | Architectural Role | Statefulness | Synchronization / Thread Guarantee |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **`il.co.bensavit.beep.MainActivity`** | Main Thread (UI Thread) | Not a Singleton (Activity) | Presentation View / UI Host | Stateful | Main Looper / ViewBinding |
-| **`il.co.bensavit.beep.MainViewModel`** | Main Thread (State Owner) | ViewModel-Scoped (Activity) | Presentation ViewModel / State Holder | Stateful | Main Thread / LiveData observers |
-| **`il.co.bensavit.beep.TranscriptionTaskViewModel`** | Main Thread (State Owner) | ViewModel-Scoped (Task) | Task ViewModel / Work Observer | Stateful | Main Thread / WorkManager LiveData |
-| **`il.co.bensavit.beep.TaskStateListener`** | Main Thread / Callback | N/A (Interface) | UI Event Listener Interface | Stateless | Main Looper callback |
+| **`il.co.bensavit.beep.MainViewModel`** | Main Thread (State Owner) | ViewModel-Scoped (Activity) | Presentation ViewModel / UI State Facade | Stateful | Main Thread / MediatorLiveData |
+| **`il.co.bensavit.beep.TaskExecutionCoordinator`** | Main Thread / Thread-Safe | ViewModel-Scoped (MainViewModel) | Task Execution Orchestrator | Stateful | Synchronized lifecycle & transient progress map |
+| **`il.co.bensavit.beep.TranscriptionTaskViewModel`** | Main Thread (State Owner) | ViewModel-Scoped (Task) | Internal WorkManager Observer Wrapper | Stateful | Main Thread / WorkManager LiveData |
+| **`il.co.bensavit.beep.TaskStateListener`** | Main Thread / Callback | N/A (Interface) | Task Execution Event Callback Interface | Stateless | Main Looper callback |
 | **`il.co.bensavit.beep.app.App`** | Multiple Threads | Application Singleton | Application Host & Executor Pool | Stateful | Android Application lifecycle |
 | **`il.co.bensavit.beep.audio.AudioPreparer`** | Background Thread | Not a Singleton (Helper) | Audio Converter & Cache Helper | Stateless | Background Executor |
 | **`il.co.bensavit.beep.audio.PcmWavRecorder`** | Main + Capture Thread | Not a Singleton (Recorder) | Direct 16kHz PCM WAV Recorder | Stateful | Synchronized lifecycle lock & atomics |
@@ -543,9 +548,14 @@ sequenceDiagram
 | **`il.co.bensavit.beep.ui.ModelDownloadListAdapter`** | Main Thread (UI Thread) | Not a Singleton (Adapter) | Model Catalog List Adapter | Stateful | RecyclerView UI thread |
 | **`il.co.bensavit.beep.ui.ModelPickerAndDownloader`** | Main Thread (UI Thread) | N/A (Utility Class) | Model Selection Dialog Controller | Stateless | Main Looper / Dialog UI |
 | **`il.co.bensavit.beep.ui.TutorialManager`** | Main Thread (UI Thread) | Not a Singleton (Controller) | Material Onboarding Prompt Controller| Stateful | Main Looper / TapTargetSequence |
-| **`il.co.bensavit.beep.ui.adapter.TaskActionListener`** | Main Thread / Callback | N/A (Interface) | Task Action Callback Interface | Stateless | UI event contract |
-| **`il.co.bensavit.beep.ui.adapter.TranscriptionTaskAdapter`** | Main Thread (UI Thread) | Not a Singleton (Adapter) | Task Card RecyclerView Adapter | Stateful | RecyclerView UI thread |
-| **`il.co.bensavit.beep.ui.adapter.TranscriptionTaskViewHolder`** | Main Thread (UI Thread) | Not a Singleton (ViewHolder) | Task Card View Holder & UI Bindings | Stateful | ViewBinding & layout animations |
+| **`il.co.bensavit.beep.ui.adapter.TaskActionListener`** | Main Thread / Callback | N/A (Interface) | Task UDF Action Callback Interface | Stateless | UI event contract |
+| **`il.co.bensavit.beep.ui.adapter.TaskCardUiState`** | Thread-Safe / Data | Not a Singleton (Value Object) | Immutable Task Card UI State | Immutable | Read-only value object |
+| **`il.co.bensavit.beep.ui.adapter.TaskCardUiStateMapper`** | Thread-Safe / Functional | N/A (Utility Class) | Pure Task UI State Projector & Payload Classifier | Stateless | Pure static functions |
+| **`il.co.bensavit.beep.ui.adapter.TaskProgress`** | Thread-Safe / Data | Not a Singleton (Value Object) | Immutable Transient Task Progress Snapshot | Immutable | Read-only value object |
+| **`il.co.bensavit.beep.ui.adapter.TaskProgressParser`** | Thread-Safe / Functional | N/A (Utility Class) | Pure WorkManager Progress Payload Parser | Stateless | Pure static functions |
+| **`il.co.bensavit.beep.ui.adapter.TaskResultParser`** | Thread-Safe / Functional | N/A (Utility Class) | Pure Structured JSON / Plain Result Parser | Stateless | Pure static functions |
+| **`il.co.bensavit.beep.ui.adapter.TranscriptionTaskAdapter`** | Main Thread (UI Thread) | Not a Singleton (Adapter) | Stateless Task Card RecyclerView Adapter | Stateful | AsyncListDiffer & granular payloads |
+| **`il.co.bensavit.beep.ui.adapter.TranscriptionTaskViewHolder`** | Main Thread (UI Thread) | Not a Singleton (ViewHolder) | Stateless Task Card View Renderer | Stateless | Pure view binding & single-path animations |
 | **`il.co.bensavit.beep.ui.anim.*`** | Main Thread (UI Thread) | Not a Singleton (Drawables) | Custom Drawables & Animators | Stateful | Canvas rendering on Main Thread |
 | **`il.co.bensavit.beep.ui.dialogs.*`** | Main Thread (UI Thread) | Not a Singleton (Dialogs) | Modal UI Dialog Fragments | Stateful | Fragment lifecycle on Main Thread |
 | **`il.co.bensavit.beep.utils.AssetUtils`** | Thread-Safe / Utility | N/A (Utility Class) | Asset Reader Helper | Stateless | Pure static functions |
@@ -590,11 +600,11 @@ The application enforces strict exception safety and state synchronization guara
 
 5. **Activity Configuration Change & Task Persistence (`TaskEntry`)**:
    * **Purpose & Lifetime**: `TaskEntry` is a data model (`File file`, `String taskKey`, `Status status`, `String resultText`, `String workId`, `long elapsedTimeMs`, `boolean isSummaryExpanded`, `boolean isTranscriptionExpanded`) managed inside `MainViewModel` and backed by persistent storage (`EncryptedSharedPreferences`).
-   * **Re-binding on Recreation**: Because `MainViewModel` survives Activity recreation (e.g., orientation changes, dark mode toggles) and loads persistent task records from disk, `MainViewModel` retains task entries and child `TranscriptionTaskViewModel` instances in its `taskViewModelStore`. Upon `MainActivity.onCreate()`, `restoreExistingTasks()` queries `getActiveTaskEntries()` and re-binds both running and completed UI cards without restarting tasks.
-   * **Collapsible State Persistence**: Collapsing or expanding individual summary or transcription sections dispatches `updateTaskExpandState()`, which updates `TaskEntry` in memory and saves it to encrypted `SharedPreferences`. Restored tasks query `getTaskEntry(taskKey)` to preserve section visibility preferences across Activity recreations and app relaunches.
+   * **Re-binding on Recreation**: Because `MainViewModel` and `TaskExecutionCoordinator` survive Activity recreation and observe `TaskRepository` (SSOT), running tasks automatically re-attach their WorkManager observers on launch/recreation and project into `taskUiItems` without ViewHolder involvement.
+   * **Collapsible State Persistence**: Collapsing or expanding individual summary or transcription sections dispatches atomic toggles (`toggleSummaryExpanded`, `toggleTranscriptionExpanded`, `toggleCardExpanded`) to `TaskRepository`, flowing back down via `PAYLOAD_EXPANSION_CHANGED` to animate once in `TranscriptionTaskViewHolder.bindExpansion`.
    * **Explicit Removal Lifecycle**: Tasks remain persisted on disk and displayed in the task container until explicitly removed by the user (via long-press card removal or the "Clear All" action).
-   * **Engine Agnostic**: `TaskEntry` operates identically for both online (Gemini) and offline (Whisper) tasks because execution mode, progress, and text outputs are encapsulated inside `TranscriptionTaskViewModel` and `TranscriptionWorker`. Online Gemini tasks store raw JSON payloads containing transcription and summary, which are dynamically parsed into structured collapsible sections (`container_summary` and `container_transcription`) by `MainActivity.displayTaskResult()` when displayed or restored.
-   * **Single-Event Consumption Hygiene**: Single-event LiveData (`onFileReadyForTranscription`) is cleared (`clearOnFileReadyForTranscription()`) immediately after consumption to prevent duplicate task triggers when observers resubscribe during Activity recreation.
+   * **Engine Agnostic**: `TaskEntry` operates identically for both online (Gemini) and offline (Whisper) tasks because execution mode, progress, and canonical outputs are persisted once by `TranscriptionWorker` and projected into immutable `TaskCardUiState` items by `TaskCardUiStateMapper` + `TaskResultParser`.
+   * **Single-Event Scroll Hygiene**: One-shot `newlyAddedTaskKey` LiveData is cleared via `consumeNewlyAddedTaskKey()` immediately upon consumption and applied inside `ListAdapter.submitList`'s `commitCallback` so scrolling never races with background DiffUtil.
 
 ---
 

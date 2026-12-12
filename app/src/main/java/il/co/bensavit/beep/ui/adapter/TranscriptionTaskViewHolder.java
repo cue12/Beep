@@ -1,8 +1,5 @@
 package il.co.bensavit.beep.ui.adapter;
 
-import android.app.Application;
-import android.content.ClipData;
-import android.content.ClipboardManager;
 import android.content.Context;
 import android.text.method.LinkMovementMethod;
 import android.view.View;
@@ -11,51 +8,42 @@ import android.widget.ImageView;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.appcompat.widget.PopupMenu;
 import androidx.core.text.HtmlCompat;
-import androidx.lifecycle.LifecycleOwner;
-import androidx.lifecycle.Observer;
-import androidx.lifecycle.ViewModelProvider;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.transition.TransitionManager;
 
 import com.google.android.material.button.MaterialButton;
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.progressindicator.CircularProgressIndicator;
 
-import org.json.JSONException;
-import org.json.JSONObject;
-
-import java.io.File;
 import java.util.Objects;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-import il.co.bensavit.beep.MainViewModel;
 import il.co.bensavit.beep.R;
-import il.co.bensavit.beep.data.TaskEntry;
 import il.co.bensavit.beep.data.TaskStatus;
-import il.co.bensavit.beep.TranscriptionTaskViewModel;
+import il.co.bensavit.beep.services.TranscriptionWorker;
 import il.co.bensavit.beep.ui.anim.LightTextureDrawable;
 import il.co.bensavit.beep.ui.anim.ShimmerDrawable;
-import il.co.bensavit.beep.utils.FileUtils;
 import il.co.bensavit.beep.utils.ModelUtils;
 
 /**
- * ViewHolder class responsible for binding transcription task entries to their card UI views.
- * Handles layout animations, collapsible summary/transcription sections, and context menu options.
+ * Stateless ViewHolder responsible solely for rendering immutable {@link TaskCardUiState}
+ * snapshots into task card views and forwarding user gestures through {@link TaskActionListener}.
+ * Holds zero LiveData observers, zero ViewModel references, and zero dialog builders.
  *
  * <p><b>Architecture Metadata:</b></p>
  * <ul>
  *   <li><b>Threading Model:</b> Main Thread (UI Thread)</li>
  *   <li><b>Singleton / Scope:</b> Not a Singleton (RecyclerView ViewHolder)</li>
- *   <li><b>Architectural Role:</b> Presentation View Component / ViewHolder</li>
- *   <li><b>Statefulness:</b> Stateful (Manages ViewBinding elements, observers, and expansion animations)</li>
+ *   <li><b>Architectural Role:</b> Presentation View Component / Stateless ViewHolder</li>
+ *   <li><b>Statefulness:</b> Stateless wrt domain state (Caches only last bound item reference for in-place diffing)</li>
  * </ul>
  */
 public class TranscriptionTaskViewHolder extends RecyclerView.ViewHolder {
 
-    private final View taskCard;
+    private static final Pattern HTML_TAG_PATTERN = Pattern.compile("<[a-zA-Z/][^>]*>");
+
     private final TextView fileNameTv;
     private final TextView percentTv;
     private final TextView elapsedTimeTv;
@@ -78,13 +66,14 @@ public class TranscriptionTaskViewHolder extends RecyclerView.ViewHolder {
     private final MaterialButton maximizeBtn;
     private final MaterialButton playTaskAudioBtn;
 
-    private Observer<String> textObserver;
-    private Observer<Boolean> progressObserver;
-    private TranscriptionTaskViewModel currentTaskViewModel;
+    @Nullable
+    private TaskCardUiState boundItem;
+    @Nullable
+    private String boundRenderedResultText;
 
     public TranscriptionTaskViewHolder(@NonNull View itemView) {
         super(itemView);
-        taskCard = itemView.findViewById(R.id.task_card);
+        View taskCard = itemView.findViewById(R.id.task_card);
         LightTextureDrawable.attachTo(taskCard);
         ShimmerDrawable.attachTo(taskCard);
 
@@ -115,358 +104,253 @@ public class TranscriptionTaskViewHolder extends RecyclerView.ViewHolder {
         resultTv.setMovementMethod(LinkMovementMethod.getInstance());
     }
 
-    public void unbind() {
-        if (currentTaskViewModel != null) {
-            if (textObserver != null) {
-                currentTaskViewModel.transcriptionText.removeObserver(textObserver);
-                textObserver = null;
-            }
-            if (progressObserver != null) {
-                currentTaskViewModel.isProgressVisible.removeObserver(progressObserver);
-                progressObserver = null;
-            }
-            currentTaskViewModel = null;
+    public void bind(@NonNull TaskCardUiState item, @NonNull TaskActionListener actionListener) {
+        boolean isSameTask = boundItem != null && Objects.equals(boundItem.taskKey, item.taskKey);
+        if (!isSameTask) {
+            TransitionManager.endTransitions((ViewGroup) itemView);
+            hideResultViews();
+            boundRenderedResultText = null;
         }
-    }
-
-    private void resetResultViews() {
-        resultContainer.setVisibility(View.GONE);
-        maximizeBtn.setVisibility(View.GONE);
-        structuredContainer.setVisibility(View.GONE);
-        summaryContainer.setVisibility(View.GONE);
-        summaryBody.setText("");
-        summaryBody.setVisibility(View.GONE);
-        transcriptionContainer.setVisibility(View.GONE);
-        transcriptionBody.setText("");
-        transcriptionBody.setVisibility(View.GONE);
-        resultTv.setText("");
-        resultTv.setVisibility(View.GONE);
-        elapsedTimeTv.setText("");
-        elapsedTimeTv.setVisibility(View.GONE);
-    }
-
-    public void bind(@NonNull TaskEntry taskEntry,
-                     @NonNull LifecycleOwner lifecycleOwner,
-                     @NonNull MainViewModel mainViewModel,
-                     @NonNull TaskActionListener actionListener) {
-        unbind();
-        resetResultViews();
+        boundItem = item;
 
         Context context = itemView.getContext();
-        File currentFile = taskEntry.file;
-        fileNameTv.setText(currentFile.getName());
+        fileNameTv.setText(item.fileName);
 
-        String taskKey = taskEntry.taskKey;
-        final String[] currentTaskModel = new String[]{ taskEntry.modelName };
-
-        TranscriptionTaskViewModel taskViewModel = mainViewModel.getOrCreateTaskViewModel(taskKey);
-        taskViewModel.initTask(taskKey, mainViewModel);
-        currentTaskViewModel = taskViewModel;
-
-        long startTime = taskEntry.timestamp > 0 ? taskEntry.timestamp : System.currentTimeMillis();
-
-        if (taskEntry.status != TaskStatus.RUNNING) {
+        if (item.isRunning()) {
+            hideResultViews();
+            boundRenderedResultText = null;
+            elapsedTimeTv.setVisibility(View.GONE);
+            bindProgress(item);
+        } else {
             progressBar.setVisibility(View.GONE);
             percentTv.setVisibility(View.GONE);
-            if (taskEntry.elapsedTimeMs > 0) {
-                long elapsedMs = taskEntry.elapsedTimeMs;
-                long secs = (elapsedMs / 1000) % 60;
-                long mins = (elapsedMs / (1000 * 60)) % 60;
-                long tenths = (elapsedMs % 1000) / 100;
-                elapsedTimeTv.setText(context.getString(R.string.elapsed_time_format, mins, secs, tenths));
-                elapsedTimeTv.setVisibility(View.VISIBLE);
-            } else {
-                elapsedTimeTv.setVisibility(View.GONE);
-            }
+            bindElapsedTime(context, item.elapsedTimeMs);
 
-            if (taskEntry.status == TaskStatus.SUCCEEDED && taskEntry.resultText != null) {
-                String modelName = resolveTaskModelName(mainViewModel, taskEntry, taskEntry.modelName);
-                String displayName = ModelUtils.formatModelDisplayName(context, modelName);
-                statusTv.setText(context.getString(R.string.transcription_complete, displayName));
-                displayTaskResult(taskKey, taskEntry.resultText, taskEntry, mainViewModel, actionListener);
-                taskViewModel.setRestoredResult(taskEntry.resultText, false);
-            } else if (taskEntry.resultText != null) {
-                statusTv.setText(taskEntry.resultText);
-                taskViewModel.setRestoredResult(taskEntry.resultText, false);
-            }
-        } else {
-            String currentText = taskViewModel.transcriptionText.getValue();
-            boolean isRunning = Boolean.TRUE.equals(taskViewModel.isProgressVisible.getValue());
-            if (currentText != null && !currentText.isEmpty() && !currentText.equals(context.getString(R.string.transcription_starting))) {
-                applyProgressUI(context, currentText, isRunning);
+            statusTv.setText(formatTerminalStatusText(context, item));
+            if (item.hasSucceededResult()) {
+                bindSucceededResult(item);
             } else {
-                progressBar.setVisibility(View.VISIBLE);
-                progressBar.setIndeterminate(true);
-                percentTv.setVisibility(View.GONE);
-                statusTv.setText(R.string.transcription_starting);
-            }
-            if (taskEntry.workId != null) {
-                taskViewModel.observeExistingWork(taskEntry.workId);
+                hideResultViews();
+                boundRenderedResultText = null;
             }
         }
 
         if (playTaskAudioBtn != null) {
-            playTaskAudioBtn.setOnClickListener(v -> actionListener.onPlayAudioRequested(taskEntry));
+            playTaskAudioBtn.setOnClickListener(v -> {
+                if (boundItem != null) {
+                    actionListener.onPlayAudioRequested(boundItem);
+                }
+            });
         }
 
         itemView.setOnLongClickListener(v -> {
-            boolean isRunning = taskEntry.status == TaskStatus.RUNNING || Boolean.TRUE.equals(taskViewModel.isProgressVisible.getValue());
-            if (isRunning) {
-                new MaterialAlertDialogBuilder(context)
-                        .setTitle(R.string.dialog_cancel_and_remove_task_title)
-                        .setMessage(context.getString(R.string.dialog_cancel_and_remove_task_message, taskEntry.file.getName()))
-                        .setPositiveButton(R.string.remove, (dialog, which) -> {
-                            actionListener.onTaskRemoveRequested(taskEntry, taskViewModel);
-                        })
-                        .setNegativeButton(R.string.button_cancel, null)
-                        .show();
-            } else {
-                actionListener.onTaskOptionsRequested(taskEntry, taskViewModel);
+            if (boundItem != null) {
+                actionListener.onTaskLongClicked(boundItem);
             }
             return true;
         });
 
-        textObserver = text -> {
-            if (text != null) {
-                if (text.startsWith("MODEL_SELECTED:")) {
-                    String modelId = text.substring("MODEL_SELECTED:".length());
-                    currentTaskModel[0] = modelId;
-                    mainViewModel.updateTaskModelName(taskKey, modelId);
-                    String displayName = ModelUtils.formatModelDisplayName(context, modelId);
-                    statusTv.setText(context.getString(R.string.model_subtitle, displayName));
-                } else if (Boolean.TRUE.equals(taskViewModel.isProgressVisible.getValue())) {
-                    if (text.endsWith("%")) {
-                        try {
-                            String numericPart = text.replace("%", "").trim();
-                            Matcher matcher = Pattern.compile("(\\d+(?:\\.\\d+)?)").matcher(numericPart);
-                            if (matcher.find()) {
-                                String matchGroup = matcher.group(1);
-                                if (matchGroup != null) {
-                                    double val = Double.parseDouble(matchGroup);
-                                    int percent = Math.min(100, Math.max(0, (int) Math.round(val)));
-                                    percentTv.setText(percent + "%");
-                                    percentTv.setVisibility(View.VISIBLE);
-                                    if (progressBar.isIndeterminate()) {
-                                        progressBar.setIndeterminate(false);
-                                    }
-                                    progressBar.setProgress(percent, true);
-                                    statusTv.setText(R.string.transcribing_progress);
-                                } else {
-                                    statusTv.setText(text);
-                                }
-                            } else {
-                                statusTv.setText(text);
-                            }
-                        } catch (Exception e) {
-                            statusTv.setText(text);
-                        }
-                    } else {
-                        statusTv.setText(text);
-                        percentTv.setVisibility(View.GONE);
-                        if (!progressBar.isIndeterminate()) {
-                            progressBar.setIndeterminate(true);
-                        }
-                    }
-                } else if (isErrorOrCancelledMessage(context, text)) {
-                    statusTv.setText(text);
-                    if (text.contains(context.getString(R.string.error_low_memory))) {
-                        actionListener.onShowSnackbar(text, context.getString(R.string.mode_online), v -> {
-                            mainViewModel.setGeminiSelected(true);
-                        });
-                    }
-                } else if (!text.equals(context.getString(R.string.transcription_starting))) {
-                    if (taskEntry.status != TaskStatus.RUNNING
-                            && Objects.equals(text, taskEntry.resultText)) {
-                        return;
-                    }
-                    TaskEntry entry = mainViewModel.getTaskEntry(taskKey);
-                    String modelName = resolveTaskModelName(mainViewModel, entry, currentTaskModel[0]);
-                    String displayName = ModelUtils.formatModelDisplayName(context, modelName);
-                    statusTv.setText(context.getString(R.string.transcription_complete, displayName));
-                    displayTaskResult(taskKey, text, taskEntry, mainViewModel, actionListener);
+        summaryHeader.setOnClickListener(v -> {
+            if (boundItem != null) {
+                actionListener.onToggleSummaryRequested(boundItem.taskKey);
+            }
+        });
+
+        transcriptionHeader.setOnClickListener(v -> {
+            if (boundItem != null) {
+                actionListener.onToggleTranscriptionRequested(boundItem.taskKey);
+            }
+        });
+
+        maximizeBtn.setOnClickListener(v -> {
+            if (boundItem != null) {
+                actionListener.onToggleCardExpandedRequested(boundItem.taskKey);
+            }
+        });
+
+        maximizeBtn.setOnLongClickListener(v -> {
+            if (boundItem != null) {
+                showTaskCardContextMenu(v, boundItem.taskKey, actionListener);
+            }
+            return true;
+        });
+
+        View.OnLongClickListener copyListener = v -> {
+            if (boundItem == null) return true;
+            String copyText = boundItem.rawResultText != null ? boundItem.rawResultText : "";
+            if (v instanceof TextView) {
+                CharSequence text = ((TextView) v).getText();
+                if (text != null && text.length() > 0) {
+                    copyText = text.toString();
                 }
             }
-        };
-
-        progressObserver = visible -> {
-            boolean isVisible = Boolean.TRUE.equals(visible);
-            progressBar.setVisibility(isVisible ? View.VISIBLE : View.GONE);
-            if (!isVisible) {
-                percentTv.setVisibility(View.GONE);
-                if (taskEntry.status == TaskStatus.RUNNING) {
-                    long elapsedMs = System.currentTimeMillis() - startTime;
-                    long secs = (elapsedMs / 1000) % 60;
-                    long mins = (elapsedMs / (1000 * 60)) % 60;
-                    long tenths = (elapsedMs % 1000) / 100;
-                    elapsedTimeTv.setText(context.getString(R.string.elapsed_time_format, mins, secs, tenths));
-                    elapsedTimeTv.setVisibility(View.VISIBLE);
-                }
+            if (!copyText.isEmpty()) {
+                actionListener.onCopyTextRequested(copyText);
             }
+            return true;
         };
-
-        taskViewModel.transcriptionText.observe(lifecycleOwner, textObserver);
-        taskViewModel.isProgressVisible.observe(lifecycleOwner, progressObserver);
+        summaryBody.setOnLongClickListener(copyListener);
+        transcriptionBody.setOnLongClickListener(copyListener);
+        resultTv.setOnLongClickListener(copyListener);
     }
 
-    public void bindExpansionState(@NonNull TaskEntry taskEntry) {
-        boolean isSummaryExpanded = taskEntry.isSummaryExpanded;
-        boolean isTranscriptionExpanded = taskEntry.isTranscriptionExpanded;
-        boolean isCardExpanded = isSummaryExpanded || isTranscriptionExpanded;
+    public void bindProgress(@NonNull TaskCardUiState item) {
+        boundItem = item;
+        Context context = itemView.getContext();
+        TaskProgress progress = item.progress;
 
-        TransitionManager.beginDelayedTransition((ViewGroup) itemView);
+        progressBar.setVisibility(View.VISIBLE);
+        if (progress.isModelSelectedStatus) {
+            percentTv.setVisibility(View.GONE);
+            if (!progressBar.isIndeterminate()) {
+                progressBar.setIndeterminate(true);
+            }
+            String displayName = ModelUtils.formatModelDisplayName(context, item.resolvedModelName);
+            statusTv.setText(context.getString(R.string.model_subtitle, displayName));
+        } else if (!progress.isIndeterminate()) {
+            percentTv.setText(progress.percent + "%");
+            percentTv.setVisibility(View.VISIBLE);
+            if (progressBar.isIndeterminate()) {
+                progressBar.setIndeterminate(false);
+            }
+            progressBar.setProgress(progress.percent, true);
+            statusTv.setText(R.string.transcribing_progress);
+        } else {
+            percentTv.setVisibility(View.GONE);
+            if (!progressBar.isIndeterminate()) {
+                progressBar.setIndeterminate(true);
+            }
+            if (progress.message != null && !progress.message.isEmpty()) {
+                statusTv.setText(progress.message);
+            } else {
+                statusTv.setText(R.string.transcription_starting);
+            }
+        }
+    }
+
+    public void bindExpansion(@NonNull TaskCardUiState item, boolean animate) {
+        boundItem = item;
+        if (!item.hasSucceededResult()) {
+            resultContainer.setVisibility(View.GONE);
+            return;
+        }
+        boolean isSummaryExpanded = item.isSummaryExpanded;
+        boolean isTranscriptionExpanded = item.isTranscriptionExpanded;
+        boolean isCardExpanded = item.isCardExpanded();
+
+        if (animate) {
+            TransitionManager.beginDelayedTransition((ViewGroup) itemView);
+        }
+
         resultContainer.setVisibility(isCardExpanded ? View.VISIBLE : View.GONE);
         maximizeBtn.setText(isCardExpanded ? R.string.button_minimize_task : R.string.button_maximize_task);
 
         if (summaryContainer.getVisibility() != View.GONE) {
             summaryBody.setVisibility(isSummaryExpanded ? View.VISIBLE : View.GONE);
-            summaryChevron.animate().rotation(isSummaryExpanded ? 0f : -90f).setDuration(200).start();
+            applyChevronRotation(summaryChevron, isSummaryExpanded, animate);
         }
         if (transcriptionContainer.getVisibility() != View.GONE) {
             transcriptionBody.setVisibility(isTranscriptionExpanded ? View.VISIBLE : View.GONE);
-            transcriptionChevron.animate().rotation(isTranscriptionExpanded ? 0f : -90f).setDuration(200).start();
+            applyChevronRotation(transcriptionChevron, isTranscriptionExpanded, animate);
         }
     }
 
-    private void displayTaskResult(String taskKey,
-                                  String rawResult,
-                                  TaskEntry restoredTaskEntry,
-                                  MainViewModel mainViewModel,
-                                  TaskActionListener actionListener) {
-        if (rawResult == null || rawResult.isEmpty()) return;
-        Context context = itemView.getContext();
-
-        TaskEntry currentTaskEntry = mainViewModel.getTaskEntry(taskKey);
-        TaskEntry taskEntry = currentTaskEntry != null ? currentTaskEntry : restoredTaskEntry;
-
-        boolean initialSummaryExpanded = taskEntry == null || taskEntry.isSummaryExpanded;
-        boolean initialTranscriptionExpanded = taskEntry == null || taskEntry.isTranscriptionExpanded;
-
-        final boolean[] isSummaryExpanded = new boolean[]{initialSummaryExpanded};
-        final boolean[] isTranscriptionExpanded = new boolean[]{initialTranscriptionExpanded};
-
-        JSONObject json = null;
-        try {
-            json = new JSONObject(rawResult);
-        } catch (JSONException ignored) {}
-
-        boolean isCardExpanded = isSummaryExpanded[0] || isTranscriptionExpanded[0];
-        resultContainer.setVisibility(isCardExpanded ? View.VISIBLE : View.GONE);
+    private void bindSucceededResult(@NonNull TaskCardUiState item) {
         maximizeBtn.setVisibility(View.VISIBLE);
-        maximizeBtn.setText(isCardExpanded ? R.string.button_minimize_task : R.string.button_maximize_task);
 
-        if (json != null && (json.has("Transcription") || json.has("Summary"))) {
-            String transcription = json.optString("Transcription", "").trim();
-            String summary = json.optString("Summary", "").trim();
-
-            boolean hasContent = !transcription.isEmpty() || !summary.isEmpty();
-            if (hasContent) {
+        if (!Objects.equals(boundRenderedResultText, item.rawResultText)) {
+            boundRenderedResultText = item.rawResultText;
+            TaskResultParser.ParsedTaskResult parsed = item.parsedResult;
+            if (parsed.isStructured) {
                 structuredContainer.setVisibility(View.VISIBLE);
                 resultTv.setVisibility(View.GONE);
 
-                if (!summary.isEmpty()) {
+                if (parsed.hasSummary()) {
                     summaryContainer.setVisibility(View.VISIBLE);
-                    summaryBody.setText(formatHtmlText(summary));
-                    summaryBody.setVisibility(isSummaryExpanded[0] ? View.VISIBLE : View.GONE);
-                    summaryChevron.setRotation(isSummaryExpanded[0] ? 0f : -90f);
-
-                    summaryHeader.setOnClickListener(v -> {
-                        isSummaryExpanded[0] = !isSummaryExpanded[0];
-                        TransitionManager.beginDelayedTransition((ViewGroup) itemView);
-                        summaryBody.setVisibility(isSummaryExpanded[0] ? View.VISIBLE : View.GONE);
-                        summaryChevron.animate().rotation(isSummaryExpanded[0] ? 0f : -90f).setDuration(200).start();
-                        mainViewModel.updateTaskExpandState(taskKey, isSummaryExpanded[0], isTranscriptionExpanded[0]);
-                        actionListener.onToggleAllStateChanged();
-                    });
+                    summaryBody.setText(formatHtmlText(parsed.summaryText));
                 } else {
                     summaryContainer.setVisibility(View.GONE);
                 }
 
-                if (!transcription.isEmpty()) {
+                if (parsed.hasTranscription()) {
                     transcriptionContainer.setVisibility(View.VISIBLE);
-                    transcriptionBody.setText(formatHtmlText(transcription));
-                    transcriptionBody.setVisibility(isTranscriptionExpanded[0] ? View.VISIBLE : View.GONE);
-                    transcriptionChevron.setRotation(isTranscriptionExpanded[0] ? 0f : -90f);
-
-                    transcriptionHeader.setOnClickListener(v -> {
-                        isTranscriptionExpanded[0] = !isTranscriptionExpanded[0];
-                        TransitionManager.beginDelayedTransition((ViewGroup) itemView);
-                        transcriptionBody.setVisibility(isTranscriptionExpanded[0] ? View.VISIBLE : View.GONE);
-                        transcriptionChevron.animate().rotation(isTranscriptionExpanded[0] ? 0f : -90f).setDuration(200).start();
-                        mainViewModel.updateTaskExpandState(taskKey, isSummaryExpanded[0], isTranscriptionExpanded[0]);
-                        actionListener.onToggleAllStateChanged();
-                    });
+                    transcriptionBody.setText(formatHtmlText(parsed.transcriptionText));
                 } else {
                     transcriptionContainer.setVisibility(View.GONE);
                 }
             } else {
                 structuredContainer.setVisibility(View.GONE);
+                summaryContainer.setVisibility(View.GONE);
+                transcriptionContainer.setVisibility(View.GONE);
                 resultTv.setVisibility(View.VISIBLE);
-                resultTv.setText(formatHtmlText(rawResult));
+                resultTv.setText(formatHtmlText(parsed.plainResultText));
             }
-        } else {
-            structuredContainer.setVisibility(View.GONE);
-            resultTv.setVisibility(View.VISIBLE);
-            resultTv.setText(formatHtmlText(rawResult));
         }
 
-        View.OnLongClickListener copyListener = v -> {
-            ClipboardManager clipboard = context.getSystemService(ClipboardManager.class);
-            if (clipboard != null) {
-                String copyText = rawResult;
-                if (v instanceof TextView) {
-                    CharSequence text = ((TextView) v).getText();
-                    if (text != null && text.length() > 0) {
-                        copyText = text.toString();
-                    }
-                }
-                ClipData clip = ClipData.newPlainText("Transcription", copyText);
-                clipboard.setPrimaryClip(clip);
-                actionListener.onShowSnackbar(context.getString(R.string.copied_to_clipboard), null, null);
-            }
-            return true;
-        };
-
-        summaryBody.setOnLongClickListener(copyListener);
-        transcriptionBody.setOnLongClickListener(copyListener);
-        resultTv.setOnLongClickListener(copyListener);
-
-        final JSONObject finalJson = json;
-        maximizeBtn.setOnClickListener(v -> {
-            boolean isCurrentlyExpanded = isSummaryExpanded[0] || isTranscriptionExpanded[0];
-            boolean newExpandState = !isCurrentlyExpanded;
-            isSummaryExpanded[0] = newExpandState;
-            isTranscriptionExpanded[0] = newExpandState;
-
-            TransitionManager.beginDelayedTransition((ViewGroup) itemView);
-            resultContainer.setVisibility(newExpandState ? View.VISIBLE : View.GONE);
-            maximizeBtn.setText(newExpandState ? R.string.button_minimize_task : R.string.button_maximize_task);
-
-            if (finalJson != null && (finalJson.has("Transcription") || finalJson.has("Summary"))) {
-                String transcription = finalJson.optString("Transcription", "").trim();
-                String summary = finalJson.optString("Summary", "").trim();
-                if (!summary.isEmpty()) {
-                    summaryBody.setVisibility(newExpandState ? View.VISIBLE : View.GONE);
-                    summaryChevron.setRotation(newExpandState ? 0f : -90f);
-                }
-                if (!transcription.isEmpty()) {
-                    transcriptionBody.setVisibility(newExpandState ? View.VISIBLE : View.GONE);
-                    transcriptionChevron.setRotation(newExpandState ? 0f : -90f);
-                }
-            }
-
-            mainViewModel.updateTaskExpandState(taskKey, newExpandState, newExpandState);
-            actionListener.onToggleAllStateChanged();
-        });
-
-        maximizeBtn.setOnLongClickListener(v -> {
-            showTaskCardContextMenu(v, taskKey, actionListener);
-            return true;
-        });
-
-        actionListener.onToggleAllStateChanged();
+        bindExpansion(item, false);
     }
 
-    private void showTaskCardContextMenu(View anchorView, String taskKey, TaskActionListener actionListener) {
+    private void bindElapsedTime(@NonNull Context context, long elapsedMs) {
+        if (elapsedMs > 0) {
+            long secs = (elapsedMs / 1000) % 60;
+            long mins = (elapsedMs / (1000 * 60)) % 60;
+            long tenths = (elapsedMs % 1000) / 100;
+            elapsedTimeTv.setText(context.getString(R.string.elapsed_time_format, mins, secs, tenths));
+            elapsedTimeTv.setVisibility(View.VISIBLE);
+        } else {
+            elapsedTimeTv.setVisibility(View.GONE);
+        }
+    }
+
+    @NonNull
+    static String formatTerminalStatusText(@NonNull Context context, @NonNull TaskCardUiState item) {
+        if (item.status == TaskStatus.SUCCEEDED) {
+            String displayName = ModelUtils.formatModelDisplayName(context, item.resolvedModelName);
+            return context.getResources().getString(R.string.transcription_complete, displayName);
+        }
+        if (item.status == TaskStatus.CANCELLED) {
+            return context.getResources().getString(R.string.transcription_cancelled);
+        }
+        String rawError = item.rawResultText;
+        if (TranscriptionWorker.ERROR_OUT_OF_MEMORY.equals(rawError)) {
+            return context.getResources().getString(R.string.error_low_memory);
+        }
+        if (rawError == null || rawError.isEmpty()) {
+            return context.getResources().getString(R.string.error_transcription_failed);
+        }
+        String failedPrefix = context.getResources().getString(R.string.error_transcription_failed);
+        if (rawError.startsWith(failedPrefix) || rawError.startsWith("Error")) {
+            return rawError;
+        }
+        return failedPrefix + ": " + rawError;
+    }
+
+    private void hideResultViews() {
+        resultContainer.setVisibility(View.GONE);
+        maximizeBtn.setVisibility(View.GONE);
+        structuredContainer.setVisibility(View.GONE);
+        summaryContainer.setVisibility(View.GONE);
+        summaryBody.setVisibility(View.GONE);
+        transcriptionContainer.setVisibility(View.GONE);
+        transcriptionBody.setVisibility(View.GONE);
+        resultTv.setVisibility(View.GONE);
+    }
+
+    private void applyChevronRotation(@NonNull ImageView chevron, boolean expanded, boolean animate) {
+        float targetRotation = expanded ? 0f : -90f;
+        chevron.animate().cancel();
+        if (animate) {
+            chevron.animate().rotation(targetRotation).setDuration(200).start();
+        } else {
+            chevron.setRotation(targetRotation);
+        }
+    }
+
+    private void showTaskCardContextMenu(
+            @NonNull View anchorView,
+            @NonNull String taskKey,
+            @NonNull TaskActionListener actionListener
+    ) {
         Context context = itemView.getContext();
         PopupMenu popup = new PopupMenu(context, anchorView);
         popup.getMenu().add(0, 1, 0, context.getString(R.string.minimize_all_tasks));
@@ -490,60 +374,8 @@ public class TranscriptionTaskViewHolder extends RecyclerView.ViewHolder {
         popup.show();
     }
 
-    private void applyProgressUI(Context context, String text, boolean isProgressVisible) {
-        if (text == null) return;
-        if (text.startsWith("MODEL_SELECTED:")) {
-            String modelId = text.substring("MODEL_SELECTED:".length());
-            String displayName = ModelUtils.formatModelDisplayName(context, modelId);
-            statusTv.setText(context.getString(R.string.model_subtitle, displayName));
-        } else if (isProgressVisible) {
-            if (text.endsWith("%")) {
-                try {
-                    String numericPart = text.replace("%", "").trim();
-                    Matcher matcher = Pattern.compile("(\\d+(?:\\.\\d+)?)").matcher(numericPart);
-                    if (matcher.find()) {
-                        String matchGroup = matcher.group(1);
-                        if (matchGroup != null) {
-                            double val = Double.parseDouble(matchGroup);
-                            int percent = Math.min(100, Math.max(0, (int) Math.round(val)));
-                            percentTv.setText(percent + "%");
-                            percentTv.setVisibility(View.VISIBLE);
-                            if (progressBar.isIndeterminate()) {
-                                progressBar.setIndeterminate(false);
-                            }
-                            progressBar.setProgress(percent, true);
-                            statusTv.setText(R.string.transcribing_progress);
-                        } else {
-                            statusTv.setText(text);
-                        }
-                    } else {
-                        statusTv.setText(text);
-                    }
-                } catch (Exception e) {
-                    statusTv.setText(text);
-                }
-            } else {
-                statusTv.setText(text);
-                percentTv.setVisibility(View.GONE);
-                if (!progressBar.isIndeterminate()) {
-                    progressBar.setIndeterminate(true);
-                }
-            }
-        } else if (isErrorOrCancelledMessage(context, text)) {
-            statusTv.setText(text);
-        }
-    }
-
-    private boolean isErrorOrCancelledMessage(Context context, String text) {
-        if (text == null) return false;
-        return text.startsWith("Error")
-                || text.startsWith(context.getString(R.string.error_transcription_failed))
-                || text.contains(context.getString(R.string.error_low_memory))
-                || text.equals(context.getString(R.string.transcription_cancelled))
-                || text.startsWith("Failed to");
-    }
-
-    private CharSequence formatHtmlText(String input) {
+    @NonNull
+    private CharSequence formatHtmlText(@Nullable String input) {
         if (input == null || input.isEmpty()) {
             return "";
         }
@@ -553,29 +385,16 @@ public class TranscriptionTaskViewHolder extends RecyclerView.ViewHolder {
         return input;
     }
 
-    private boolean hasHtmlTags(String text) {
-        if (text == null || !text.contains("<")) return false;
-        return Pattern.compile("<[a-zA-Z/][^>]*>").matcher(text).find();
+    private boolean hasHtmlTags(@NonNull String text) {
+        return text.contains("<") && HTML_TAG_PATTERN.matcher(text).find();
     }
 
-    private CharSequence trimTrailingNewlines(CharSequence text) {
-        if (text == null) return "";
+    @NonNull
+    private CharSequence trimTrailingNewlines(@NonNull CharSequence text) {
         int len = text.length();
         while (len > 0 && Character.isWhitespace(text.charAt(len - 1))) {
             len--;
         }
         return text.subSequence(0, len);
-    }
-
-    private String resolveTaskModelName(MainViewModel mainViewModel, TaskEntry entry, String taskModelFallback) {
-        if (entry != null && entry.modelName != null && !entry.modelName.isEmpty() && !"auto".equals(entry.modelName)) {
-            return entry.modelName;
-        }
-        if (taskModelFallback != null && !taskModelFallback.isEmpty() && !"auto".equals(taskModelFallback)) {
-            return taskModelFallback;
-        }
-        return Boolean.TRUE.equals(mainViewModel.isGeminiSelected.getValue())
-                ? mainViewModel.getGeminiModelName()
-                : mainViewModel.currentModelName.getValue();
     }
 }

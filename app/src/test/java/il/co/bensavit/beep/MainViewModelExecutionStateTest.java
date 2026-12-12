@@ -3,15 +3,12 @@ package il.co.bensavit.beep;
 import androidx.annotation.NonNull;
 import androidx.arch.core.executor.ArchTaskExecutor;
 import androidx.arch.core.executor.TaskExecutor;
-import androidx.lifecycle.MutableLiveData;
 
 import java.io.File;
 import java.io.IOException;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.Deque;
 import java.util.List;
 import java.util.concurrent.AbstractExecutorService;
 import java.util.concurrent.ExecutorService;
@@ -211,22 +208,21 @@ public class MainViewModelExecutionStateTest {
     }
 
     @Test
-    public void hasActiveTranscriptionWork_remainsTrueWhileSharedUriPreparationOrPendingFileExists() {
-        assertTrue(MainViewModel.hasActiveTranscriptionWork(true, 0, false));
-        assertTrue(MainViewModel.hasActiveTranscriptionWork(false, 1, false));
-        assertTrue(MainViewModel.hasActiveTranscriptionWork(false, 0, true));
-        assertFalse(MainViewModel.hasActiveTranscriptionWork(false, 0, false));
+    public void hasActiveTranscriptionWork_remainsTrueWhileRunningTaskOrSharedUriPreparationExists() {
+        assertTrue(MainViewModel.hasActiveTranscriptionWork(true, 0));
+        assertTrue(MainViewModel.hasActiveTranscriptionWork(false, 1));
+        assertFalse(MainViewModel.hasActiveTranscriptionWork(false, 0));
     }
 
     @Test
     public void resolveExecutionStateForTasks_activeSharedUriPreparationWithoutRunningTask_keepsTranscribing() {
-        boolean hasActiveWork = MainViewModel.hasActiveTranscriptionWork(false, 1, false);
+        boolean hasActiveWork = MainViewModel.hasActiveTranscriptionWork(false, 1);
         assertEquals(
                 AppExecutionState.TRANSCRIBING,
                 MainViewModel.resolveExecutionStateForTasks(AppExecutionState.TRANSCRIBING, hasActiveWork)
         );
 
-        boolean noActiveWork = MainViewModel.hasActiveTranscriptionWork(false, 0, false);
+        boolean noActiveWork = MainViewModel.hasActiveTranscriptionWork(false, 0);
         assertEquals(
                 AppExecutionState.IDLE,
                 MainViewModel.resolveExecutionStateForTasks(AppExecutionState.TRANSCRIBING, noActiveWork)
@@ -367,51 +363,6 @@ public class MainViewModelExecutionStateTest {
     }
 
     @Test
-    public void pendingFilesForTranscription_deliversAllBufferedFilesInFifoOrderAndKeepsTranscribingUntilDrained() {
-        Deque<File> queue = new ArrayDeque<>();
-        MutableLiveData<File> liveData = new MutableLiveData<>();
-        File first = new File("first.wav");
-        File second = new File("second.wav");
-        File third = new File("third.wav");
-
-        // Enqueue multiple files while no observer has consumed them yet (e.g. Activity below STARTED)
-        MainViewModel.enqueuePendingFileForTranscription(queue, liveData, first);
-        MainViewModel.enqueuePendingFileForTranscription(queue, liveData, second);
-        MainViewModel.enqueuePendingFileForTranscription(queue, liveData, third);
-        MainViewModel.enqueuePendingFileForTranscription(queue, liveData, third); // duplicate reference
-
-        assertEquals(first, liveData.getValue());
-        assertEquals(
-                AppExecutionState.TRANSCRIBING,
-                MainViewModel.resolveExecutionStateForTasks(
-                        AppExecutionState.TRANSCRIBING,
-                        MainViewModel.hasActiveTranscriptionWork(false, 0, liveData.getValue() != null)
-                )
-        );
-
-        // Attach observer matching MainActivity's consumption contract
-        List<File> consumedFiles = new ArrayList<>();
-        AtomicReference<AppExecutionState> executionState = new AtomicReference<>(AppExecutionState.TRANSCRIBING);
-        liveData.observeForever(file -> {
-            if (file != null) {
-                consumedFiles.add(file);
-                MainViewModel.advancePendingFileForTranscription(queue, liveData);
-                executionState.set(
-                        MainViewModel.resolveExecutionStateForTasks(
-                                executionState.get(),
-                                MainViewModel.hasActiveTranscriptionWork(false, 0, liveData.getValue() != null)
-                        )
-                );
-            }
-        });
-
-        assertEquals(Arrays.asList(first, second, third, third), consumedFiles);
-        assertTrue(queue.isEmpty());
-        assertNull(liveData.getValue());
-        assertEquals(AppExecutionState.IDLE, executionState.get());
-    }
-
-    @Test
     public void submitSharedUriPreparation_incrementsCounterBeforeTranscribingAndRestoresStateOnRejection() throws IOException {
         ExecutorService shutdownExecutor = Executors.newSingleThreadExecutor();
         shutdownExecutor.shutdown();
@@ -444,7 +395,7 @@ public class MainViewModelExecutionStateTest {
                     executionState.set(
                             MainViewModel.resolveExecutionStateForTasks(
                                     executionState.get(),
-                                    MainViewModel.hasActiveTranscriptionWork(false, activePreparations.get(), false)
+                                    MainViewModel.hasActiveTranscriptionWork(false, activePreparations.get())
                             )
                     );
                 },
@@ -462,276 +413,5 @@ public class MainViewModelExecutionStateTest {
         assertEquals(0, progressCount.get());
         assertEquals(AppExecutionState.IDLE, executionState.get());
         assertTrue(userNotifiedOfRejection.get());
-    }
-
-    @Test
-    public void clearPendingFiles_clearsQueueAndResetsLiveData() {
-        Deque<File> queue = new ArrayDeque<>();
-        MutableLiveData<File> liveData = new MutableLiveData<>();
-        File pending = new File("pending.wav");
-
-        MainViewModel.enqueuePendingFileForTranscription(queue, liveData, pending);
-        assertEquals(pending, liveData.getValue());
-        assertFalse(queue.isEmpty());
-
-        MainViewModel.clearPendingFilesForTranscription(queue, liveData);
-
-        assertTrue(queue.isEmpty());
-        assertNull(liveData.getValue());
-    }
-
-    @Test
-    public void resolveExecutionStateForTasks_afterClearingPendingFilesAndNoTasks_transitionsToIdle() {
-        AppExecutionState current = AppExecutionState.TRANSCRIBING;
-        Deque<File> queue = new ArrayDeque<>();
-        MutableLiveData<File> liveData = new MutableLiveData<>();
-        MainViewModel.enqueuePendingFileForTranscription(queue, liveData, new File("pending.wav"));
-        assertFalse(queue.isEmpty());
-
-        MainViewModel.clearPendingFilesForTranscription(queue, liveData);
-        assertTrue(queue.isEmpty());
-        assertNull(liveData.getValue());
-
-        boolean hasActiveWork = MainViewModel.hasActiveTranscriptionWork(false, 0, liveData.getValue() != null);
-        AppExecutionState next = MainViewModel.resolveExecutionStateForTasks(current, hasActiveWork);
-        assertEquals(AppExecutionState.IDLE, next);
-    }
-
-    @Test
-    public void clearPendingFiles_offMainThreadWithDeferredDispatcher_keepsQueueAndLiveDataConsistentAndTransitionsToIdle() {
-        Deque<File> queue = new ArrayDeque<>();
-        MutableLiveData<File> liveData = new MutableLiveData<>();
-        List<Runnable> pendingMainThreadActions = new ArrayList<>();
-        AtomicReference<AppExecutionState> executionState = new AtomicReference<>(AppExecutionState.TRANSCRIBING);
-
-        File first = new File("first.wav");
-        File second = new File("second.wav");
-        File afterClear = new File("after_clear.wav");
-
-        MainViewModel.enqueuePendingFileForTranscription(queue, liveData, first);
-        assertEquals(first, liveData.getValue());
-
-        // Simulate background-thread clear posting atomically to main Looper
-        MainViewModel.clearPendingFilesForTranscription(
-                queue,
-                liveData,
-                false,
-                pendingMainThreadActions::add,
-                () -> {
-                    boolean hasActiveWork = MainViewModel.hasActiveTranscriptionWork(
-                            false,
-                            0,
-                            liveData.getValue() != null
-                    );
-                    executionState.set(
-                            MainViewModel.resolveExecutionStateForTasks(executionState.get(), hasActiveWork)
-                    );
-                }
-        );
-
-        // Before the posted clear runs on main thread, queue and LiveData remain consistent
-        assertEquals(1, pendingMainThreadActions.size());
-        assertEquals(first, liveData.getValue());
-        assertFalse(queue.isEmpty());
-        assertEquals(AppExecutionState.TRANSCRIBING, executionState.get());
-
-        // A main-thread enqueue arriving before the posted clear is cleared atomically with it
-        MainViewModel.enqueuePendingFileForTranscription(queue, liveData, second);
-        assertEquals(2, queue.size());
-
-        // Drain the deferred main-thread clear
-        for (Runnable action : new ArrayList<>(pendingMainThreadActions)) {
-            action.run();
-        }
-        pendingMainThreadActions.clear();
-
-        assertTrue(queue.isEmpty());
-        assertNull(liveData.getValue());
-        assertEquals(AppExecutionState.IDLE, executionState.get());
-
-        // A subsequent main-thread enqueue is never clobbered or orphaned
-        MainViewModel.enqueuePendingFileForTranscription(queue, liveData, afterClear);
-        assertEquals(1, queue.size());
-        assertEquals(afterClear, liveData.getValue());
-    }
-
-    @Test
-    public void clearPendingFiles_onMainThread_clearsSynchronouslyWithoutUsingDispatcherAndRunsOnCleared() {
-        Deque<File> queue = new ArrayDeque<>();
-        MutableLiveData<File> liveData = new MutableLiveData<>();
-        AtomicBoolean dispatcherInvoked = new AtomicBoolean(false);
-        AtomicBoolean onClearedInvoked = new AtomicBoolean(false);
-        AtomicReference<AppExecutionState> executionState = new AtomicReference<>(AppExecutionState.TRANSCRIBING);
-
-        MainViewModel.enqueuePendingFileForTranscription(queue, liveData, new File("first.wav"));
-        MainViewModel.enqueuePendingFileForTranscription(queue, liveData, new File("second.wav"));
-        assertEquals(2, queue.size());
-
-        MainViewModel.clearPendingFilesForTranscription(
-                queue,
-                liveData,
-                true,
-                runnable -> dispatcherInvoked.set(true),
-                () -> {
-                    onClearedInvoked.set(true);
-                    assertTrue(queue.isEmpty());
-                    assertNull(liveData.getValue());
-                    boolean hasActiveWork = MainViewModel.hasActiveTranscriptionWork(
-                            false,
-                            0,
-                            MainViewModel.hasPendingFilesForTranscription(queue)
-                    );
-                    executionState.set(
-                            MainViewModel.resolveExecutionStateForTasks(executionState.get(), hasActiveWork)
-                    );
-                }
-        );
-
-        assertFalse(dispatcherInvoked.get());
-        assertTrue(onClearedInvoked.get());
-        assertTrue(queue.isEmpty());
-        assertNull(liveData.getValue());
-        assertEquals(AppExecutionState.IDLE, executionState.get());
-    }
-
-    @Test
-    public void clearPendingFiles_offMainThreadWithCancelledDispatcher_doesNotExecuteCallbackAfterClear() {
-        Deque<File> queue = new ArrayDeque<>();
-        MutableLiveData<File> liveData = new MutableLiveData<>();
-        List<Runnable> pendingMainThreadActions = new ArrayList<>();
-        AtomicBoolean onClearedInvoked = new AtomicBoolean(false);
-
-        File first = new File("first.wav");
-        MainViewModel.enqueuePendingFileForTranscription(queue, liveData, first);
-
-        MainViewModel.clearPendingFilesForTranscription(
-                queue,
-                liveData,
-                false,
-                pendingMainThreadActions::add,
-                () -> onClearedInvoked.set(true)
-        );
-        assertEquals(1, pendingMainThreadActions.size());
-        assertFalse(onClearedInvoked.get());
-
-        // Simulate MainViewModel.onCleared() cancelling mainHandler callbacks and clearing synchronously
-        pendingMainThreadActions.clear();
-        MainViewModel.clearPendingFilesForTranscription(
-                queue,
-                liveData,
-                true,
-                pendingMainThreadActions::add,
-                null
-        );
-
-        assertTrue(pendingMainThreadActions.isEmpty());
-        assertFalse(onClearedInvoked.get());
-        assertTrue(queue.isEmpty());
-        assertNull(liveData.getValue());
-    }
-
-    @Test
-    public void clearPendingFiles_withDeferredArchTaskExecutor_updatesLiveDataWhenPostedTaskRuns() {
-        List<Runnable> postedTasks = new ArrayList<>();
-        ArchTaskExecutor.getInstance().setDelegate(new TaskExecutor() {
-            @Override
-            public void executeOnDiskIO(@NonNull Runnable runnable) {
-                runnable.run();
-            }
-
-            @Override
-            public void postToMainThread(@NonNull Runnable runnable) {
-                postedTasks.add(runnable);
-            }
-
-            @Override
-            public boolean isMainThread() {
-                return true;
-            }
-        });
-
-        Deque<File> queue = new ArrayDeque<>();
-        MutableLiveData<File> liveData = new MutableLiveData<>();
-        File pending = new File("pending.wav");
-        MainViewModel.enqueuePendingFileForTranscription(queue, liveData, pending);
-
-        MainViewModel.clearPendingFilesForTranscription(queue, liveData);
-        assertFalse(queue.isEmpty());
-        assertEquals(pending, liveData.getValue());
-        assertEquals(1, postedTasks.size());
-
-        postedTasks.get(0).run();
-        assertTrue(queue.isEmpty());
-        assertNull(liveData.getValue());
-    }
-
-    @Test
-    public void clearPendingFiles_withOnClearedAndDeferredArchTaskExecutor_transitionsToIdleWithoutStaleState() {
-        List<Runnable> postedTasks = new ArrayList<>();
-        ArchTaskExecutor.getInstance().setDelegate(new TaskExecutor() {
-            @Override
-            public void executeOnDiskIO(@NonNull Runnable runnable) {
-                runnable.run();
-            }
-
-            @Override
-            public void postToMainThread(@NonNull Runnable runnable) {
-                postedTasks.add(runnable);
-            }
-
-            @Override
-            public boolean isMainThread() {
-                return true;
-            }
-        });
-
-        Deque<File> queue = new ArrayDeque<>();
-        MutableLiveData<File> liveData = new MutableLiveData<>();
-        AtomicBoolean onClearedInvoked = new AtomicBoolean(false);
-        AtomicReference<AppExecutionState> executionState = new AtomicReference<>(AppExecutionState.TRANSCRIBING);
-
-        File first = new File("first.wav");
-        File interim = new File("interim.wav");
-        File afterClear = new File("after_clear.wav");
-        MainViewModel.enqueuePendingFileForTranscription(queue, liveData, first);
-
-        MainViewModel.clearPendingFilesForTranscription(
-                queue,
-                liveData,
-                () -> {
-                    onClearedInvoked.set(true);
-                    assertFalse(MainViewModel.hasPendingFilesForTranscription(queue));
-                    assertNull(liveData.getValue());
-                    boolean hasActiveWork = MainViewModel.hasActiveTranscriptionWork(
-                            false,
-                            0,
-                            MainViewModel.hasPendingFilesForTranscription(queue)
-                    );
-                    executionState.set(
-                            MainViewModel.resolveExecutionStateForTasks(executionState.get(), hasActiveWork)
-                    );
-                }
-        );
-
-        assertFalse(onClearedInvoked.get());
-        assertEquals(AppExecutionState.TRANSCRIBING, executionState.get());
-        assertEquals(1, postedTasks.size());
-
-        // An enqueue arriving before the deferred clear runs is cleared atomically with it
-        MainViewModel.enqueuePendingFileForTranscription(queue, liveData, interim);
-        assertEquals(2, queue.size());
-
-        postedTasks.get(0).run();
-        postedTasks.clear();
-
-        assertTrue(onClearedInvoked.get());
-        assertTrue(queue.isEmpty());
-        assertNull(liveData.getValue());
-        assertEquals(AppExecutionState.IDLE, executionState.get());
-
-        // Subsequent enqueues are neither orphaned nor clobbered
-        MainViewModel.enqueuePendingFileForTranscription(queue, liveData, afterClear);
-        assertEquals(1, queue.size());
-        assertEquals(afterClear, liveData.getValue());
     }
 }
