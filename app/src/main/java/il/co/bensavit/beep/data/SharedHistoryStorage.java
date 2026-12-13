@@ -77,7 +77,7 @@ public class SharedHistoryStorage {
     }
 
     public static void pruneOldHistoryFiles(@NonNull File sharedDir, int maxFiles) {
-        File[] files = sharedDir.listFiles(FileUtils.AUDIO_FILE_FILTER);
+        File[] files = sharedDir.listFiles(FileUtils.SUPPORTED_FILE_FILTER);
         if (files != null && files.length > maxFiles) {
             Arrays.sort(files, (f1, f2) -> Long.compare(f2.lastModified(), f1.lastModified()));
             for (int index = maxFiles; index < files.length; index++) {

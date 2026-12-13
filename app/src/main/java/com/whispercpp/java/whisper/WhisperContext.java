@@ -10,8 +10,10 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /**
  * Java wrapper holding a native C memory pointer (`long ptr`) to the C++ `whisper_context`.
@@ -166,44 +168,27 @@ public class WhisperContext implements AutoCloseable {
   public void release() {
     long currentPtr;
     synchronized (this) {
-      if (ptr == 0L || executorService.isShutdown()) {
+      if (ptr == 0L) {
         return;
       }
       currentPtr = ptr;
       ptr = 0L;
     }
     try {
-      executorService.submit(() -> {
+      Future<?> future = executorService.submit(() -> {
         if (currentPtr != 0L) {
           WhisperLib.freeContext(currentPtr);
         }
-      }).get();
-    } catch (InterruptedException e) {
-      Log.e(LOG_TAG, "Interrupted while releasing native Whisper context", e);
-      Thread.currentThread().interrupt();
-      executorService.shutdown();
-      spawnCleanupThread(currentPtr);
-    } catch (ExecutionException e) {
-      Log.e(LOG_TAG, "Error executing native Whisper context release", e);
-      executorService.shutdown();
-      spawnCleanupThread(currentPtr);
+      });
+      future.get(10, TimeUnit.SECONDS);
+    } catch (TimeoutException e) {
+      Log.w(LOG_TAG, "Timed out waiting for native context release; executor shutdown will complete cleanup asynchronously", e);
     } catch (RejectedExecutionException e) {
-      Log.w(LOG_TAG, "Executor rejected release task, awaiting worker shutdown before freeing context", e);
-      executorService.shutdown();
-      try {
-        if (!executorService.awaitTermination(30, TimeUnit.SECONDS)) {
-          executorService.shutdownNow();
-          Log.e(LOG_TAG, "Worker thread did not terminate within timeout; spawning background cleanup for native context");
-          spawnCleanupThread(currentPtr);
-        } else if (currentPtr != 0L) {
-          WhisperLib.freeContext(currentPtr);
-        }
-      } catch (InterruptedException ie) {
-        Log.e(LOG_TAG, "Interrupted while awaiting executor shutdown for native Whisper context release", ie);
-        Thread.currentThread().interrupt();
-        executorService.shutdownNow();
-        spawnCleanupThread(currentPtr);
-      }
+      Log.w(LOG_TAG, "Executor rejected release task, spawning background cleanup for native context", e);
+      spawnCleanupThread(currentPtr);
+    } catch (InterruptedException e) {
+      Log.w(LOG_TAG, "Interrupted while waiting for native context release", e);
+      Thread.currentThread().interrupt();
     } catch (Throwable e) {
       Log.e(LOG_TAG, "Error releasing native Whisper context", e);
     } finally {
@@ -221,15 +206,19 @@ public class WhisperContext implements AutoCloseable {
       return;
     }
     new Thread(() -> {
-      try {
-        while (!executorService.awaitTermination(60, TimeUnit.SECONDS)) {
-          Log.w(LOG_TAG, "Awaiting worker executor termination before freeing native context...");
+      boolean terminated = false;
+      while (!terminated) {
+        try {
+          terminated = executorService.awaitTermination(60, TimeUnit.SECONDS);
+          if (!terminated) {
+            Log.w(LOG_TAG, "Awaiting worker executor termination before freeing native context...");
+          }
+        } catch (InterruptedException e) {
+          Log.w(LOG_TAG, "Cleanup thread interrupted while awaiting executor termination", e);
+          Thread.currentThread().interrupt();
         }
-        WhisperLib.freeContext(contextPtr);
-      } catch (InterruptedException ignored) {
-        Thread.currentThread().interrupt();
-        WhisperLib.freeContext(contextPtr);
       }
+      WhisperLib.freeContext(contextPtr);
     }, "WhisperContext-Cleanup").start();
   }
 

@@ -180,4 +180,23 @@ public class TranscriptionTaskViewModelTest {
         assertEquals("mWorkInfoObserver must not be cleared when targetObserver does not match", currentObserver, workInfoObserverField.get(viewModel));
         assertEquals("mWorkInfoLiveData must not be cleared when targetObserver does not match", liveData, workInfoLiveDataField.get(viewModel));
     }
+
+    @Test
+    public void initTask_setsTaskKeyAndListener() throws Exception {
+        TranscriptionTaskViewModel viewModel = new TranscriptionTaskViewModel(new Application());
+        String taskKey = "task_test_key_123";
+        TaskStateListener listener = new TaskStateListener() {
+            @Override
+            public void onTaskProgress(@NonNull String taskKey, String progressMessage, String modelName) {}
+
+            @Override
+            public void onTaskFinished(@NonNull String taskKey, @NonNull WorkInfo.State finalState, String outputResult, String outputError, String outputModelName, long fallbackElapsedMs) {}
+        };
+
+        viewModel.initTask(taskKey, listener);
+
+        Field taskKeyField = TranscriptionTaskViewModel.class.getDeclaredField("mTaskKey");
+        taskKeyField.setAccessible(true);
+        assertEquals("mTaskKey should match initialized key", taskKey, taskKeyField.get(viewModel));
+    }
 }

@@ -13,6 +13,7 @@ import androidx.lifecycle.LiveData;
 import androidx.lifecycle.MutableLiveData;
 import androidx.lifecycle.Observer;
 import androidx.work.Data;
+import androidx.work.ExistingWorkPolicy;
 import androidx.work.OneTimeWorkRequest;
 import androidx.work.WorkInfo;
 import androidx.work.WorkManager;
@@ -41,6 +42,7 @@ import il.co.bensavit.beep.utils.Logger;
 public class TranscriptionTaskViewModel extends AndroidViewModel implements TaskExecutionCoordinator.TaskRunner {
 
     private static final String TAG = "TranscriptionTaskVM";
+    public static final String TRANSCRIPTION_QUEUE_NAME = "beep_transcription_queue";
 
     private final Handler mainHandler;
 
@@ -54,8 +56,15 @@ public class TranscriptionTaskViewModel extends AndroidViewModel implements Task
 
     private static synchronized void updateTranscriptionRunning(boolean increment) {
         sActiveTranscriptionCount = Math.max(0, sActiveTranscriptionCount + (increment ? 1 : -1));
-        _isTranscriptionRunning.postValue(sActiveTranscriptionCount > 0);
-        _activeTaskCount.postValue(sActiveTranscriptionCount);
+        boolean running = sActiveTranscriptionCount > 0;
+        int count = sActiveTranscriptionCount;
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            _isTranscriptionRunning.setValue(running);
+            _activeTaskCount.setValue(count);
+        } else {
+            _isTranscriptionRunning.postValue(running);
+            _activeTaskCount.postValue(count);
+        }
     }
 
     public static boolean isAnyTranscriptionRunning() {
@@ -111,9 +120,13 @@ public class TranscriptionTaskViewModel extends AndroidViewModel implements Task
         final UUID workId = workRequest.getId();
         cancelWithoutPersistingExcept(workId);
 
-        mStartTime = System.currentTimeMillis();
+        mStartTime = 0;
         WorkManager workManager = WorkManager.getInstance(getApplication());
-        workManager.enqueue(workRequest);
+        workManager.enqueueUniqueWork(
+                TRANSCRIPTION_QUEUE_NAME,
+                ExistingWorkPolicy.APPEND_OR_REPLACE,
+                workRequest
+        );
 
         if (!mIsTaskRunning.getAndSet(true)) {
             updateTranscriptionRunning(true);
@@ -131,9 +144,7 @@ public class TranscriptionTaskViewModel extends AndroidViewModel implements Task
         try {
             cleanupObserver();
             final UUID workId = UUID.fromString(workIdStr);
-            if (mStartTime == 0) {
-                mStartTime = System.currentTimeMillis();
-            }
+            mStartTime = 0;
             WorkManager workManager = WorkManager.getInstance(getApplication());
 
             if (mIsTaskRunning.compareAndSet(false, true)) {
@@ -176,6 +187,10 @@ public class TranscriptionTaskViewModel extends AndroidViewModel implements Task
                     }
                     String taskKey = mTaskKey;
                     TaskStateListener listener = mTaskStateListener;
+
+                    if ((workInfo.getState() == WorkInfo.State.RUNNING || !workInfo.getProgress().getKeyValueMap().isEmpty()) && mStartTime == 0) {
+                        mStartTime = System.currentTimeMillis();
+                    }
 
                     Data progress = workInfo.getProgress();
                     String progressMsg = progress.getString(TranscriptionWorker.KEY_PROGRESS);

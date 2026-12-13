@@ -162,7 +162,7 @@ public class SharedMediaImporter {
 
         File finalFile;
         try {
-            if (!isWavFile(copiedFile)) {
+            if (il.co.bensavit.beep.utils.FileUtils.isAudioVideoFile(copiedFile.getName()) && !isWavFile(copiedFile)) {
                 callback.onStageChanged(ImportStage.CONVERTING);
             }
             finalFile = prepareAudioFile(copiedFile);
@@ -197,7 +197,7 @@ public class SharedMediaImporter {
 
     @Nullable
     File copyUriToSharedDir(@NonNull Uri uri, @Nullable String originalFileName) {
-        String baseName = (originalFileName != null) ? originalFileName : "shared_audio";
+        String baseName = (originalFileName != null) ? originalFileName : "shared_file";
         String fileName = System.currentTimeMillis() + "_" + UUID.randomUUID().toString().substring(0, 8) + "_" + baseName;
         File rawFile = new File(sharedHistoryStorage.getSharedDir(), fileName);
         return AssetUtils.copyUriToFile(appContext, uri, rawFile);
@@ -205,7 +205,7 @@ public class SharedMediaImporter {
 
     @NonNull
     private File prepareAudioFile(@NonNull File copiedFile) throws IOException {
-        if (isWavFile(copiedFile)) {
+        if (il.co.bensavit.beep.utils.FileUtils.isImageFile(copiedFile.getName()) || il.co.bensavit.beep.utils.FileUtils.isTextFile(copiedFile.getName()) || isWavFile(copiedFile)) {
             return copiedFile;
         }
         return convertToWavAndCleanUp(copiedFile);

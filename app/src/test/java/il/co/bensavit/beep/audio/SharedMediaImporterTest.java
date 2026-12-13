@@ -26,6 +26,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import il.co.bensavit.beep.data.AppExecutionState;
 import il.co.bensavit.beep.data.SharedHistoryStorage;
+import il.co.bensavit.beep.utils.FileUtils;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -452,5 +453,18 @@ public class SharedMediaImporterTest {
         assertNotNull(copy1);
         assertNotNull(copy2);
         assertNotEquals(copy1.getName(), copy2.getName());
+    }
+
+    @Test
+    public void imageAndTextFormats_recognizedAsNonAudioFiles() throws Exception {
+        File imageFile = tempFolder.newFile("test_photo.png");
+        File textFile = tempFolder.newFile("test_doc.txt");
+        File wavFile = tempFolder.newFile("test_audio.wav");
+
+        assertTrue(FileUtils.isImageFile(imageFile.getName()));
+        assertTrue(FileUtils.isTextFile(textFile.getName()));
+        assertTrue(SharedMediaImporter.isWavFile(wavFile));
+        assertFalse(SharedMediaImporter.isWavFile(imageFile));
+        assertFalse(SharedMediaImporter.isWavFile(textFile));
     }
 }

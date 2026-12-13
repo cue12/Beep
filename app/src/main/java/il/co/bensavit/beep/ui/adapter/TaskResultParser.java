@@ -22,19 +22,22 @@ public final class TaskResultParser {
 
     public static final String KEY_SUMMARY = "Summary";
     public static final String KEY_TRANSCRIPTION = "Transcription";
+    public static final String KEY_DESCRIPTION = "Description";
 
     private TaskResultParser() {}
 
     /**
-     * Immutable parsed result distinguishing structured summary/transcription payloads from plain text.
+     * Immutable parsed result distinguishing structured summary/transcription/description payloads from plain text.
      */
     public static final class ParsedTaskResult {
-        public static final ParsedTaskResult EMPTY = new ParsedTaskResult("", "", "", false);
+        public static final ParsedTaskResult EMPTY = new ParsedTaskResult("", "", "", "", false);
 
         @NonNull
         public final String summaryText;
         @NonNull
         public final String transcriptionText;
+        @NonNull
+        public final String descriptionText;
         @NonNull
         public final String plainResultText;
         public final boolean isStructured;
@@ -45,8 +48,19 @@ public final class TaskResultParser {
                 @NonNull String plainResultText,
                 boolean isStructured
         ) {
+            this(summaryText, transcriptionText, "", plainResultText, isStructured);
+        }
+
+        public ParsedTaskResult(
+                @NonNull String summaryText,
+                @NonNull String transcriptionText,
+                @NonNull String descriptionText,
+                @NonNull String plainResultText,
+                boolean isStructured
+        ) {
             this.summaryText = summaryText;
             this.transcriptionText = transcriptionText;
+            this.descriptionText = descriptionText;
             this.plainResultText = plainResultText;
             this.isStructured = isStructured;
         }
@@ -59,14 +73,21 @@ public final class TaskResultParser {
             return !transcriptionText.isEmpty();
         }
 
+        public boolean hasDescription() {
+            return !descriptionText.isEmpty();
+        }
+
         /**
-         * Returns the primary plain text to copy or share (prefers Transcription, then Summary, then raw fallback).
+         * Returns the primary plain text to copy or share (prefers Transcription, then Description, then Summary, then raw fallback).
          */
         @NonNull
         public String getPrimaryText() {
             if (isStructured) {
                 if (!transcriptionText.isEmpty()) {
                     return transcriptionText;
+                }
+                if (!descriptionText.isEmpty()) {
+                    return descriptionText;
                 }
                 if (!summaryText.isEmpty()) {
                     return summaryText;
@@ -83,12 +104,13 @@ public final class TaskResultParser {
             return isStructured == that.isStructured
                     && Objects.equals(summaryText, that.summaryText)
                     && Objects.equals(transcriptionText, that.transcriptionText)
+                    && Objects.equals(descriptionText, that.descriptionText)
                     && Objects.equals(plainResultText, that.plainResultText);
         }
 
         @Override
         public int hashCode() {
-            return Objects.hash(summaryText, transcriptionText, plainResultText, isStructured);
+            return Objects.hash(summaryText, transcriptionText, descriptionText, plainResultText, isStructured);
         }
     }
 
@@ -119,8 +141,10 @@ public final class TaskResultParser {
 
         boolean hasSummaryKey = false;
         boolean hasTranscriptionKey = false;
+        boolean hasDescriptionKey = false;
         String summary = "";
         String transcription = "";
+        String description = "";
 
         cursor.skipWhitespace();
         if (cursor.peek() == '}') {
@@ -157,6 +181,15 @@ public final class TaskResultParser {
                 if (val != null) {
                     transcription = val.trim();
                 }
+            } else if (KEY_DESCRIPTION.equals(key)) {
+                hasDescriptionKey = true;
+                String val = cursor.readValueAsOptionalString();
+                if (val == null && !cursor.lastValueWasNullOrSkipped) {
+                    return null;
+                }
+                if (val != null) {
+                    description = val.trim();
+                }
             } else {
                 if (!cursor.skipValue()) {
                     return null;
@@ -177,8 +210,8 @@ public final class TaskResultParser {
             return null;
         }
 
-        if ((hasSummaryKey || hasTranscriptionKey) && (!summary.isEmpty() || !transcription.isEmpty())) {
-            return new ParsedTaskResult(summary, transcription, "", true);
+        if ((hasSummaryKey || hasTranscriptionKey || hasDescriptionKey) && (!summary.isEmpty() || !transcription.isEmpty() || !description.isEmpty())) {
+            return new ParsedTaskResult(summary, transcription, description, "", true);
         }
         return null;
     }

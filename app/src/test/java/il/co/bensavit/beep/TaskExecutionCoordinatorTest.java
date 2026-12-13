@@ -316,6 +316,105 @@ public class TaskExecutionCoordinatorTest {
                 TaskStatus.RUNNING, repository.getTask("key_existing").status);
     }
 
+    @Test
+    public void startTask_seriesOfOfflineTasks_createsSeparateRunnersAndEnqueuesWork() {
+        for (int i = 1; i <= 3; i++) {
+            File file = new File("test_offline_" + i + ".wav");
+            String taskKey = coordinator.startTask(file, "en", false, "ggml-base.bin");
+            assertNotNull("Task key should be returned for offline task " + i, taskKey);
+
+            FakeTaskRunner runner = runnerFactory.runners.get(taskKey);
+            assertNotNull("Runner should be created for task " + i, runner);
+            assertEquals("Enqueue work count should be 1", 1, runner.enqueuedWorkIds.size());
+            assertEquals("Task status in repository should be RUNNING", TaskStatus.RUNNING, repository.getTask(taskKey).status);
+        }
+        assertEquals("3 runners should be created for 3 offline tasks", 3, runnerFactory.createCount);
+    }
+
+    @Test
+    public void startTask_seriesOfOnlineTasks_createsSeparateRunnersAndEnqueuesWork() {
+        for (int i = 1; i <= 3; i++) {
+            File file = new File("test_online_" + i + ".mp3");
+            String taskKey = coordinator.startTask(file, "auto", true, "gemini-2.5-flash");
+            assertNotNull("Task key should be returned for online task " + i, taskKey);
+
+            FakeTaskRunner runner = runnerFactory.runners.get(taskKey);
+            assertNotNull("Runner should be created for online task " + i, runner);
+            assertEquals("Enqueue work count should be 1", 1, runner.enqueuedWorkIds.size());
+            assertEquals("Task status in repository should be RUNNING", TaskStatus.RUNNING, repository.getTask(taskKey).status);
+        }
+        assertEquals("3 runners should be created for 3 online tasks", 3, runnerFactory.createCount);
+    }
+
+    @Test
+    public void startTask_mixedOnlineOfflineSeries_handlesEngineSwitches() {
+        File file1 = new File("offline_sample.wav");
+        String key1 = coordinator.startTask(file1, "he", false, "ggml-small.bin");
+        assertNotNull(key1);
+
+        File file2 = new File("online_sample.mp3");
+        String key2 = coordinator.startTask(file2, "auto", true, "gemini-2.5-flash");
+        assertNotNull(key2);
+
+        File file3 = new File("offline_sample_2.wav");
+        String key3 = coordinator.startTask(file3, "en", false, "ggml-base.bin");
+        assertNotNull(key3);
+
+        assertEquals(3, runnerFactory.createCount);
+        assertEquals(TaskStatus.RUNNING, repository.getTask(key1).status);
+        assertEquals(TaskStatus.RUNNING, repository.getTask(key2).status);
+        assertEquals(TaskStatus.RUNNING, repository.getTask(key3).status);
+    }
+
+    @Test
+    public void startTask_recordingTaskSubmission_enqueuesValidTask() {
+        File recordedWav = new File("recorded_audio_123456789.wav");
+        String taskKey = coordinator.startTask(recordedWav, "auto", false, "ggml-base.bin");
+        assertNotNull("Recorded audio task should return a valid key", taskKey);
+
+        FakeTaskRunner runner = runnerFactory.runners.get(taskKey);
+        assertNotNull("Runner should be initialized for recorded audio task", runner);
+        assertEquals(1, runner.enqueuedWorkIds.size());
+        assertEquals("recorded_audio_123456789.wav", repository.getTask(taskKey).file.getName());
+    }
+
+    @Test
+    public void resendTask_cancelsExistingAndEnqueuesFreshWork() {
+        File file = new File("resend_test.wav");
+        String taskKey = coordinator.startTask(file, "en", false, "ggml-base.bin");
+        assertNotNull(taskKey);
+
+        FakeTaskRunner runner = runnerFactory.runners.get(taskKey);
+        assertNotNull(runner);
+        int initialCancelCount = runner.cancelCount;
+
+        coordinator.resendTask(taskKey, file, "he", "gemini-2.5-flash", true);
+
+        assertEquals("cancelWithoutPersisting should be called on resend", initialCancelCount + 1, runner.cancelCount);
+        assertEquals("New work request should be enqueued", 2, runner.enqueuedWorkIds.size());
+        assertEquals(TaskStatus.RUNNING, repository.getTask(taskKey).status);
+    }
+
+    @Test
+    public void onTaskFinished_failedTask_doesNotBlockSubsequentTasks() {
+        File file1 = new File("failing_task.wav");
+        String key1 = coordinator.startTask(file1, "en", false, "ggml-base.bin");
+        assertNotNull(key1);
+
+        File file2 = new File("subsequent_task.wav");
+        String key2 = coordinator.startTask(file2, "en", false, "ggml-base.bin");
+        assertNotNull(key2);
+
+        // Fail Task 1
+        coordinator.onTaskFinished(key1, WorkInfo.State.FAILED, null, "Native OOM Error", "ggml-base.bin", 500L);
+        assertEquals(TaskStatus.FAILED, repository.getTask(key1).status);
+
+        // Task 2 should remain RUNNING and complete successfully
+        coordinator.onTaskFinished(key2, WorkInfo.State.SUCCEEDED, "Success Result", null, "ggml-base.bin", 300L);
+        assertEquals(TaskStatus.SUCCEEDED, repository.getTask(key2).status);
+        assertTrue("Success callback should record result for Task 2", completionCallback.succeededResults.contains("Success Result"));
+    }
+
     private Context createTestContext() {
         Map<String, Object> prefsMap = new HashMap<>();
         SharedPreferences mockPrefs = new SharedPreferences() {

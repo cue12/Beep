@@ -25,6 +25,7 @@ import il.co.bensavit.beep.data.TaskStatus;
 import il.co.bensavit.beep.services.TranscriptionWorker;
 import il.co.bensavit.beep.ui.anim.LightTextureDrawable;
 import il.co.bensavit.beep.ui.anim.ShimmerDrawable;
+import il.co.bensavit.beep.utils.FileUtils;
 import il.co.bensavit.beep.utils.ModelUtils;
 
 /**
@@ -136,6 +137,8 @@ public class TranscriptionTaskViewHolder extends RecyclerView.ViewHolder {
         }
 
         if (playTaskAudioBtn != null) {
+            boolean isNonAudio = item.file != null && (FileUtils.isImageFile(item.file.getName()) || FileUtils.isTextFile(item.file.getName()));
+            playTaskAudioBtn.setVisibility(isNonAudio ? View.GONE : View.VISIBLE);
             playTaskAudioBtn.setOnClickListener(v -> {
                 if (boundItem != null) {
                     actionListener.onPlayAudioRequested(boundItem);
@@ -265,9 +268,20 @@ public class TranscriptionTaskViewHolder extends RecyclerView.ViewHolder {
                 structuredContainer.setVisibility(View.VISIBLE);
                 resultTv.setVisibility(View.GONE);
 
+                TextView summaryHeaderTv = summaryHeader.findViewById(R.id.text_summary_header);
+
                 if (parsed.hasSummary()) {
                     summaryContainer.setVisibility(View.VISIBLE);
+                    if (summaryHeaderTv != null) {
+                        summaryHeaderTv.setText(R.string.header_summary);
+                    }
                     summaryBody.setText(formatHtmlText(parsed.summaryText));
+                } else if (parsed.hasDescription()) {
+                    summaryContainer.setVisibility(View.VISIBLE);
+                    if (summaryHeaderTv != null) {
+                        summaryHeaderTv.setText(R.string.header_description);
+                    }
+                    summaryBody.setText(formatHtmlText(parsed.descriptionText));
                 } else {
                     summaryContainer.setVisibility(View.GONE);
                 }

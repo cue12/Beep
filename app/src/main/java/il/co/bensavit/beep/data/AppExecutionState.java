@@ -5,8 +5,7 @@ import androidx.annotation.Keep;
 /**
  * Enumeration representing the global application execution state.
  *
- * <p>Enforces strict sequential execution (Single Source of Truth) across audio capture
- * and model transcription.</p>
+ * <p>Tracks state across parallel media preparation, active recording, and sequential model transcription execution.</p>
  *
  * <p><b>Architecture Metadata:</b></p>
  * <ul>

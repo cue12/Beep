@@ -69,6 +69,7 @@
     <string name="model_status_configured">Configurado</string>
     <string name="model_status_not_configured">No configurado</string>
     <string name="gemini_auto">Auto (Recomendado)</string>
+    <string name="image_text_requires_gemini">El procesamiento de imágenes y texto requiere el modo en línea (Gemini).</string>
     <string name="fetching_models">Buscando modelos en línea...</string>
     <string name="error_fetching_models">Error al obtener modelos: %1$s</string>
     <string name="gemini_key_required">Se requiere la clave API de Gemini para la transcripción. Por favor, configúrela en el menú.</string>
@@ -185,6 +186,7 @@
     <string name="update_restart">REINICIAR</string>
     <string name="update_error">No se pudo buscar actualizaciones. Inténtelo más tarde.</string>
     <string name="header_summary">📌 Resumen</string>
+    <string name="header_description">🖼️ Descripción</string>
     <string name="header_transcription">💬 Transcripción</string>
     <string name="error_language_model_conflict">El idioma seleccionado entra en conflicto con el modelo específico de idioma actual (%1$s).</string>
     <string name="option_play_audio">Reproducir audio</string>

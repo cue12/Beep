@@ -16,6 +16,7 @@ import com.google.common.util.concurrent.ListenableFuture;
 import org.json.JSONObject;
 
 import java.io.File;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.List;
 import java.util.concurrent.CancellationException;
@@ -224,22 +225,110 @@ public class TranscribeWithGeminiUseCase {
       getMainHandler().post(() -> callback.onProgress(
           context.getString(R.string.transcribing_with_gemini, sampleFile.getName())));
 
-      executeTranscriptionPhase(chat, sampleFile, fileBytes, modelId, apiKey, priorityList, index, callback, context, requestId);
+      if (FileUtils.isImageFile(sampleFile.getName())) {
+        executeImageDescriptionPhase(chat, sampleFile, fileBytes, modelId, apiKey, priorityList, index, callback, context, requestId);
+      } else if (FileUtils.isTextFile(sampleFile.getName())) {
+        executeTextSummaryPhase(chat, sampleFile, fileBytes, modelId, apiKey, priorityList, index, callback, context, requestId);
+      } else {
+        executeTranscriptionPhase(chat, sampleFile, fileBytes, modelId, apiKey, priorityList, index, callback, context, requestId);
+      }
     } catch (OutOfMemoryError e) {
-      Logger.e(TAG, "Out of memory reading audio file for Gemini", e);
+      Logger.e(TAG, "Out of memory reading file for Gemini", e);
       if (GeminiRequestManager.INSTANCE.isCancelled(requestId)) {
         getMainHandler().post(() -> callback.onError(context.getString(R.string.transcription_cancelled)));
         return;
       }
       getMainHandler().post(() -> callback.onError("OUT_OF_MEMORY"));
     } catch (Throwable t) {
-      Logger.e(TAG, "Failed to read audio file or initialize Gemini stream", t);
+      Logger.e(TAG, "Failed to read file or initialize Gemini stream", t);
       if (GeminiRequestManager.INSTANCE.isCancelled(requestId)) {
         getMainHandler().post(() -> callback.onError(context.getString(R.string.transcription_cancelled)));
         return;
       }
       getMainHandler().post(() -> callback.onError(context.getString(R.string.error_failed_to_read_audio)));
     }
+  }
+
+  private void executeImageDescriptionPhase(ChatFutures chat, File sampleFile, byte[] fileBytes, String modelId, String apiKey, List<String> priorityList, int index, TranscriptionCallback callback, Context context, String requestId) {
+    String mimeType = FileUtils.getMimeType(sampleFile);
+    String imageMimeType = (mimeType != null && mimeType.startsWith("image/")) ? mimeType : "image/jpeg";
+    Content content = new Content.Builder()
+        .addText(GeminiPromptRepository.INSTANCE.getImageDescriptionPrompt(context))
+        .addBlob(imageMimeType, fileBytes)
+        .build();
+
+    ListenableFuture<GenerateContentResponse> future = chat.sendMessage(content);
+    GeminiRequestManager.INSTANCE.trackFuture(requestId, future);
+    if (GeminiRequestManager.INSTANCE.isCancelled(requestId)) {
+      GeminiRequestManager.INSTANCE.untrackFuture(requestId, future);
+      future.cancel(true);
+      getMainHandler().post(() -> callback.onError(context.getString(R.string.transcription_cancelled)));
+      return;
+    }
+
+    Futures.addCallback(future, new FutureCallback<GenerateContentResponse>() {
+      @Override
+      public void onSuccess(GenerateContentResponse response) {
+        GeminiRequestManager.INSTANCE.untrackFuture(requestId, future);
+        if (GeminiRequestManager.INSTANCE.isCancelled(requestId)) {
+          getMainHandler().post(() -> callback.onError(context.getString(R.string.transcription_cancelled)));
+          return;
+        }
+        String descriptionText;
+        try {
+          descriptionText = response.getText() != null ? response.getText() : "";
+        } catch (Throwable t) {
+          handleGeminiFailure(future, modelId, t, "image description", priorityList, index, sampleFile, fileBytes, apiKey, callback, context, requestId);
+          return;
+        }
+        deliverSingleKeyResult("Description", descriptionText, callback);
+      }
+
+      @Override
+      public void onFailure(Throwable t) {
+        handleGeminiFailure(future, modelId, t, "image description", priorityList, index, sampleFile, fileBytes, apiKey, callback, context, requestId);
+      }
+    }, App.getInstance().getExecutorService());
+  }
+
+  private void executeTextSummaryPhase(ChatFutures chat, File sampleFile, byte[] fileBytes, String modelId, String apiKey, List<String> priorityList, int index, TranscriptionCallback callback, Context context, String requestId) {
+    String textContentStr = new String(fileBytes, StandardCharsets.UTF_8);
+    Content content = new Content.Builder()
+        .addText(GeminiPromptRepository.INSTANCE.getTextSummaryPrompt(context) + "\n\n" + textContentStr)
+        .build();
+
+    ListenableFuture<GenerateContentResponse> future = chat.sendMessage(content);
+    GeminiRequestManager.INSTANCE.trackFuture(requestId, future);
+    if (GeminiRequestManager.INSTANCE.isCancelled(requestId)) {
+      GeminiRequestManager.INSTANCE.untrackFuture(requestId, future);
+      future.cancel(true);
+      getMainHandler().post(() -> callback.onError(context.getString(R.string.transcription_cancelled)));
+      return;
+    }
+
+    Futures.addCallback(future, new FutureCallback<GenerateContentResponse>() {
+      @Override
+      public void onSuccess(GenerateContentResponse response) {
+        GeminiRequestManager.INSTANCE.untrackFuture(requestId, future);
+        if (GeminiRequestManager.INSTANCE.isCancelled(requestId)) {
+          getMainHandler().post(() -> callback.onError(context.getString(R.string.transcription_cancelled)));
+          return;
+        }
+        String summaryText;
+        try {
+          summaryText = response.getText() != null ? response.getText() : "";
+        } catch (Throwable t) {
+          handleGeminiFailure(future, modelId, t, "text summary", priorityList, index, sampleFile, fileBytes, apiKey, callback, context, requestId);
+          return;
+        }
+        deliverSingleKeyResult("Summary", summaryText, callback);
+      }
+
+      @Override
+      public void onFailure(Throwable t) {
+        handleGeminiFailure(future, modelId, t, "text summary", priorityList, index, sampleFile, fileBytes, apiKey, callback, context, requestId);
+      }
+    }, App.getInstance().getExecutorService());
   }
 
   private void executeTranscriptionPhase(ChatFutures chat, File sampleFile, byte[] fileBytes, String modelId, String apiKey, List<String> priorityList, int index, TranscriptionCallback callback, Context context, String requestId) {
@@ -373,6 +462,20 @@ public class TranscribeWithGeminiUseCase {
       getMainHandler().post(() -> callback.onError(handledError));
     } else {
       getMainHandler().post(() -> callback.onError(context.getString(R.string.error_gemini_general, message)));
+    }
+  }
+
+  private void deliverSingleKeyResult(String key, String value, TranscriptionCallback callback) {
+    try {
+      JSONObject jsonOutput = new JSONObject();
+      if (value != null && !value.isEmpty()) {
+        jsonOutput.put(key, value);
+      }
+      String resultString = jsonOutput.toString(2);
+      getMainHandler().post(() -> callback.onSuccess(resultString));
+    } catch (Exception e) {
+      Logger.e(TAG, "Error building JSON output for Gemini " + key, e);
+      getMainHandler().post(() -> callback.onError("Error creating JSON result: " + e.getMessage()));
     }
   }
 

@@ -69,6 +69,7 @@
     <string name="model_status_configured">Configured</string>
     <string name="model_status_not_configured">Not Configured</string>
     <string name="gemini_auto">Gemini (Online)</string>
+    <string name="image_text_requires_gemini">Image and text processing require Gemini Online Mode.</string>
     <string name="fetching_models">Fetching online models...</string>
     <string name="error_fetching_models">Failed to fetch models: %1$s</string>
     <string name="gemini_key_required">Gemini API Key is required for transcription. Please configure it in the menu.</string>
@@ -197,6 +198,7 @@
     <string name="update_restart">RESTART</string>
     <string name="update_error">Unable to check for updates. Please try again later.</string>
     <string name="header_summary">📌 Summary</string>
+    <string name="header_description">🖼️ Description</string>
     <string name="header_transcription">💬 Transcription</string>
     <string name="error_language_model_conflict">Selected language conflicts with the current language-specific model (%1$s).</string>
     <string name="action_transcription_options">Transcription Options</string>

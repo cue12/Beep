@@ -39,8 +39,13 @@ public class FileUtils {
     private static final String TAG = "FileUtils";
 
     private static final Map<String, String> EXTENSION_TO_MIME_TYPE;
+    private static final Set<String> IMAGE_EXTENSIONS;
+    private static final Set<String> TEXT_EXTENSIONS;
+    private static final Set<String> AUDIO_VIDEO_EXTENSIONS;
+
     static {
         Map<String, String> map = new HashMap<>();
+        // Audio
         map.put("wav", "audio/wav");
         map.put("mp3", "audio/mpeg");
         map.put("aac", "audio/aac");
@@ -48,6 +53,7 @@ public class FileUtils {
         map.put("flac", "audio/flac");
         map.put("m4a", "audio/mp4");
         map.put("opus", "audio/opus");
+        // Video
         map.put("mp4", "video/mp4");
         map.put("m4v", "video/mp4");
         map.put("mkv", "video/x-matroska");
@@ -60,7 +66,38 @@ public class FileUtils {
         map.put("wmv", "video/x-ms-wmv");
         map.put("ogv", "video/ogg");
         map.put("divx", "video/divx");
+        // Image
+        map.put("jpg", "image/jpeg");
+        map.put("jpeg", "image/jpeg");
+        map.put("png", "image/png");
+        map.put("webp", "image/webp");
+        map.put("gif", "image/gif");
+        map.put("bmp", "image/bmp");
+        map.put("heic", "image/heic");
+        map.put("heif", "image/heif");
+        // Text
+        map.put("txt", "text/plain");
+        map.put("md", "text/markdown");
+        map.put("json", "application/json");
+        map.put("csv", "text/csv");
+        map.put("log", "text/x-log");
         EXTENSION_TO_MIME_TYPE = Collections.unmodifiableMap(map);
+
+        Set<String> imgSet = new HashSet<>();
+        imgSet.add("jpg"); imgSet.add("jpeg"); imgSet.add("png"); imgSet.add("webp");
+        imgSet.add("gif"); imgSet.add("bmp"); imgSet.add("heic"); imgSet.add("heif");
+        IMAGE_EXTENSIONS = Collections.unmodifiableSet(imgSet);
+
+        Set<String> txtSet = new HashSet<>();
+        txtSet.add("txt"); txtSet.add("md"); txtSet.add("json"); txtSet.add("csv"); txtSet.add("log");
+        TEXT_EXTENSIONS = Collections.unmodifiableSet(txtSet);
+
+        Set<String> avSet = new HashSet<>();
+        avSet.add("wav"); avSet.add("mp3"); avSet.add("aac"); avSet.add("ogg"); avSet.add("flac");
+        avSet.add("m4a"); avSet.add("opus"); avSet.add("mp4"); avSet.add("m4v"); avSet.add("mkv");
+        avSet.add("avi"); avSet.add("mov"); avSet.add("3gp"); avSet.add("3g2"); avSet.add("webm");
+        avSet.add("flv"); avSet.add("wmv"); avSet.add("ogv"); avSet.add("divx");
+        AUDIO_VIDEO_EXTENSIONS = Collections.unmodifiableSet(avSet);
     }
 
     public static final Set<String> SUPPORTED_MEDIA_EXTENSIONS;
@@ -72,9 +109,10 @@ public class FileUtils {
         SUPPORTED_MEDIA_EXTENSIONS = Collections.unmodifiableSet(set);
     }
 
-    public static final FilenameFilter AUDIO_FILE_FILTER = (dir, name) -> isSupportedMediaFile(name);
+    public static final FilenameFilter AUDIO_FILE_FILTER = (dir, name) -> isAudioVideoFile(name);
+    public static final FilenameFilter SUPPORTED_FILE_FILTER = (dir, name) -> isSupportedFile(name);
 
-    public static boolean isSupportedMediaFile(String name) {
+    public static boolean isSupportedFile(String name) {
         if (name == null) return false;
         String fileName = new File(name).getName();
         String lower = fileName.toLowerCase(Locale.ROOT);
@@ -82,6 +120,40 @@ public class FileUtils {
         if (lastDot == -1) return false;
         String ext = lower.substring(lastDot + 1);
         return EXTENSION_TO_MIME_TYPE.containsKey(ext);
+    }
+
+    public static boolean isSupportedMediaFile(String name) {
+        return isSupportedFile(name);
+    }
+
+    public static boolean isImageFile(String name) {
+        if (name == null) return false;
+        String fileName = new File(name).getName();
+        String lower = fileName.toLowerCase(Locale.ROOT);
+        int lastDot = lower.lastIndexOf('.');
+        if (lastDot == -1) return false;
+        String ext = lower.substring(lastDot + 1);
+        return IMAGE_EXTENSIONS.contains(ext);
+    }
+
+    public static boolean isTextFile(String name) {
+        if (name == null) return false;
+        String fileName = new File(name).getName();
+        String lower = fileName.toLowerCase(Locale.ROOT);
+        int lastDot = lower.lastIndexOf('.');
+        if (lastDot == -1) return false;
+        String ext = lower.substring(lastDot + 1);
+        return TEXT_EXTENSIONS.contains(ext);
+    }
+
+    public static boolean isAudioVideoFile(String name) {
+        if (name == null) return false;
+        String fileName = new File(name).getName();
+        String lower = fileName.toLowerCase(Locale.ROOT);
+        int lastDot = lower.lastIndexOf('.');
+        if (lastDot == -1) return false;
+        String ext = lower.substring(lastDot + 1);
+        return AUDIO_VIDEO_EXTENSIONS.contains(ext);
     }
 
     public static String getMimeType(File file) {

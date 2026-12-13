@@ -70,6 +70,7 @@ public class WhisperService {
       executeAsync = true;
     }
     final boolean finalExecuteAsync = executeAsync;
+    nativeExecutor.prepareForNewTask();
     final String finalRequestId = requestTracker.startRequest(requestId);
     TranscriptionCallback wrappedCallback = requestTracker.wrapCallback(callback, finalRequestId);
 

@@ -118,6 +118,10 @@ public class MainActivity extends AppCompatActivity {
 
         binding.toolbar.setOnMenuItemClickListener(item -> {
             if (item.getItemId() == R.id.action_mode_toggle) {
+                if (TranscriptionTaskViewModel.isAnyTranscriptionRunning() || Boolean.TRUE.equals(TranscriptionTaskViewModel.isTranscriptionRunning.getValue())) {
+                    showSnackbar(getString(R.string.cannot_clear_running_tasks));
+                    return true;
+                }
                 toggleMode();
                 return true;
             } else if (item.getItemId() == R.id.action_select_language) {
@@ -583,10 +587,15 @@ public class MainActivity extends AppCompatActivity {
         getSupportFragmentManager().setFragmentResultListener(HistoryFilePicker.REQUEST_KEY, this, (requestKey, bundle) -> {
             String filePath = bundle.getString(HistoryFilePicker.BUNDLE_KEY_FILE_PATH);
             if (filePath != null) {
-                if (isModelMissing()) {
-                    return;
+                File file = new File(filePath);
+                if (FileUtils.isImageFile(file.getName()) || FileUtils.isTextFile(file.getName())) {
+                    viewModel.startTranscriptionTask(file);
+                } else {
+                    if (isModelMissing()) {
+                        return;
+                    }
+                    showAudioRecordDialog(file);
                 }
-                showAudioRecordDialog(new File(filePath));
             }
         });
     }
@@ -803,7 +812,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void performClear(boolean unloadNativeModel) {
-        if (TranscriptionTaskViewModel.isAnyTranscriptionRunning()) {
+        if (TranscriptionTaskViewModel.isAnyTranscriptionRunning() || (viewModel != null && viewModel.getExecutionState() != AppExecutionState.IDLE)) {
             showSnackbar(getString(R.string.cannot_clear_running_tasks));
             return;
         }
@@ -815,7 +824,13 @@ public class MainActivity extends AppCompatActivity {
                 .setTitle(titleRes)
                 .setMessage(messageRes)
                 .setPositiveButton(R.string.button_clear, (dialog, which) -> {
-                    viewModel.clearAllResources(unloadNativeModel);
+                    if (TranscriptionTaskViewModel.isAnyTranscriptionRunning() || (viewModel != null && viewModel.getExecutionState() != AppExecutionState.IDLE)) {
+                        showSnackbar(getString(R.string.cannot_clear_running_tasks));
+                        return;
+                    }
+                    if (viewModel != null) {
+                        viewModel.clearAllResources(unloadNativeModel);
+                    }
                     updateModelSubtitle();
                     updateToggleAllButtonState();
                 })
@@ -1053,7 +1068,8 @@ public class MainActivity extends AppCompatActivity {
                 .setTitle(R.string.dialog_resend_title)
                 .setMessage(getString(R.string.dialog_resend_message, item.fileName))
                 .setPositiveButton(R.string.button_resend_current, (dialog, which) -> {
-                    boolean isGemini = settingsViewModel.isGeminiSelectedValue();
+                    boolean isNonAudio = item.file != null && (FileUtils.isImageFile(item.file.getName()) || FileUtils.isTextFile(item.file.getName()));
+                    boolean isGemini = isNonAudio || settingsViewModel.isGeminiSelectedValue();
                     String currentModel = isGemini ? settingsViewModel.getGeminiModelName() : settingsViewModel.getCurrentModelName();
                     if (!isGemini && isModelMissing()) {
                         return;
@@ -1061,7 +1077,8 @@ public class MainActivity extends AppCompatActivity {
                     viewModel.resendTask(item.taskKey, item.file, currentModel, isGemini);
                 })
                 .setNeutralButton(R.string.button_choose_model, (dialog, which) -> {
-                    boolean isGemini = settingsViewModel.isGeminiSelectedValue();
+                    boolean isNonAudio = item.file != null && (FileUtils.isImageFile(item.file.getName()) || FileUtils.isTextFile(item.file.getName()));
+                    boolean isGemini = isNonAudio || settingsViewModel.isGeminiSelectedValue();
                     if (isGemini) {
                         String resendRequestKey = "ChooseGeminiModelResult_resend_" + item.taskKey;
                         getSupportFragmentManager().setFragmentResultListener(resendRequestKey, MainActivity.this, (requestKey, bundle) -> {

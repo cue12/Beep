@@ -201,4 +201,39 @@ public class NativeWhisperExecutorTest {
 
     assertNull("No callback task should be posted when released during unhandled exception", postedRunnable.get());
   }
+
+  @Test
+  public void prepareForNewTask_reArmsExecutorAfterRelease() {
+    AtomicReference<String> errorRef = new AtomicReference<>();
+    TranscriptionCallback callback = new TranscriptionCallback() {
+      @Override
+      public void onError(String error) {
+        errorRef.set(error);
+      }
+    };
+
+    executor.release();
+    executor.prepareForNewTask();
+
+    File dummyFile = new File("non_existent_file.wav");
+    executor.executeTranscription(dummyFile, "en", callback, null, "req-rearm", new TranscriptionRequestTracker());
+
+    assertEquals("Context is required for model initialization", errorRef.get());
+  }
+
+  @Test
+  public void executeTranscription_sequentialExecutions_succeedsConsistently() {
+    for (int i = 1; i <= 3; i++) {
+      AtomicReference<String> errorRef = new AtomicReference<>();
+      TranscriptionCallback callback = new TranscriptionCallback() {
+        @Override
+        public void onError(String error) {
+          errorRef.set(error);
+        }
+      };
+      File dummyFile = new File("non_existent_file_" + i + ".wav");
+      executor.executeTranscription(dummyFile, "en", callback, null, "req-seq-" + i, new TranscriptionRequestTracker());
+      assertEquals("Context is required for model initialization", errorRef.get());
+    }
+  }
 }

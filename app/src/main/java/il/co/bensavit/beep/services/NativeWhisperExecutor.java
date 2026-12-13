@@ -69,6 +69,10 @@ public class NativeWhisperExecutor {
     }
   }
 
+  public void prepareForNewTask() {
+    isReleased = false;
+  }
+
   private void postOnMain(Runnable runnable) {
     if (runnable != null && !isReleased) {
       mainPoster.accept(() -> {
@@ -84,10 +88,7 @@ public class NativeWhisperExecutor {
   }
 
   public void executeTranscription(File sampleFile, String language, TranscriptionCallback wrappedCallback, Context context, String requestId, TranscriptionRequestTracker requestTracker) {
-    if (isReleased) {
-      Logger.i(TAG, "executeTranscription: Executor is released, ignoring transcription request");
-      return;
-    }
+    prepareForNewTask();
     if (context == null) {
       Logger.e(TAG, "Cannot initialize LocalWhisper model: Context is null");
       if (wrappedCallback != null) {

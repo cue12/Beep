@@ -99,9 +99,13 @@ public class SharedHistoryStorageTest {
         assertTrue(newest.createNewFile());
         assertTrue(newest.setLastModified(4_000L));
 
-        File ignoredNonAudio = new File(sharedDir, "notes.txt");
-        assertTrue(ignoredNonAudio.createNewFile());
-        assertTrue(ignoredNonAudio.setLastModified(500L));
+        File supportedText = new File(sharedDir, "notes.txt");
+        assertTrue(supportedText.createNewFile());
+        assertTrue(supportedText.setLastModified(500L));
+
+        File unsupportedFile = new File(sharedDir, "app.exe");
+        assertTrue(unsupportedFile.createNewFile());
+        assertTrue(unsupportedFile.setLastModified(400L));
 
         SharedHistoryStorage.pruneOldHistoryFiles(sharedDir, 2);
 
@@ -109,7 +113,8 @@ public class SharedHistoryStorageTest {
         assertTrue("Newest audio file must be kept", newest.exists());
         assertTrue("Second newest audio file must be kept", middle.exists());
         assertFalse("Oldest audio file beyond limit must be deleted", oldest.exists());
-        assertTrue("Non-audio files must be untouched", ignoredNonAudio.exists());
+        assertFalse("Supported text file beyond limit must be pruned", supportedText.exists());
+        assertTrue("Unsupported files must be untouched", unsupportedFile.exists());
     }
 
     @Test

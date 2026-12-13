@@ -7,13 +7,14 @@
 
 ## 1. Executive Summary & Project Overview
 
-**"wait for Beep!"** is a high-performance Android application designed for speech-to-text audio transcription and voice processing. The project adopts a **Hybrid AI Architecture** combining **offline, zero-latency local speech recognition** via native C++ Whisper (GGML engine) with **cloud-based generative AI transcription** via the Google Gemini AI SDK.
+**"wait for Beep!"** is a high-performance Android application designed for speech-to-text audio transcription, voice processing, text summarization, and image description. The project adopts a **Hybrid AI Architecture** combining **offline, zero-latency local speech recognition** via native C++ Whisper (GGML engine) with **cloud-based generative AI analysis** via the Google Gemini AI SDK.
 
 ### Key Value Propositions
 * **Privacy & Offline First:** Local transcription powered by `whisper.cpp` native binaries runs completely on-device without internet access or data transmission.
-* **Hybrid Processing:** Users can seamlessly toggle between lightweight/medium local models (GGML binaries) and Google Gemini AI cloud models depending on connectivity and accuracy requirements.
+* **Hybrid Processing:** Users can seamlessly toggle between lightweight/medium local models (GGML binaries) and Google Gemini AI cloud models depending on connectivity, file type, and accuracy requirements.
+* **Multi-Modal One-Stop Shop:** Processes audio, video, still images, and text documents. Summarizes text files, describes still images, and transcribes/summarizes audio and video media.
 * **Hardware Acceleration:** Native C++ JNI bridge dynamically selects CPU SIMD-optimized binaries (`ARM64 FP16`, `ARMv7 VFPv4/NEON`, `x86_64`) based on runtime CPU feature detection.
-* **Seamless System Integration:** Supports intent filters (`android.intent.action.SEND` / `SEND_MULTIPLE`) for audio and video files shared from external apps (`audio/*`, `video/*`, and `application/octet-stream` MIME types), in-app audio recording from device microphone, background execution resilience via Android `WorkManager`, and in-app software updates via Google Play App Update API (`InAppUpdateManager`).
+* **Seamless System Integration:** Supports intent filters (`android.intent.action.SEND` / `SEND_MULTIPLE`) for media, image, and text files shared from external apps (`audio/*`, `video/*`, `image/*`, `text/*`, and `application/octet-stream` MIME types), in-app audio recording from device microphone, background execution resilience via Android `WorkManager`, and in-app software updates via Google Play App Update API (`InAppUpdateManager`).
 
 ---
 
@@ -113,7 +114,7 @@ Responsible for handling user interactions, rendering system state, managing the
 * **[TaskExecutionCoordinator](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/TaskExecutionCoordinator.java)**:
   * Single-responsibility task execution orchestrator owned by `MainViewModel`. Manages the per-task `ViewModelStore`, atomic `startTask` / `resendTask` / `removeTask` / `clearAllTasks` lifecycles, automatic process-death `workId` re-attachment, transient in-memory `LiveData<Map<String, TaskProgress>>`, and one-shot completion callbacks (auto-copy and `OUT_OF_MEMORY` fallback).
 * **[TranscriptionTaskViewModel](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/TranscriptionTaskViewModel.java)**:
-  * Internal per-task WorkManager execution and observation wrapper owned exclusively by `TaskExecutionCoordinator` (never observed directly by `RecyclerView` ViewHolders).
+  * Internal per-task WorkManager execution and observation wrapper owned exclusively by `TaskExecutionCoordinator` (never observed directly by `RecyclerView` ViewHolders). Enqueues tasks into a centralized, process-resilient sequential WorkManager queue (`TRANSCRIPTION_QUEUE_NAME = "beep_transcription_queue"`) using `ExistingWorkPolicy.APPEND_OR_REPLACE`. This guarantees serial inference execution for both offline (native C++) and online (Gemini cloud) tasks, eliminating native JNI engine collisions and cloud API rate-limit contention across screen rotations and process death.
 * **Stateless Task Card Presentation Components (`il.co.bensavit.beep.ui.adapter`)**:
   * **[TranscriptionTaskAdapter](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/ui/adapter/TranscriptionTaskAdapter.java)** & **[TranscriptionTaskViewHolder](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/ui/adapter/TranscriptionTaskViewHolder.java)**: Stateless `ListAdapter` + ViewHolder rendering immutable `TaskCardUiState` snapshots via granular payloads (`PAYLOAD_EXPANSION_CHANGED`, `PAYLOAD_PROGRESS_CHANGED`, `PAYLOAD_CONTENT_CHANGED`) and forwarding all gestures upward through `TaskActionListener`.
   * **Pure JVM-Testable Models & Helpers**: `TaskProgress`, `TaskProgressParser`, `TaskResultParser`, `TaskCardUiState`, and `TaskCardUiStateMapper`.
@@ -241,23 +242,22 @@ This section details the core end-to-end user interaction scenarios, state trans
 
 ---
 
-### Scenario 2: External Audio Sharing & Concurrent Transcription Flow
-* **Precondition:** User selects an audio recording in an external app (e.g., WhatsApp, Voice Notes, File Manager) and taps **Share**.
-* **Trigger:** Incoming `Intent.ACTION_SEND` or `Intent.ACTION_SEND_MULTIPLE` with MIME types `audio/*` or `application/octet-stream`.
+### Scenario 2: External Media, Image & Text Sharing & Processing Flow
+* **Precondition:** User selects a media file, image, or text file in an external app (e.g., WhatsApp, Voice Notes, Gallery, File Manager) and taps **Share**.
+* **Trigger:** Incoming `Intent.ACTION_SEND` or `Intent.ACTION_SEND_MULTIPLE` with MIME types `audio/*`, `video/*`, `image/*`, `text/*`, or `application/octet-stream`.
 * **Flow:**
   1. **Intent Interception:** `MainActivity.onNewIntent()` receives shared URI(s).
-  2. **Engine Validation:**
-     * *If Offline Mode (Whisper):* Validates if `LocalWhisper` is initialized with a verified GGML model. If missing, displays `MaterialAlertDialog` prompting model download/selection.
+  2. **Engine & Mode Validation:**
+     * *If Offline Mode (Whisper):* Validates if `LocalWhisper` is initialized with a verified GGML model. If an Image or Text file is shared while in Offline Mode, prompts the user via a Snackbar with an action button to switch to Gemini Online Mode.
      * *If Online Mode (Gemini):* Validates if Gemini API key exists in `SettingsManager`. If missing, displays Snackbar with action button to launch `GeminiConfigDialogFragment`.
-  3. **Audio File Import & Preparation:** `MainViewModel.handleSharedUri()` streams audio via `ContentResolver` into private app cache directory (`shared_files/`). `MainViewModel.prepareAudioFile()` converts non-WAV audio files to 16kHz mono WAV format (`AudioConverter` & `WaveEncoder`), ensuring a standardized, engine-agnostic input file for execution.
-  4. **Task Card Inflation:** `MainActivity.addTranscriptionTask()` dynamically inflates a task item layout (`item_transcription_task`), attaching a `ShimmerDrawable` reflection animation.
-  5. **Task Scope & Execution:**
-     * Creates a dedicated `TranscriptionTaskViewModel` keyed with file path and timestamp (`taskKey`), allowing concurrent execution of multiple transcriptions.
-     * Enqueues `TranscriptionWorker` via `WorkManager`.
-  6. **UI State & Live Updates:**
+  3. **File Import & Format Ingestion:** `MainViewModel.handleSharedUri()` streams file data via `ContentResolver` into private app history directory (`shared_files/`). Non-WAV audio/video files are converted to 16kHz mono WAV format (`AudioConverter`). Image and Text files skip audio conversion and are preserved in their native format.
+  4. **Multi-Modal Gemini Execution:**
+     * **Audio / Video:** 2-Phase pipeline (Transcription + Summary).
+     * **Still Image:** 1-Phase pipeline (Image Description).
+     * **Text Document:** 1-Phase pipeline (Text Summarization).
+  5. **Task Card Rendering & UI State:**
      * Displays progress bar and real-time status updates (`statusTv`).
-     * `BackgroundAnimator` pauses canvas color pulsing while transcription is active to reduce rendering overhead.
-     * Upon completion, calculates elapsed processing time (`elapsedTimeTv`), renders output via `MainActivity.displayTaskResult()` (parsing JSON payloads into collapsible **📌 Summary** and **💬 Transcription** sections with `ic_chevron_down` toggle indicators and `TransitionManager` layout animations, or rendering plain text fallback output), supports section-level and card-level collapse/expand toggles, persists expansion states via `MainViewModel.updateTaskExpandState()`, and enables long-press text copying to clipboard.
+     * Renders output parsed by `TaskResultParser` into collapsible **Summary**, **Description**, and **Transcription** sections with long-press copy and expansion toggles.
 
 ```mermaid
 graph TD
@@ -431,12 +431,17 @@ graph TD
 
 ---
 
-### Strict Sequential Execution Architecture & Global State Machine
+### Hybrid Parallel-Preparation & Sequential-Execution Architecture (Global State Machine & Execution Queue)
 
-To guarantee system stability, prevent hardware resource contention (CPU, SIMD, and disk I/O), and eliminate file-locking race conditions on audio files, **Beep strictly enforces single-task sequential execution across live audio capture and model transcription**.
+To maximize system throughput, maintain visual UI responsiveness, and guarantee hardware resource stability (preventing CPU/SIMD starvation, RAM/VRAM exhaustion, and audio hardware contention), **Beep implements a two-stage hybrid processing pipeline**:
+
+1. **Parallel Stage (Media Ingestion & Audio Preparation)**: Non-16kHz audio, video files, and shared media URIs are ingested, stream-copied, and converted to 16kHz mono PCM `.wav` format asynchronously and **in parallel** on background threads (`ExecutorService` thread pool via [`SharedMediaImporter`](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/audio/SharedMediaImporter.java) and [`AudioConverter`](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/utils/AudioConverter.java)). Multiple files can be imported and converted simultaneously without blocking each other or delaying UI actions.
+2. **Sequential Stage (Inference & Resource Execution Queue)**: Once audio preparation completes, transcription tasks enter a **serialized execution queue** managed by Android `WorkManager` ([`TranscriptionWorker`](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/services/TranscriptionWorker.java)) and thread locks ([`WhisperService`](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/services/WhisperService.java), [`LocalWhisper`](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/single/LocalWhisper.java) native C++ JNI synchronization, and `GeminiService`). Heavy native C++ SIMD inference, cloud API calls, and live microphone capture ([`PcmWavRecorder`](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/audio/PcmWavRecorder.java)) execute serially to prevent hardware resource contention, memory bounds violations (OOM), and microphone audio buffer starvation.
+
+---
 
 #### 1. Core State Machine Model
-Application execution is governed by a global Single Source of Truth (SSOT) 3-state machine (`AppExecutionState`) maintained in [`MainViewModel`](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/MainViewModel.java) and enforced across the UI and [`WhisperService`](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/services/WhisperService.java):
+Application execution is governed by a global Single Source of Truth (SSOT) 3-state machine (`AppExecutionState`) maintained in [`MainViewModel`](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/MainViewModel.java) via [`AppExecutionStateTracker`](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/AppExecutionStateTracker.java) and enforced across the UI, [`SharedMediaImporter`](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/audio/SharedMediaImporter.java), and [`WhisperService`](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/services/WhisperService.java):
 
 ```
                     (User starts / pauses recording)
@@ -444,18 +449,25 @@ Application execution is governed by a global Single Source of Truth (SSOT) 3-st
                │  RECORDING   │ ◄──────► │   IDLE   │
                └──────────────┘          └────┬─────┘
                                               │ ▲
-                    (Transcription starts)    │ │ (Transcription finishes / cancels)
+       (Shared URI preparation starts         │ │ (All preparations & transcriptions
+        OR background transcription runs)     │ │  complete or cancel)
                                               ▼ │
                                        ┌──────────────┐
                                        │ TRANSCRIBING │
                                        └──────────────┘
 ```
 
-#### 2. Mutual Exclusion Principles & Guardrails
-* **Recording Guardrail:** Toolbar **Record Audio** and [`PcmWavRecorder`](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/audio/PcmWavRecorder.java) capture cannot be started while a transcription task is active (`AppExecutionState.TRANSCRIBING`) in [`WhisperService`](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/services/WhisperService.java) or [`WorkManager`](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/services/TranscriptionWorker.java).
-* **Transcription Guardrail:** New transcription tasks cannot be enqueued or executed while an audio recording session is actively capturing (`AppExecutionState.RECORDING`) in [`AudioRecordDialogFragment`](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/ui/dialogs/AudioRecordDialogFragment.java).
-* **WorkManager Queueing Contract:** `WorkManager` enqueues transcription jobs using `ExistingWorkPolicy.APPEND_OR_REPLACE` or `KEEP` with single-worker limits, enforcing serial execution of background transcription workers.
-* **Hardware & Storage Safety:** Enforcing sequential processing and direct 16kHz mono PCM `.wav` capture eliminates intermediate `.m4a` segment transcoding/stitching and prevents native GGML C++ SIMD inference threads from starving audio capture threads.
+#### 2. Pipeline Stages & Execution Contracts
+* **Stage 1: Asynchronous Parallel Preparation Pipeline:**
+  * Media files shared or selected via `handleSharedUri` are dispatched to [`SharedMediaImporter`](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/audio/SharedMediaImporter.java)'s background thread pool (`ExecutorService`).
+  * File copying, format validation ([`WavHeaderValidator`](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/utils/WavHeaderValidator.java)), and `MediaCodec` audio extraction ([`AudioConverter`](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/utils/AudioConverter.java)) run concurrently for all incoming media items.
+  * Active in-flight preparations are reference-counted via `activeSharedUriPreparations` in [`AppExecutionStateTracker`](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/AppExecutionStateTracker.java), setting `AppExecutionState.TRANSCRIBING` and elevating global progress visibility reactively without waiting for prior conversions to finish.
+* **Stage 2: Serialized Inference & Hardware Queue:**
+  * Upon completion of audio preparation, [`MainViewModel`](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/MainViewModel.java) passes the prepared 16kHz mono `.wav` file to [`TaskExecutionCoordinator`](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/TaskExecutionCoordinator.java) and enqueues execution in [`WorkManager`](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/services/TranscriptionWorker.java).
+  * Native C++ Whisper GGML inference locks execution on `LocalWhisper.INSTANCE` native context, serializing model load and matrix operations across tasks.
+* **Mutual Exclusion Principles & Guardrails:**
+  * **Recording Guardrail:** Toolbar **Record Audio** and [`PcmWavRecorder`](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/audio/PcmWavRecorder.java) capture cannot be started while transcription inference or file preparation is active (`AppExecutionState.TRANSCRIBING`).
+  * **Transcription Guardrail:** New shared URI preparations or transcription executions are blocked or queued while live microphone audio capture is active (`AppExecutionState.RECORDING`) in [`AudioRecordDialogFragment`](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/ui/dialogs/AudioRecordDialogFragment.java).
 
 ---
 
@@ -466,21 +478,31 @@ sequenceDiagram
     autonumber
     actor User
     participant UI as MainActivity / UI
-    participant VM as MainViewModel / TaskViewModel
+    participant VM as MainViewModel
+    participant SMI as SharedMediaImporter
+    participant Exec as ExecutorService
     participant WM as WorkManager / TranscriptionWorker
     participant WS as WhisperService
     participant LW as LocalWhisper / JNI
     participant GS as GeminiService / TranscribeWithGeminiUseCase
     participant Gemini as Google Gemini AI SDK
 
-    User->>UI: Select Audio File & Share/Transcribe
-    UI->>VM: handleSharedUri() -> processSharedUri()
-    VM->>VM: copyUriToSharedDir() & prepareAudioFile() (Convert non-WAV to 16kHz WAV)
-    VM->>WM: Enqueue OneTimeWorkRequest(TranscriptionWorker)
+    User->>UI: Select / Share Multiple Audio Files
+    UI->>VM: handleSharedUri(uri)
+    VM->>SMI: importUri(uri, autoTranscribe=true)
+    SMI->>VM: onImportStarting() -> AppExecutionStateTracker.beginSharedUriPreparation()
+    par Parallel Media Preparation Pipeline (ExecutorService Thread Pool)
+        SMI->>Exec: Submit copy & convert task (Parallel Execution)
+        Exec->>Exec: copyUriToSharedDir() & AudioConverter.convertToWav()
+    end
+    Exec-->>SMI: Preparation finished -> onPrepared(preparedFile)
+    SMI->>VM: startTranscriptionTask(preparedFile)
+    VM->>WM: Enqueue WorkManager OneTimeWorkRequest(TranscriptionWorker)
+    note over WM,WS: Serial Execution Queue (WorkManager & Native / API Synchronization Locks)
     alt Offline Mode (KEY_USE_GEMINI = false)
         WM->>WS: doWork() -> transcribeSample()
         WS->>WS: Read 16kHz PCM WAV buffer
-        WS->>LW: init(Context) & transcribeDataWithTime()
+        WS->>LW: init(Context) & transcribeDataWithTime() (Synchronized Lock)
         LW->>JNI: Call JNI WhisperLib.fullTranscribe()
         loop Processing Audio Segments
             JNI-->>LW: Native Callback: onProgress(percent) & onNewSegment(text)

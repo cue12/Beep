@@ -117,7 +117,7 @@ public class HistoryFilePicker extends BottomSheetDialogFragment {
         if (mDirectory == null || mExecutor.isShutdown()) return;
         
         mExecutor.execute(() -> {
-            File[] files = mDirectory.listFiles(FileUtils.AUDIO_FILE_FILTER);
+            File[] files = mDirectory.listFiles(FileUtils.SUPPORTED_FILE_FILTER);
             List<File> fileList = new ArrayList<>();
             if (files != null) {
                 fileList.addAll(Arrays.asList(files));
@@ -132,16 +132,22 @@ public class HistoryFilePicker extends BottomSheetDialogFragment {
             List<HistoryItem> historyItems = new ArrayList<>();
             for (File file : fileList) {
                 String duration = "Unknown";
-                try (MediaMetadataRetriever retriever = new MediaMetadataRetriever()) {
-                    retriever.setDataSource(file.getAbsolutePath());
-                    String time = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
-                    if (time != null) {
-                        long timeInMillis = Long.parseLong(time);
-                        long timeInSeconds = timeInMillis / 1000;
-                        duration = timeInSeconds + " sec";
+                if (FileUtils.isImageFile(file.getName())) {
+                    duration = "Image";
+                } else if (FileUtils.isTextFile(file.getName())) {
+                    duration = "Text";
+                } else {
+                    try (MediaMetadataRetriever retriever = new MediaMetadataRetriever()) {
+                        retriever.setDataSource(file.getAbsolutePath());
+                        String time = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
+                        if (time != null) {
+                            long timeInMillis = Long.parseLong(time);
+                            long timeInSeconds = timeInMillis / 1000;
+                            duration = timeInSeconds + " sec";
+                        }
+                    } catch (Exception e) {
+                        Log.e("HistoryFilePicker", "Failed to get duration: " + file.getName(), e);
                     }
-                } catch (Exception e) {
-                    Log.e("HistoryFilePicker", "Failed to get duration: " + file.getName(), e);
                 }
                 historyItems.add(new HistoryItem(file, duration, file.lastModified()));
             }
@@ -234,6 +240,8 @@ public class HistoryFilePicker extends BottomSheetDialogFragment {
             FileItemClickListener clickListener = new FileItemClickListener(file);
             itemView.setOnClickListener(clickListener);
             if (playButton != null) {
+                boolean isNonAudio = FileUtils.isImageFile(file.getName()) || FileUtils.isTextFile(file.getName());
+                playButton.setVisibility(isNonAudio ? View.GONE : View.VISIBLE);
                 playButton.setOnClickListener(clickListener);
             }
             renameButton.setOnClickListener(new RenameButtonClickListener(file));

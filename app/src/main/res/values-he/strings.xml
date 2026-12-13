@@ -69,6 +69,7 @@
     <string name="model_status_configured">מוגדר</string>
     <string name="model_status_not_configured">לא מוגדר</string>
     <string name="gemini_auto">אוטומטי (מומלץ)</string>
+    <string name="image_text_requires_gemini">עיבוד תמונות וטקסט דורש מצב מקוון (Gemini).</string>
     <string name="fetching_models">טוען מודלים מקוונים...</string>
     <string name="error_fetching_models">טעינת המודלים נכשלה: %1$s</string>
     <string name="gemini_key_required">נדרש מפתח API של Gemini לצורך תמלול. אנא הגדר אותו בתפריט.</string>
@@ -185,6 +186,7 @@
     <string name="update_restart">הפעל מחדש</string>
     <string name="update_error">לא ניתן לבדוק עדכונים. אנא נסה שוב מאוחר יותר.</string>
     <string name="header_summary">📌 סיכום</string>
+    <string name="header_description">🖼️ תיאור</string>
     <string name="header_transcription">💬 תמלול</string>
     <string name="error_language_model_conflict">השפה שנבחרה מתנגשת עם המודל הייעודי לשפה הנוכחי (%1$s).</string>
     <string name="option_play_audio">נגן אודיו</string>

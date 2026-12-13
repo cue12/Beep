@@ -37,6 +37,22 @@ public class GeminiPromptRepository {
     return summaryPrompt;
   }
 
+  public String getImageDescriptionPrompt(Context context) {
+    String prompt = readAssetTextFile(context, "gemini_image_prompt.txt");
+    if (prompt.isEmpty()) {
+      return "Provide a detailed description of this image.";
+    }
+    return prompt;
+  }
+
+  public String getTextSummaryPrompt(Context context) {
+    String prompt = readAssetTextFile(context, "gemini_text_prompt.txt");
+    if (prompt.isEmpty()) {
+      return "Provide a clear and concise summary of the following text.";
+    }
+    return prompt;
+  }
+
   private String readAssetTextFile(Context context, String fileName) {
     if (context == null) return "";
     try (InputStream is = context.getAssets().open(fileName);

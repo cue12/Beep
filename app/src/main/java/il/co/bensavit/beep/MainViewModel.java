@@ -169,10 +169,11 @@ public class MainViewModel extends AndroidViewModel {
 
                     @Override
                     public void onTaskOutOfMemory() {
+                        boolean isGemini = settingsManager.isGeminiSelected();
                         uiMessageManager.showUserMessage(
                                 getApplication().getString(R.string.error_low_memory),
-                                getApplication().getString(R.string.mode_online),
-                                () -> settingsManager.setGeminiSelected(true)
+                                isGemini ? null : getApplication().getString(R.string.mode_online),
+                                isGemini ? null : () -> settingsManager.setGeminiSelected(true)
                         );
                     }
                 }
@@ -270,6 +271,17 @@ public class MainViewModel extends AndroidViewModel {
             return;
         }
         boolean isGemini = settingsManager.isGeminiSelected();
+        if (!isGemini && (FileUtils.isImageFile(file.getName()) || FileUtils.isTextFile(file.getName()))) {
+            showUserMessage(
+                    getApplication().getString(R.string.image_text_requires_gemini),
+                    getApplication().getString(R.string.mode_online),
+                    () -> {
+                        settingsManager.setGeminiSelected(true);
+                        startTranscriptionTask(file);
+                    }
+            );
+            return;
+        }
         String selectedLang = settingsManager.getLanguage();
         String lang = (selectedLang != null) ? selectedLang : "auto";
         String initialModel = isGemini ? null : settingsManager.getModelName();
