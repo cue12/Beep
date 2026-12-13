@@ -353,4 +353,42 @@ public class TaskRepositoryTest {
             repository.getTasksLiveData().removeObserver(observer);
         }
     }
+
+    @Test
+    public void workerThreadUpdates_areDispatchedInOrderWithoutValueDropping() throws InterruptedException {
+        int updateCount = 5;
+        CountDownLatch latch = new CountDownLatch(updateCount);
+        AtomicInteger receivedEmissions = new AtomicInteger(0);
+
+        Observer<List<TaskEntry>> observer = tasks -> {
+            if (tasks != null && !tasks.isEmpty()) {
+                receivedEmissions.incrementAndGet();
+                latch.countDown();
+            }
+        };
+
+        repository.getTasksLiveData().observeForever(observer);
+        try {
+            File file = new File("/storage/worker_queue.wav");
+            repository.addTask(file, "key_queue", "work-q", "ggml-base.bin", 1000L);
+
+            Thread workerThread = new Thread(() -> {
+                for (int i = 1; i <= updateCount; i++) {
+                    repository.updateTaskResult(
+                            "key_queue",
+                            TaskStatus.RUNNING,
+                            "Partial progress " + i,
+                            "ggml-base.bin",
+                            i * 100L
+                    );
+                }
+            });
+            workerThread.start();
+            workerThread.join();
+
+            assertTrue("All worker updates must be processed without value dropping", latch.await(3, TimeUnit.SECONDS));
+        } finally {
+            repository.getTasksLiveData().removeObserver(observer);
+        }
+    }
 }

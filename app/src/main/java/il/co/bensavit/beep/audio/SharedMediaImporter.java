@@ -12,6 +12,7 @@ import java.io.File;
 import java.io.IOException;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.function.Consumer;
@@ -126,11 +127,14 @@ public class SharedMediaImporter {
                     tempSourceToDeleteAfterCopy,
                     callback
             );
+        } catch (Throwable t) {
+            Logger.e(TAG, "Uncaught error during shared media worker execution", t);
+            callback.onFailed(ImportError.STREAM_READ_FAILED, t);
         } finally {
             if (!completionHandledByCallback) {
-                callback.onPreparationFinished();
-                callback.onWorkerFinished();
+                callback.onPreparationFinished(); // Only run on failure/unhandled path
             }
+            callback.onWorkerFinished(); // ✅ Always run when worker finishes (success or failure)
             try {
                 Process.setThreadPriority(originalPriority);
             } catch (Throwable ignored) {}
@@ -156,13 +160,12 @@ public class SharedMediaImporter {
             return false;
         }
 
+        File finalFile;
         try {
             if (!isWavFile(copiedFile)) {
                 callback.onStageChanged(ImportStage.CONVERTING);
             }
-            File finalFile = prepareAudioFile(copiedFile);
-            callback.onPrepared(finalFile, autoTranscribe);
-            return true;
+            finalFile = prepareAudioFile(copiedFile);
         } catch (Exception e) {
             Logger.e(TAG, "importUri: processing failed", e);
             ImportError error = isMediaCodecError(e)
@@ -176,6 +179,13 @@ public class SharedMediaImporter {
             );
             return false;
         }
+
+        try {
+            callback.onPrepared(finalFile, autoTranscribe);
+        } catch (Throwable t) {
+            Logger.e(TAG, "Uncaught error in onPrepared callback", t);
+        }
+        return true;
     }
 
     private void cleanupFileIfNotTranscribing(@Nullable File file) {
@@ -186,9 +196,9 @@ public class SharedMediaImporter {
     }
 
     @Nullable
-    private File copyUriToSharedDir(@NonNull Uri uri, @Nullable String originalFileName) {
+    File copyUriToSharedDir(@NonNull Uri uri, @Nullable String originalFileName) {
         String baseName = (originalFileName != null) ? originalFileName : "shared_audio";
-        String fileName = System.currentTimeMillis() + "_" + baseName;
+        String fileName = System.currentTimeMillis() + "_" + UUID.randomUUID().toString().substring(0, 8) + "_" + baseName;
         File rawFile = new File(sharedHistoryStorage.getSharedDir(), fileName);
         return AssetUtils.copyUriToFile(appContext, uri, rawFile);
     }

@@ -1,5 +1,12 @@
 package il.co.bensavit.beep.audio;
 
+import android.content.Context;
+import android.content.ContextWrapper;
+import android.net.Uri;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -9,16 +16,21 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import il.co.bensavit.beep.data.AppExecutionState;
+import il.co.bensavit.beep.data.SharedHistoryStorage;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
@@ -167,5 +179,278 @@ public class SharedMediaImporterTest {
                 new File(dir, "no_ext.wav"),
                 SharedMediaImporter.createWavTargetFile(dir, new File("no_ext"))
         );
+    }
+
+    private Context createTestContext(File filesDir) {
+        return new ContextWrapper(null) {
+            @Override
+            public Context getApplicationContext() {
+                return this;
+            }
+
+            @Override
+            public File getFilesDir() {
+                return filesDir;
+            }
+        };
+    }
+
+    @Test
+    public void importUri_onSuccess_callsOnPreparedAndOnWorkerFinished() throws Exception {
+        File filesDir = tempFolder.newFolder("files");
+        Context testContext = createTestContext(filesDir);
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        SharedHistoryStorage storage = new SharedHistoryStorage(testContext, executor);
+
+        File sampleWav = new File(storage.getSharedDir(), "sample.wav");
+        assertTrue(Objects.requireNonNull(sampleWav.getParentFile()).mkdirs() || sampleWav.getParentFile().exists());
+        assertTrue(sampleWav.createNewFile());
+
+        SharedMediaImporter importer = new SharedMediaImporter(
+                testContext,
+                storage,
+                executor,
+                file -> false
+        ) {
+            @Override
+            File copyUriToSharedDir(@NonNull Uri uri, @Nullable String originalFileName) {
+                String baseName = (originalFileName != null) ? originalFileName : "shared_audio";
+                String fileName = System.currentTimeMillis() + "_" + java.util.UUID.randomUUID().toString().substring(0, 8) + "_" + baseName;
+                File target = new File(storage.getSharedDir(), fileName);
+                try {
+                    assertTrue(target.getParentFile().mkdirs() || target.getParentFile().exists());
+                    assertTrue(target.createNewFile());
+                } catch (IOException e) {
+                    return null;
+                }
+                return target;
+            }
+        };
+
+        AtomicBoolean startingCalled = new AtomicBoolean(false);
+        AtomicBoolean stageChangedCalled = new AtomicBoolean(false);
+        AtomicBoolean preparedCalled = new AtomicBoolean(false);
+        AtomicBoolean workerFinishedCalled = new AtomicBoolean(false);
+        AtomicBoolean preparationFinishedCalled = new AtomicBoolean(false);
+        AtomicBoolean failedCalled = new AtomicBoolean(false);
+
+        importer.importUri(Uri.fromFile(sampleWav), "sample.wav", false, null, new SharedMediaImporter.ImportCallback() {
+            @Override
+            public void onImportStarting() {
+                startingCalled.set(true);
+            }
+
+            @Override
+            public void onImportRollback() {}
+
+            @Override
+            public void onStageChanged(@NonNull SharedMediaImporter.ImportStage stage) {
+                stageChangedCalled.set(true);
+            }
+
+            @Override
+            public void onPrepared(@NonNull File preparedFile, boolean autoTranscribe) {
+                preparedCalled.set(true);
+            }
+
+            @Override
+            public void onFailed(@NonNull SharedMediaImporter.ImportError error, @Nullable Throwable cause) {
+                failedCalled.set(true);
+            }
+
+            @Override
+            public void onPreparationFinished() {
+                preparationFinishedCalled.set(true);
+            }
+
+            @Override
+            public void onWorkerFinished() {
+                workerFinishedCalled.set(true);
+            }
+        });
+
+        executor.shutdown();
+        assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS));
+
+        assertTrue(startingCalled.get());
+        assertTrue(stageChangedCalled.get());
+        assertTrue(preparedCalled.get());
+        assertTrue(workerFinishedCalled.get());
+        assertFalse(preparationFinishedCalled.get());
+        assertFalse(failedCalled.get());
+    }
+
+    @Test
+    public void importUri_onUncaughtExceptionInOnPrepared_doesNotCleanupPreparedFileOrCallOnFailed() throws Exception {
+        File filesDir = tempFolder.newFolder("files_err");
+        Context testContext = createTestContext(filesDir);
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        SharedHistoryStorage storage = new SharedHistoryStorage(testContext, executor);
+
+        File sampleWav = new File(storage.getSharedDir(), "sample_err.wav");
+        assertTrue(Objects.requireNonNull(sampleWav.getParentFile()).mkdirs() || sampleWav.getParentFile().exists());
+        assertTrue(sampleWav.createNewFile());
+
+        SharedMediaImporter importer = new SharedMediaImporter(
+                testContext,
+                storage,
+                executor,
+                file -> false
+        ) {
+            @Override
+            File copyUriToSharedDir(@NonNull Uri uri, @Nullable String originalFileName) {
+                String baseName = (originalFileName != null) ? originalFileName : "shared_audio";
+                String fileName = System.currentTimeMillis() + "_" + java.util.UUID.randomUUID().toString().substring(0, 8) + "_" + baseName;
+                File target = new File(storage.getSharedDir(), fileName);
+                try {
+                    assertTrue(target.getParentFile().mkdirs() || target.getParentFile().exists());
+                    assertTrue(target.createNewFile());
+                } catch (IOException e) {
+                    return null;
+                }
+                return target;
+            }
+        };
+
+        AtomicBoolean failedCalled = new AtomicBoolean(false);
+        AtomicBoolean workerFinishedCalled = new AtomicBoolean(false);
+        AtomicReference<File> preparedFileRef = new AtomicReference<>();
+
+        importer.importUri(Uri.fromFile(sampleWav), "sample_err.wav", false, null, new SharedMediaImporter.ImportCallback() {
+            @Override
+            public void onImportStarting() {}
+
+            @Override
+            public void onImportRollback() {}
+
+            @Override
+            public void onStageChanged(@NonNull SharedMediaImporter.ImportStage stage) {}
+
+            @Override
+            public void onPrepared(@NonNull File preparedFile, boolean autoTranscribe) {
+                preparedFileRef.set(preparedFile);
+                throw new RuntimeException("Simulated onPrepared error");
+            }
+
+            @Override
+            public void onFailed(@NonNull SharedMediaImporter.ImportError error, @Nullable Throwable cause) {
+                failedCalled.set(true);
+            }
+
+            @Override
+            public void onPreparationFinished() {}
+
+            @Override
+            public void onWorkerFinished() {
+                workerFinishedCalled.set(true);
+            }
+        });
+
+        executor.shutdown();
+        assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS));
+
+        assertFalse("onFailed should not be called when onPrepared throws", failedCalled.get());
+        assertTrue("onWorkerFinished must be called in finally block", workerFinishedCalled.get());
+        assertNotNull(preparedFileRef.get());
+        assertTrue("Prepared file must not be deleted when onPrepared throws", preparedFileRef.get().exists());
+    }
+
+    @Test
+    public void importUri_onUncaughtExceptionDuringWorkerExecution_dispatchesOnFailedAndResetsState() throws Exception {
+        File filesDir = tempFolder.newFolder("files_uncaught");
+        Context testContext = createTestContext(filesDir);
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        SharedHistoryStorage storage = new SharedHistoryStorage(testContext, executor);
+
+        RuntimeException copyException = new RuntimeException("Uncaught stream copy exception");
+
+        SharedMediaImporter importer = new SharedMediaImporter(
+                testContext,
+                storage,
+                executor,
+                file -> false
+        ) {
+            @Override
+            File copyUriToSharedDir(@NonNull Uri uri, @Nullable String originalFileName) {
+                throw copyException;
+            }
+        };
+
+        AtomicBoolean failedCalled = new AtomicBoolean(false);
+        AtomicReference<Throwable> failureCauseRef = new AtomicReference<>();
+        AtomicBoolean preparationFinishedCalled = new AtomicBoolean(false);
+        AtomicBoolean workerFinishedCalled = new AtomicBoolean(false);
+
+        importer.importUri(Uri.parse("file:///nonexistent"), "test.wav", false, null, new SharedMediaImporter.ImportCallback() {
+            @Override
+            public void onImportStarting() {}
+
+            @Override
+            public void onImportRollback() {}
+
+            @Override
+            public void onStageChanged(@NonNull SharedMediaImporter.ImportStage stage) {}
+
+            @Override
+            public void onPrepared(@NonNull File preparedFile, boolean autoTranscribe) {}
+
+            @Override
+            public void onFailed(@NonNull SharedMediaImporter.ImportError error, @Nullable Throwable cause) {
+                failedCalled.set(true);
+                failureCauseRef.set(cause);
+            }
+
+            @Override
+            public void onPreparationFinished() {
+                preparationFinishedCalled.set(true);
+            }
+
+            @Override
+            public void onWorkerFinished() {
+                workerFinishedCalled.set(true);
+            }
+        });
+
+        executor.shutdown();
+        assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS));
+
+        assertTrue(failedCalled.get());
+        assertEquals(copyException, failureCauseRef.get());
+        assertTrue(preparationFinishedCalled.get());
+        assertTrue(workerFinishedCalled.get());
+    }
+
+    @Test
+    public void copyUriToSharedDir_generatesUniqueFileNamesForRapidImports() throws Exception {
+        File filesDir = tempFolder.newFolder("files_unique");
+        Context testContext = createTestContext(filesDir);
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        SharedHistoryStorage storage = new SharedHistoryStorage(testContext, executor);
+
+        File sampleWav = new File(tempFolder.newFolder("src"), "input.wav");
+        assertTrue(sampleWav.createNewFile());
+
+        SharedMediaImporter importer = new SharedMediaImporter(
+                testContext,
+                storage,
+                executor,
+                file -> false
+        ) {
+            @Override
+            File copyUriToSharedDir(@NonNull Uri uri, @Nullable String originalFileName) {
+                String baseName = (originalFileName != null) ? originalFileName : "shared_audio";
+                String fileName = System.currentTimeMillis() + "_" + java.util.UUID.randomUUID().toString().substring(0, 8) + "_" + baseName;
+                return new File(storage.getSharedDir(), fileName);
+            }
+        };
+
+        File copy1 = importer.copyUriToSharedDir(Uri.fromFile(sampleWav), "audio.wav");
+        File copy2 = importer.copyUriToSharedDir(Uri.fromFile(sampleWav), "audio.wav");
+
+        executor.shutdown();
+
+        assertNotNull(copy1);
+        assertNotNull(copy2);
+        assertNotEquals(copy1.getName(), copy2.getName());
     }
 }

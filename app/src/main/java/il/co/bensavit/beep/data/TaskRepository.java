@@ -2,10 +2,11 @@ package il.co.bensavit.beep.data;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.Handler;
 import android.os.Looper;
-
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.core.os.HandlerCompat;
 import androidx.lifecycle.LiveData;
 import androidx.lifecycle.MutableLiveData;
 import androidx.security.crypto.EncryptedSharedPreferences;
@@ -46,6 +47,7 @@ public class TaskRepository {
 
     private final Context appContext;
     private final ExecutorService executorService = Executors.newSingleThreadExecutor();
+    private final Handler mainHandler = HandlerCompat.createAsync(Looper.getMainLooper());
     private final MutableLiveData<List<TaskEntry>> _tasksLiveData = new MutableLiveData<>(new ArrayList<>());
 
     private final List<TaskEntry> taskEntries = new ArrayList<>();
@@ -192,11 +194,19 @@ public class TaskRepository {
         });
     }
 
+    private void dispatchImmediateOnMainThread(@NonNull List<TaskEntry> snapshot) {
+        _tasksLiveData.setValue(snapshot);
+    }
+
+    private void enqueueFromBackgroundWorker(@NonNull List<TaskEntry> snapshot) {
+        mainHandler.post(() -> _tasksLiveData.setValue(snapshot));
+    }
+
     private void dispatchLiveDataSnapshot(@NonNull List<TaskEntry> snapshot) {
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            _tasksLiveData.setValue(snapshot);
+        if (Looper.getMainLooper() != null && Looper.myLooper() == Looper.getMainLooper()) {
+            dispatchImmediateOnMainThread(snapshot);
         } else {
-            _tasksLiveData.postValue(snapshot);
+            enqueueFromBackgroundWorker(snapshot);
         }
     }
 
