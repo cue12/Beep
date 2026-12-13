@@ -28,7 +28,6 @@ android {
     versionName "1.3." + getGitCommitCount()
 
     testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
-    resConfigs "en" // Optimize build speed by only including English resources in debug
 
     externalNativeBuild {
       cmake {
@@ -43,6 +42,9 @@ android {
 
   buildTypes {
     debug {
+      androidResources {
+        localeFilters += ["en"] // Optimize build speed by only including English resources in debug
+      }
       ndk {
         // Build only common ABIs for development to save time.
         abiFilters 'arm64-v8a', 'x86_64'
