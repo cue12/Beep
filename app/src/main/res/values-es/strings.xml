@@ -104,6 +104,8 @@
     <string name="dialog_clear_models_message">Esto eliminará todos los modelos descargados. Deberá descargarlos de nuevo si los necesita. ¿Proceder?</string>
     <string name="models_cleared">Modelos descargados borrados.</string>
     <string name="dialog_downloading_model_title">Descargando modelo</string>
+    <string name="dialog_loading_model_title">Cargando modelo</string>
+    <string name="loading_model_into_memory">Cargando el modelo %1$s en la memoria...</string>
     <string name="model_status_ready">Listo</string>
     <string name="model_status_corrupted">Corrupto - toque para volver a descargar</string>
     <string name="model_status_download">Toque para descargar</string>

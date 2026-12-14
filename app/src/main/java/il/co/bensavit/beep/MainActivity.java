@@ -53,6 +53,7 @@ import il.co.bensavit.beep.ui.dialogs.DownloadProgressDialogFragment;
 import il.co.bensavit.beep.ui.dialogs.DriveWebDownloadDialogFragment;
 import il.co.bensavit.beep.ui.dialogs.GeminiConfigDialogFragment;
 import il.co.bensavit.beep.ui.dialogs.LogWindowDialogFragment;
+import il.co.bensavit.beep.ui.dialogs.ModelLoadingDialogFragment;
 import il.co.bensavit.beep.ui.dialogs.TranscriptionOptionsDialogFragment;
 import il.co.bensavit.beep.utils.FileUtils;
 import il.co.bensavit.beep.utils.InAppUpdateManager;
@@ -483,6 +484,17 @@ public class MainActivity extends AppCompatActivity {
                 }
             } else {
                 androidx.fragment.app.DialogFragment fragment = (androidx.fragment.app.DialogFragment) getSupportFragmentManager().findFragmentByTag("DownloadProgress");
+                if (fragment != null) fragment.dismissAllowingStateLoss();
+            }
+        });
+
+        viewModel.loadingModelName.observe(this, modelName -> {
+            if (modelName != null) {
+                if (getSupportFragmentManager().findFragmentByTag("ModelLoading") == null) {
+                    ModelLoadingDialogFragment.newInstance(modelName).show(getSupportFragmentManager(), "ModelLoading");
+                }
+            } else {
+                androidx.fragment.app.DialogFragment fragment = (androidx.fragment.app.DialogFragment) getSupportFragmentManager().findFragmentByTag("ModelLoading");
                 if (fragment != null) fragment.dismissAllowingStateLoss();
             }
         });

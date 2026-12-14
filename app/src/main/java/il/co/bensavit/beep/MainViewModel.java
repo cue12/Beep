@@ -99,6 +99,7 @@ public class MainViewModel extends AndroidViewModel {
     public final LiveData<Boolean> showLogWindow;
     public final LiveData<Integer> downloadProgress;
     public final LiveData<String> downloadingModelName;
+    public final LiveData<String> loadingModelName;
     public final LiveData<UiMessageManager.UserMessage> userMessage;
     public final LiveData<ModelDownloadManager.DriveConfirmationRequest> driveConfirmationRequest;
     public final LiveData<String> newlyAddedTaskKey;
@@ -156,6 +157,7 @@ public class MainViewModel extends AndroidViewModel {
         );
         this.downloadProgress = this.modelDownloadManager.downloadProgress;
         this.downloadingModelName = this.modelDownloadManager.downloadingModelName;
+        this.loadingModelName = this.modelDownloadManager.loadingModelName;
         this.driveConfirmationRequest = this.modelDownloadManager.driveConfirmationRequest;
 
         this.taskExecutionCoordinator = new TaskExecutionCoordinator(

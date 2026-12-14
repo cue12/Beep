@@ -105,6 +105,8 @@
     <string name="dialog_clear_models_message">This will delete all downloaded models. You will need to download them again if needed. Proceed?</string>
     <string name="models_cleared">Downloaded models cleared.</string>
     <string name="dialog_downloading_model_title">Downloading Model</string>
+    <string name="dialog_loading_model_title">Loading Model</string>
+    <string name="loading_model_into_memory">Loading model %1$s into memory...</string>
     <string name="model_status_ready">Ready</string>
     <string name="model_status_corrupted">Corrupted - tap to re-download</string>
     <string name="model_status_download">Tap to download</string>

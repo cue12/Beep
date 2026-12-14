@@ -104,6 +104,8 @@
     <string name="dialog_clear_models_message">זה ימחק את כל המודלים שהורדו. תצטרך להוריד אותם שוב אם תזדקק להם. להמשיך?</string>
     <string name="models_cleared">המודלים שהורדו נוקו.</string>
     <string name="dialog_downloading_model_title">מוריד מודל</string>
+    <string name="dialog_loading_model_title">טוען מודל</string>
+    <string name="loading_model_into_memory">טוען מודל %1$s לזיכרון...</string>
     <string name="model_status_ready">מוכן</string>
     <string name="model_status_corrupted">פגום - לחץ להורדה מחדש</string>
     <string name="model_status_download">לחץ להורדה</string>

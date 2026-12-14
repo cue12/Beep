@@ -61,6 +61,9 @@ public class ModelDownloadManager {
     private final MutableLiveData<String> _downloadingModelName = new MutableLiveData<>(null);
     public final LiveData<String> downloadingModelName = _downloadingModelName;
 
+    private final MutableLiveData<String> _loadingModelName = new MutableLiveData<>(null);
+    public final LiveData<String> loadingModelName = _loadingModelName;
+
     private final MutableLiveData<DriveConfirmationRequest> _driveConfirmationRequest = new MutableLiveData<>(null);
     public final LiveData<DriveConfirmationRequest> driveConfirmationRequest = _driveConfirmationRequest;
 
@@ -96,6 +99,7 @@ public class ModelDownloadManager {
             if (onComplete != null) onComplete.run();
             return;
         }
+        _loadingModelName.postValue(modelName);
         eventListener.incrementProgress();
         modelRepository.loadLocalModel(modelName, new ModelRepository.ModelLoadCallback() {
             @Override
@@ -105,6 +109,7 @@ public class ModelDownloadManager {
 
             @Override
             public void onDownloadStarted(String modelName) {
+                _loadingModelName.postValue(null);
                 _downloadProgress.postValue(0);
                 _downloadingModelName.postValue(modelName);
             }
@@ -112,17 +117,20 @@ public class ModelDownloadManager {
             @Override
             public void onHtmlConfirmationRequired(String modelName, String driveUrl) {
                 _downloadingModelName.postValue(null);
+                _loadingModelName.postValue(null);
                 _driveConfirmationRequest.postValue(new DriveConfirmationRequest(modelName, driveUrl));
             }
 
             @Override
             public void onDownloadFinished() {
+                _loadingModelName.postValue(modelName);
                 _downloadingModelName.postValue(null);
                 _downloadProgress.postValue(-1);
             }
 
             @Override
             public void onError(String modelName, boolean isDownloadError, boolean alreadyExists) {
+                _loadingModelName.postValue(null);
                 if (alreadyExists) {
                     Logger.e(TAG, context.getString(R.string.model_already_exists, modelName));
                 } else if (isDownloadError) {
@@ -145,6 +153,7 @@ public class ModelDownloadManager {
 
             @Override
             public void onComplete() {
+                _loadingModelName.postValue(null);
                 mainHandler.post(() -> {
                     eventListener.decrementProgress();
                     if (onComplete != null) onComplete.run();
@@ -156,6 +165,7 @@ public class ModelDownloadManager {
     public void cancelDownload() {
         _driveConfirmationRequest.postValue(null);
         _downloadingModelName.postValue(null);
+        _loadingModelName.postValue(null);
         _downloadProgress.postValue(-1);
         modelRepository.cancelDownload();
     }

@@ -13,6 +13,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
+
 import java.util.concurrent.TimeoutException;
 
 /**
@@ -30,6 +31,7 @@ import java.util.concurrent.TimeoutException;
 public class WhisperContext implements AutoCloseable {
 
   private static final String LOG_TAG = "LibWhisper";
+  private static final Object NATIVE_LOCK = new Object();
   private volatile long ptr; // Native memory pointer (struct whisper_context *) to the C/C++ whisper context instance.
   private final ExecutorService executorService;
 
@@ -176,8 +178,10 @@ public class WhisperContext implements AutoCloseable {
     }
     try {
       Future<?> future = executorService.submit(() -> {
-        if (currentPtr != 0L) {
-          WhisperLib.freeContext(currentPtr);
+        synchronized (NATIVE_LOCK) {
+          if (currentPtr != 0L) {
+            WhisperLib.freeContext(currentPtr);
+          }
         }
       });
       future.get(10, TimeUnit.SECONDS);
@@ -218,16 +222,20 @@ public class WhisperContext implements AutoCloseable {
           Thread.currentThread().interrupt();
         }
       }
-      WhisperLib.freeContext(contextPtr);
+      synchronized (NATIVE_LOCK) {
+        WhisperLib.freeContext(contextPtr);
+      }
     }, "WhisperContext-Cleanup").start();
   }
 
   public static WhisperContext createContextFromFile(String filePath) {
-    // Initializes native context via JNI
-    long ptr = WhisperLib.initContext(filePath);
-    if (ptr == 0L) {
-      throw new RuntimeException("Couldn't create context with path " + filePath);
+    synchronized (NATIVE_LOCK) {
+      // Initializes native context via JNI
+      long ptr = WhisperLib.initContext(filePath);
+      if (ptr == 0L) {
+        throw new RuntimeException("Couldn't create context with path " + filePath);
+      }
+      return new WhisperContext(ptr);
     }
-    return new WhisperContext(ptr);
   }
 }
