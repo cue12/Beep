@@ -217,16 +217,7 @@ public class MainActivity extends AppCompatActivity {
         taskAdapter = new TranscriptionTaskAdapter(new TaskActionListener() {
             @Override
             public void onTaskLongClicked(@NonNull TaskCardUiState item) {
-                if (item.isRunning()) {
-                    new MaterialAlertDialogBuilder(MainActivity.this)
-                            .setTitle(R.string.dialog_cancel_and_remove_task_title)
-                            .setMessage(getString(R.string.dialog_cancel_and_remove_task_message, item.fileName))
-                            .setPositiveButton(R.string.remove, (dialog, which) -> viewModel.removeTaskEntry(item.taskKey))
-                            .setNegativeButton(R.string.button_cancel, null)
-                            .show();
-                } else {
-                    showTaskOptionsDialog(item);
-                }
+                showTaskOptionsDialog(item);
             }
 
             @Override
@@ -1000,6 +991,7 @@ public class MainActivity extends AppCompatActivity {
                 getString(R.string.option_play_audio),
                 getString(R.string.option_translate),
                 getString(R.string.option_resend_task),
+                getString(R.string.option_view_task_log),
                 getString(R.string.option_rename_file),
                 getString(R.string.option_remove_task)
         };
@@ -1016,17 +1008,37 @@ public class MainActivity extends AppCompatActivity {
                     } else if (which == 2) {
                         showResendTaskDialog(item);
                     } else if (which == 3) {
+                        showTaskLogDialog(item);
+                    } else if (which == 4) {
                         if (item.file != null) {
                             FileUtils.showRenameDialog(MainActivity.this, item.file, newFile -> {
                                 viewModel.updateTaskEntryFile(item.taskKey, newFile);
                             });
                         }
-                    } else if (which == 4) {
-                        viewModel.removeTaskEntry(item.taskKey);
+                    } else if (which == 5) {
+                        if (item.isRunning()) {
+                            new MaterialAlertDialogBuilder(MainActivity.this)
+                                    .setTitle(R.string.dialog_cancel_and_remove_task_title)
+                                    .setMessage(getString(R.string.dialog_cancel_and_remove_task_message, item.fileName))
+                                    .setPositiveButton(R.string.remove, (d, w) -> viewModel.removeTaskEntry(item.taskKey))
+                                    .setNegativeButton(R.string.button_cancel, null)
+                                    .show();
+                        } else {
+                            viewModel.removeTaskEntry(item.taskKey);
+                        }
                     }
                 })
                 .setNegativeButton(R.string.button_cancel, null)
                 .show();
+    }
+
+    private void showTaskLogDialog(@NonNull TaskCardUiState item) {
+        LogWindowDialogFragment dialog = LogWindowDialogFragment.newInstanceForTask(
+                item.taskKey,
+                item.fileName,
+                item.taskLogs
+        );
+        dialog.show(getSupportFragmentManager(), "TaskLogs");
     }
 
     private void shareTextForTranslation(@NonNull TaskCardUiState item) {

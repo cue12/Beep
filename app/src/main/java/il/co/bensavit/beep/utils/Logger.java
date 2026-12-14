@@ -43,6 +43,24 @@ public class Logger {
         void onLog(String msg);
     }
 
+    public interface TaskLogListener {
+        void onTaskLog(String taskKey, String logLine);
+    }
+
+    private static final CopyOnWriteArrayList<TaskLogListener> taskLogListeners = new CopyOnWriteArrayList<>();
+
+    public static void addTaskLogListener(TaskLogListener listener) {
+        if (listener != null) {
+            taskLogListeners.addIfAbsent(listener);
+        }
+    }
+
+    public static void removeTaskLogListener(TaskLogListener listener) {
+        if (listener != null) {
+            taskLogListeners.remove(listener);
+        }
+    }
+
     public static void i(String tag, String msg) {
         log(tag, msg, Log.INFO);
     }
@@ -61,6 +79,49 @@ public class Logger {
 
     public static void d(String tag, String msg) {
         log(tag, msg, Log.DEBUG);
+    }
+
+    public static void taskI(String taskKey, String tag, String msg) {
+        logTask(taskKey, tag, msg, Log.INFO);
+    }
+
+    public static void taskE(String taskKey, String tag, String msg) {
+        logTask(taskKey, tag, msg, Log.ERROR);
+    }
+
+    public static void taskE(String taskKey, String tag, String msg, Throwable t) {
+        logTask(taskKey, tag, msg + "\n" + Log.getStackTraceString(t), Log.ERROR);
+    }
+
+    public static void taskW(String taskKey, String tag, String msg) {
+        logTask(taskKey, tag, msg, Log.WARN);
+    }
+
+    public static void taskD(String taskKey, String tag, String msg) {
+        logTask(taskKey, tag, msg, Log.DEBUG);
+    }
+
+    private static void logTask(String taskKey, String tag, String msg, int level) {
+        if (taskKey == null || taskKey.isEmpty()) {
+            log(tag, msg, level);
+            return;
+        }
+        //system log bypassed on purpose with a taskKey
+        String line = "[" + tag + "] " + msg + "\n";
+        try {
+            Log.println(level, tag, msg);
+        } catch (Throwable ignored) {
+        }
+        for (TaskLogListener listener : taskLogListeners) {
+            try {
+                listener.onTaskLog(taskKey, line);
+            } catch (Throwable t) {
+                try {
+                    Log.e("Logger", "TaskLogListener error", t);
+                } catch (Throwable ignored) {
+                }
+            }
+        }
     }
 
     private static void log(String tag, String msg, int level) {

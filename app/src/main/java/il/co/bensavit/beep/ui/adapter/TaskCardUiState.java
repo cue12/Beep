@@ -43,6 +43,8 @@ public final class TaskCardUiState {
     public final boolean isTranscriptionExpanded;
     @NonNull
     public final TaskProgress progress;
+    @Nullable
+    public final String taskLogs;
 
     public TaskCardUiState(
             @NonNull String taskKey,
@@ -58,6 +60,24 @@ public final class TaskCardUiState {
             boolean isTranscriptionExpanded,
             @NonNull TaskProgress progress
     ) {
+        this(taskKey, file, fileName, status, resolvedModelName, rawResultText, parsedResult, elapsedTimeMs, timestamp, isSummaryExpanded, isTranscriptionExpanded, progress, null);
+    }
+
+    public TaskCardUiState(
+            @NonNull String taskKey,
+            @Nullable File file,
+            @NonNull String fileName,
+            @NonNull TaskStatus status,
+            @Nullable String resolvedModelName,
+            @Nullable String rawResultText,
+            @NonNull TaskResultParser.ParsedTaskResult parsedResult,
+            long elapsedTimeMs,
+            long timestamp,
+            boolean isSummaryExpanded,
+            boolean isTranscriptionExpanded,
+            @NonNull TaskProgress progress,
+            @Nullable String taskLogs
+    ) {
         this.taskKey = taskKey;
         this.file = file;
         this.fileName = fileName;
@@ -70,6 +90,7 @@ public final class TaskCardUiState {
         this.isSummaryExpanded = isSummaryExpanded;
         this.isTranscriptionExpanded = isTranscriptionExpanded;
         this.progress = progress;
+        this.taskLogs = taskLogs;
     }
 
     public boolean isRunning() {
@@ -100,7 +121,8 @@ public final class TaskCardUiState {
                 && Objects.equals(resolvedModelName, that.resolvedModelName)
                 && Objects.equals(rawResultText, that.rawResultText)
                 && Objects.equals(parsedResult, that.parsedResult)
-                && Objects.equals(progress, that.progress);
+                && Objects.equals(progress, that.progress)
+                && Objects.equals(taskLogs, that.taskLogs);
     }
 
     @Override
@@ -117,7 +139,8 @@ public final class TaskCardUiState {
                 timestamp,
                 isSummaryExpanded,
                 isTranscriptionExpanded,
-                progress
+                progress,
+                taskLogs
         );
     }
 }

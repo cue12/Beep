@@ -278,4 +278,23 @@ public class TaskCardUiStateTest {
         assertEquals("Updated summary", reparsed.parsedResult.summaryText);
         assertEquals("Full transcript v2", reparsed.parsedResult.transcriptionText);
     }
+
+    @Test
+    public void mapper_changeInTaskLogsProducesPayloadContentChanged() {
+        TaskEntry entry1 = new TaskEntry(
+                new File("/tmp/log_test.wav"), "k_log", TaskStatus.RUNNING, null, "w1", 0L, true, true, "ggml-base.bin", 1000L, "Log line 1"
+        );
+        TaskEntry entry2 = new TaskEntry(
+                new File("/tmp/log_test.wav"), "k_log", TaskStatus.RUNNING, null, "w1", 0L, true, true, "ggml-base.bin", 1000L, "Log line 1\nLog line 2"
+        );
+
+        TaskCardUiState state1 = TaskCardUiStateMapper.mapSingle(entry1, Collections.emptyMap(), "auto");
+        TaskCardUiState state2 = TaskCardUiStateMapper.mapSingle(entry2, Collections.emptyMap(), "auto");
+
+        assertNotEquals(state1, state2);
+        assertEquals(
+                TaskCardUiStateMapper.PAYLOAD_CONTENT_CHANGED,
+                TaskCardUiStateMapper.resolveChangePayload(state1, state2)
+        );
+    }
 }

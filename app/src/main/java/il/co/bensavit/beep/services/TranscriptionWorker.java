@@ -158,12 +158,16 @@ public class TranscriptionWorker extends Worker {
             final boolean useGemini = getInputData().getBoolean(KEY_USE_GEMINI, false);
 
             if (filePath == null) {
+                Logger.taskE(taskKey, TAG, "Error: File path is null");
                 return finalizeWork(taskKey, startTime, new TaskOutcome(TaskStatus.FAILED, "File path is null", true), null);
             }
 
             File file = new File(filePath);
+            Logger.taskI(taskKey, TAG, "Starting transcription for " + file.getName() + " [Mode: " + (useGemini ? "Online/Gemini" : "Offline/Whisper") + ", Language: " + (language != null ? language : "Auto") + "]");
+
             workLatch = new CountDownLatch(1);
             if (isStopped()) {
+                Logger.taskW(taskKey, TAG, "Worker was stopped before processing");
                 cancelActiveRequest();
                 return finalizeWork(taskKey, startTime, new TaskOutcome(TaskStatus.CANCELLED, null, true), actualModelSelected.get());
             }
@@ -175,6 +179,9 @@ public class TranscriptionWorker extends Worker {
             TranscriptionCallback callback = new TranscriptionCallback() {
                 @Override
                 public void onProgress(String message) {
+                    if (message != null && !message.isEmpty()) {
+                        Logger.taskI(taskKey, TAG, message);
+                    }
                     if (message != null && message.startsWith("MODEL_SELECTED:")) {
                         actualModelSelected.set(message.substring("MODEL_SELECTED:".length()));
                     }
@@ -209,6 +216,7 @@ public class TranscriptionWorker extends Worker {
 
                 @Override
                 public void onSuccess(String result) {
+                    Logger.taskI(taskKey, TAG, "Transcription completed successfully.");
                     try {
                         outcomeRef.compareAndSet(null, new TaskOutcome(TaskStatus.SUCCEEDED, result, false));
                     } finally {
@@ -220,6 +228,7 @@ public class TranscriptionWorker extends Worker {
 
                 @Override
                 public void onError(String error) {
+                    Logger.taskE(taskKey, TAG, "Transcription error: " + error);
                     try {
                         boolean cancelled = isCancelledRequested();
                         TaskStatus status = cancelled ? TaskStatus.CANCELLED : TaskStatus.FAILED;

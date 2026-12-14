@@ -15,7 +15,9 @@ import org.json.JSONObject;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -48,11 +50,13 @@ public class TaskRepository {
     private final MutableLiveData<List<TaskEntry>> _tasksLiveData = new MutableLiveData<>(new ArrayList<>());
 
     private final List<TaskEntry> taskEntries = new ArrayList<>();
+    private final Map<String, String> lastPersistedTaskLogs = new HashMap<>();
     private SharedPreferences taskPrefs;
 
     private TaskRepository(@NonNull Context context) {
         this.appContext = context.getApplicationContext();
         loadTaskEntriesFromDisk();
+        Logger.addTaskLogListener((taskKey, logLine) -> appendTaskLog(taskKey, logLine));
     }
 
     public static synchronized TaskRepository getInstance(@NonNull Context context) {
@@ -111,6 +115,7 @@ public class TaskRepository {
             List<TaskEntry> snapshot;
             synchronized (this) {
                 taskEntries.clear();
+                lastPersistedTaskLogs.clear();
                 for (int i = 0; i < array.length(); i++) {
                     try {
                         JSONObject obj = array.getJSONObject(i);
@@ -128,6 +133,7 @@ public class TaskRepository {
                         boolean isSummaryExpanded = obj.optBoolean("isSummaryExpanded", true);
                         boolean isTranscriptionExpanded = obj.optBoolean("isTranscriptionExpanded", true);
                         String modelName = obj.has("modelName") && !obj.isNull("modelName") ? obj.getString("modelName") : null;
+                        String taskLogs = obj.has("taskLogs") && !obj.isNull("taskLogs") ? obj.getString("taskLogs") : null;
                         long timestamp = obj.optLong("timestamp", 0);
                         if (timestamp == 0 && taskKey.contains("_")) {
                             try {
@@ -140,7 +146,9 @@ public class TaskRepository {
                         if (timestamp == 0 && file.exists()) {
                             timestamp = file.lastModified();
                         }
-                        taskEntries.add(new TaskEntry(file, taskKey, status, resultText, workId, elapsedTimeMs, isSummaryExpanded, isTranscriptionExpanded, modelName, timestamp));
+                        TaskEntry entry = new TaskEntry(file, taskKey, status, resultText, workId, elapsedTimeMs, isSummaryExpanded, isTranscriptionExpanded, modelName, timestamp, taskLogs);
+                        taskEntries.add(entry);
+                        lastPersistedTaskLogs.put(taskKey, taskLogs);
                     } catch (Exception itemException) {
                         Logger.e(TAG, "Error parsing task entry at index " + i + ", skipping item", itemException);
                     }
@@ -175,6 +183,9 @@ public class TaskRepository {
                     }
                     if (entry.modelName != null) {
                         obj.put("modelName", entry.modelName);
+                    }
+                    if (entry.taskLogs != null) {
+                        obj.put("taskLogs", entry.taskLogs);
                     }
                     obj.put("isSummaryExpanded", entry.isSummaryExpanded);
                     obj.put("isTranscriptionExpanded", entry.isTranscriptionExpanded);
@@ -270,6 +281,7 @@ public class TaskRepository {
                     timestamp
             ));
             snapshot = getTasksSnapshot();
+            updateLastPersistedLogsLocked(snapshot);
             saveTaskEntriesToDisk(snapshot);
         }
         dispatchLiveDataSnapshot(snapshot);
@@ -290,6 +302,7 @@ public class TaskRepository {
                     entry.workId = workId;
                     entry.modelName = (modelName != null && !modelName.isEmpty()) ? modelName : null;
                     snapshot = getTasksSnapshot();
+                    updateLastPersistedLogsLocked(snapshot);
                     saveTaskEntriesToDisk(snapshot);
                     break;
                 }
@@ -308,6 +321,7 @@ public class TaskRepository {
             for (int i = taskEntries.size() - 1; i >= 0; i--) {
                 if (taskEntries.get(i).taskKey.equals(taskKey)) {
                     taskEntries.remove(i);
+                    lastPersistedTaskLogs.remove(taskKey);
                     snapshot = getTasksSnapshot();
                     saveTaskEntriesToDisk(snapshot);
                     break;
@@ -364,16 +378,27 @@ public class TaskRepository {
                         entry.elapsedTimeMs = elapsedTimeMs;
                         updated = true;
                     }
+                    boolean isTerminal = (status == TaskStatus.SUCCEEDED || status == TaskStatus.FAILED || status == TaskStatus.CANCELLED);
+                    if (isTerminal && !Objects.equals(entry.taskLogs, lastPersistedTaskLogs.get(entry.taskKey))) {
+                        updated = true;
+                    }
                     break;
                 }
             }
             if (updated) {
                 snapshot = getTasksSnapshot();
+                updateLastPersistedLogsLocked(snapshot);
                 saveTaskEntriesToDisk(snapshot);
             }
         }
         if (snapshot != null) {
             dispatchLiveDataSnapshot(snapshot);
+        }
+    }
+
+    private void updateLastPersistedLogsLocked(@NonNull List<TaskEntry> snapshot) {
+        for (TaskEntry entry : snapshot) {
+            lastPersistedTaskLogs.put(entry.taskKey, entry.taskLogs);
         }
     }
 
@@ -591,11 +616,65 @@ public class TaskRepository {
         }
     }
 
+    public void appendTaskLog(@NonNull String taskKey, @NonNull String logMessage) {
+        if (taskKey == null || taskKey.isEmpty() || logMessage == null || logMessage.isEmpty()) {
+            return;
+        }
+        synchronized (this) {
+            for (TaskEntry entry : taskEntries) {
+                if (entry.taskKey.equals(taskKey)) {
+                    if (entry.taskLogs == null) {
+                        entry.taskLogs = logMessage;
+                    } else {
+                        StringBuilder sb = new StringBuilder(entry.taskLogs.length() + logMessage.length());
+                        sb.append(entry.taskLogs).append(logMessage);
+                        entry.taskLogs = sb.toString();
+                    }
+                    if (entry.taskLogs.length() > 50_000) {
+                        int cutIndex = entry.taskLogs.length() - 50_000;
+                        int nextNewline = entry.taskLogs.indexOf('\n', cutIndex);
+                        if (nextNewline != -1 && nextNewline < cutIndex + 200) {
+                            cutIndex = nextNewline + 1;
+                        } else if (cutIndex < entry.taskLogs.length() && Character.isLowSurrogate(entry.taskLogs.charAt(cutIndex))) {
+                            cutIndex++;
+                        }
+                        entry.taskLogs = entry.taskLogs.substring(cutIndex);
+                    }
+                    break;
+                }
+            }
+        }
+    }
+
+    public void clearTaskLog(@NonNull String taskKey) {
+        if (taskKey == null || taskKey.isEmpty()) {
+            return;
+        }
+        List<TaskEntry> snapshot = null;
+        synchronized (this) {
+            for (TaskEntry entry : taskEntries) {
+                if (entry.taskKey.equals(taskKey)) {
+                    if (entry.taskLogs != null) {
+                        entry.taskLogs = null;
+                        lastPersistedTaskLogs.put(taskKey, null);
+                        snapshot = getTasksSnapshot();
+                        saveTaskEntriesToDisk(snapshot);
+                    }
+                    break;
+                }
+            }
+        }
+        if (snapshot != null) {
+            dispatchLiveDataSnapshot(snapshot);
+        }
+    }
+
     public void clearAllTasks() {
         List<TaskEntry> snapshot = null;
         synchronized (this) {
             if (!taskEntries.isEmpty()) {
                 taskEntries.clear();
+                lastPersistedTaskLogs.clear();
                 snapshot = getTasksSnapshot();
                 saveTaskEntriesToDisk(snapshot);
             }

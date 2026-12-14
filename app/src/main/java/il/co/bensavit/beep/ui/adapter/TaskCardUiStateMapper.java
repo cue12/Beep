@@ -156,7 +156,8 @@ public final class TaskCardUiStateMapper {
                 && previousItem.timestamp == entry.timestamp
                 && previousItem.isSummaryExpanded == isSummaryExpanded
                 && previousItem.isTranscriptionExpanded == isTranscriptionExpanded
-                && Objects.equals(previousItem.progress, effectiveProgress)) {
+                && Objects.equals(previousItem.progress, effectiveProgress)
+                && Objects.equals(previousItem.taskLogs, entry.taskLogs)) {
             return previousItem;
         }
 
@@ -172,7 +173,8 @@ public final class TaskCardUiStateMapper {
                 entry.timestamp,
                 isSummaryExpanded,
                 isTranscriptionExpanded,
-                effectiveProgress
+                effectiveProgress,
+                entry.taskLogs
         );
     }
 
@@ -209,7 +211,8 @@ public final class TaskCardUiStateMapper {
                 && Objects.equals(oldItem.rawResultText, newItem.rawResultText)
                 && Objects.equals(oldItem.parsedResult, newItem.parsedResult)
                 && oldItem.elapsedTimeMs == newItem.elapsedTimeMs
-                && oldItem.timestamp == newItem.timestamp;
+                && oldItem.timestamp == newItem.timestamp
+                && Objects.equals(oldItem.taskLogs, newItem.taskLogs);
 
         if (contentEqual
                 && newItem.hasSucceededResult()

@@ -391,4 +391,60 @@ public class TaskRepositoryTest {
             repository.getTasksLiveData().removeObserver(observer);
         }
     }
+
+    @Test
+    public void updateTaskResult_onUnchangedTerminalTask_producesZeroRedundantEmissions() {
+        File file = new File("/storage/redundant.wav");
+        repository.addTask(file, "key_redundant", "work-1", "ggml-base.bin", 1000L);
+        repository.updateTaskResult("key_redundant", TaskStatus.SUCCEEDED, "Done", "ggml-base.bin", 2000L);
+
+        AtomicInteger emissionCount = new AtomicInteger(0);
+        Observer<List<TaskEntry>> observer = list -> emissionCount.incrementAndGet();
+        repository.getTasksLiveData().observeForever(observer);
+        try {
+            emissionCount.set(0);
+
+            // Re-invoking updateTaskResult with exact same parameters on terminal task must emit 0 updates
+            repository.updateTaskResult("key_redundant", TaskStatus.SUCCEEDED, "Done", "ggml-base.bin", 2000L);
+            assertEquals("Calling updateTaskResult with unchanged terminal state must emit zero LiveData updates", 0, emissionCount.get());
+        } finally {
+            repository.getTasksLiveData().removeObserver(observer);
+        }
+    }
+
+    @Test
+    public void updateTaskResult_persistsInMemoryLogsOnTerminalStatus_andZeroEmissionsIfUnchanged() {
+        File file = new File("/storage/logs_persist.wav");
+        repository.addTask(file, "key_logs_persist", "work-logs", "ggml-base.bin", 1000L);
+        repository.appendTaskLog("key_logs_persist", "Log line 1\n");
+        repository.appendTaskLog("key_logs_persist", "Log line 2\n");
+
+        AtomicInteger emissionCount = new AtomicInteger(0);
+        Observer<List<TaskEntry>> observer = list -> emissionCount.incrementAndGet();
+        repository.getTasksLiveData().observeForever(observer);
+        try {
+            emissionCount.set(0);
+
+            // Reaching terminal status must emit and persist the accumulated in-memory logs
+            repository.updateTaskResult("key_logs_persist", TaskStatus.SUCCEEDED, "Done", "ggml-base.bin", 2000L);
+            assertEquals("Terminal update with unpersisted logs must emit exactly 1 LiveData update", 1, emissionCount.get());
+
+            TaskEntry saved = repository.getTask("key_logs_persist");
+            assertNotNull(saved);
+            assertEquals("Log line 1\nLog line 2\n", saved.taskLogs);
+
+            emissionCount.set(0);
+            // Re-invoking updateTaskResult with no new logs must produce 0 redundant emissions
+            repository.updateTaskResult("key_logs_persist", TaskStatus.SUCCEEDED, "Done", "ggml-base.bin", 2000L);
+            assertEquals("Calling updateTaskResult again without new logs must produce zero LiveData emissions", 0, emissionCount.get());
+
+            // Appending new logs while in terminal state must cause the next updateTaskResult to persist & emit
+            repository.appendTaskLog("key_logs_persist", "Log line 3\n");
+            repository.updateTaskResult("key_logs_persist", TaskStatus.SUCCEEDED, "Done", "ggml-base.bin", 2000L);
+            assertEquals("Terminal update after late logs must emit 1 LiveData update", 1, emissionCount.get());
+            assertEquals("Log line 1\nLog line 2\nLog line 3\n", repository.getTask("key_logs_persist").taskLogs);
+        } finally {
+            repository.getTasksLiveData().removeObserver(observer);
+        }
+    }
 }

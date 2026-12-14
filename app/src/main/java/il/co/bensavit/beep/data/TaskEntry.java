@@ -28,24 +28,29 @@ public class TaskEntry {
     public boolean isTranscriptionExpanded;
     public String modelName;
     public long timestamp;
+    public String taskLogs;
 
     public TaskEntry(File file, String taskKey) {
-        this(file, taskKey, TaskStatus.RUNNING, null, null, 0, true, true, null, System.currentTimeMillis());
+        this(file, taskKey, TaskStatus.RUNNING, null, null, 0, true, true, null, System.currentTimeMillis(), null);
     }
 
     public TaskEntry(File file, String taskKey, TaskStatus status, String resultText, String workId, long elapsedTimeMs) {
-        this(file, taskKey, status, resultText, workId, elapsedTimeMs, true, true, null, System.currentTimeMillis());
+        this(file, taskKey, status, resultText, workId, elapsedTimeMs, true, true, null, System.currentTimeMillis(), null);
     }
 
     public TaskEntry(File file, String taskKey, TaskStatus status, String resultText, String workId, long elapsedTimeMs, boolean isSummaryExpanded, boolean isTranscriptionExpanded) {
-        this(file, taskKey, status, resultText, workId, elapsedTimeMs, isSummaryExpanded, isTranscriptionExpanded, null, System.currentTimeMillis());
+        this(file, taskKey, status, resultText, workId, elapsedTimeMs, isSummaryExpanded, isTranscriptionExpanded, null, System.currentTimeMillis(), null);
     }
 
     public TaskEntry(File file, String taskKey, TaskStatus status, String resultText, String workId, long elapsedTimeMs, boolean isSummaryExpanded, boolean isTranscriptionExpanded, String modelName) {
-        this(file, taskKey, status, resultText, workId, elapsedTimeMs, isSummaryExpanded, isTranscriptionExpanded, modelName, System.currentTimeMillis());
+        this(file, taskKey, status, resultText, workId, elapsedTimeMs, isSummaryExpanded, isTranscriptionExpanded, modelName, System.currentTimeMillis(), null);
     }
 
     public TaskEntry(File file, String taskKey, TaskStatus status, String resultText, String workId, long elapsedTimeMs, boolean isSummaryExpanded, boolean isTranscriptionExpanded, String modelName, long timestamp) {
+        this(file, taskKey, status, resultText, workId, elapsedTimeMs, isSummaryExpanded, isTranscriptionExpanded, modelName, timestamp, null);
+    }
+
+    public TaskEntry(File file, String taskKey, TaskStatus status, String resultText, String workId, long elapsedTimeMs, boolean isSummaryExpanded, boolean isTranscriptionExpanded, String modelName, long timestamp, String taskLogs) {
         this.file = file;
         this.taskKey = taskKey;
         this.status = status != null ? status : TaskStatus.RUNNING;
@@ -56,10 +61,11 @@ public class TaskEntry {
         this.isTranscriptionExpanded = isTranscriptionExpanded;
         this.modelName = modelName;
         this.timestamp = timestamp > 0 ? timestamp : System.currentTimeMillis();
+        this.taskLogs = taskLogs;
     }
 
     public TaskEntry(TaskEntry other) {
-        this(other.file, other.taskKey, other.status, other.resultText, other.workId, other.elapsedTimeMs, other.isSummaryExpanded, other.isTranscriptionExpanded, other.modelName, other.timestamp);
+        this(other.file, other.taskKey, other.status, other.resultText, other.workId, other.elapsedTimeMs, other.isSummaryExpanded, other.isTranscriptionExpanded, other.modelName, other.timestamp, other.taskLogs);
     }
 
     @Override
@@ -76,11 +82,12 @@ public class TaskEntry {
                 && status == entry.status
                 && java.util.Objects.equals(resultText, entry.resultText)
                 && java.util.Objects.equals(workId, entry.workId)
-                && java.util.Objects.equals(modelName, entry.modelName);
+                && java.util.Objects.equals(modelName, entry.modelName)
+                && java.util.Objects.equals(taskLogs, entry.taskLogs);
     }
 
     @Override
     public int hashCode() {
-        return java.util.Objects.hash(file, taskKey, status, resultText, workId, elapsedTimeMs, isSummaryExpanded, isTranscriptionExpanded, modelName, timestamp);
+        return java.util.Objects.hash(file, taskKey, status, resultText, workId, elapsedTimeMs, isSummaryExpanded, isTranscriptionExpanded, modelName, timestamp, taskLogs);
     }
 }

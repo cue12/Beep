@@ -174,6 +174,9 @@
     <string name="error_low_memory">Error: Transcripción detenida debido a memoria insuficiente del dispositivo (OOM). Intente cerrar aplicaciones en segundo plano o cambiar al modo en línea.</string>
     <string name="background_tasks_running">%1$d tareas en segundo plano en ejecución</string>
     <string name="mode_toggle_format">Modo: %1$s</string>
+    <string name="option_view_task_log">Ver registro de tarea</string>
+    <string name="dialog_task_log_title">Registro de tarea: %1$s</string>
+    <string name="no_task_logs">Aún no hay mensajes registrados para esta tarea.</string>
     <string name="dialog_clear_all_title">¿Limpiar recursos?</string>
     <string name="dialog_clear_all_message">¿Está seguro de que desea limpiar las tareas actuales y descargar los modelos de la memoria?</string>
     <string name="dialog_clear_tasks_title">¿Limpiar tareas?</string>
