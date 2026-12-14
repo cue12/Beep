@@ -22,6 +22,7 @@ import java.util.function.Supplier;
 import il.co.bensavit.beep.data.SharedHistoryStorage;
 import il.co.bensavit.beep.utils.AssetUtils;
 import il.co.bensavit.beep.utils.AudioConverter;
+import il.co.bensavit.beep.utils.FileUtils;
 import il.co.bensavit.beep.utils.Logger;
 
 /**
@@ -149,12 +150,18 @@ public class SharedMediaImporter {
             @NonNull ImportCallback callback
     ) {
         callback.onStageChanged(ImportStage.COPYING);
-        File copiedFile = copySharedSourceAndCleanupTempFile(
-                () -> copyUriToSharedDir(uri, originalFileName),
+        File existingFileInSharedDir = FileUtils.resolveFileFromUriIfInDirectory(
+                uri,
+                sharedHistoryStorage.getSharedDir()
+        );
+        boolean wasAlreadyInDestination = existingFileInSharedDir != null;
+
+        File sourceFile = copySharedSourceAndCleanupTempFile(
+                () -> wasAlreadyInDestination ? existingFileInSharedDir : copyUriToSharedDir(uri, originalFileName),
                 tempSourceToDeleteAfterCopy,
                 this::cleanupFileIfNotTranscribing
         );
-        if (copiedFile == null) {
+        if (sourceFile == null) {
             Logger.e(TAG, "importUri: copy failed for uri=" + uri);
             callback.onFailed(ImportError.STREAM_READ_FAILED, null);
             return false;
@@ -162,21 +169,23 @@ public class SharedMediaImporter {
 
         File finalFile;
         try {
-            if (il.co.bensavit.beep.utils.FileUtils.isAudioVideoFile(copiedFile.getName()) && !isWavFile(copiedFile)) {
+            if (FileUtils.isAudioVideoFile(sourceFile.getName()) && !isWavFile(sourceFile)) {
                 callback.onStageChanged(ImportStage.CONVERTING);
             }
-            finalFile = prepareAudioFile(copiedFile);
+            finalFile = prepareAudioFile(sourceFile, wasAlreadyInDestination);
         } catch (Exception e) {
             Logger.e(TAG, "importUri: processing failed", e);
             ImportError error = isMediaCodecError(e)
                     ? ImportError.MEDIACODEC_FAILED
                     : ImportError.CONVERSION_FAILED;
             callback.onFailed(error, e);
-            cleanupCopiedFileOnProcessingFailure(
-                    copiedFile,
-                    tempSourceToDeleteAfterCopy,
-                    sharedHistoryStorage::deleteFileSync
-            );
+            if (!wasAlreadyInDestination) {
+                cleanupCopiedFileOnProcessingFailure(
+                        sourceFile,
+                        tempSourceToDeleteAfterCopy,
+                        sharedHistoryStorage::deleteFileSync
+                );
+            }
             return false;
         }
 
@@ -204,19 +213,19 @@ public class SharedMediaImporter {
     }
 
     @NonNull
-    private File prepareAudioFile(@NonNull File copiedFile) throws IOException {
-        if (il.co.bensavit.beep.utils.FileUtils.isImageFile(copiedFile.getName()) || il.co.bensavit.beep.utils.FileUtils.isTextFile(copiedFile.getName()) || isWavFile(copiedFile)) {
+    File prepareAudioFile(@NonNull File copiedFile, boolean wasAlreadyInDestination) throws IOException {
+        if (FileUtils.isImageFile(copiedFile.getName()) || FileUtils.isTextFile(copiedFile.getName()) || isWavFile(copiedFile)) {
             return copiedFile;
         }
-        return convertToWavAndCleanUp(copiedFile);
+        return convertToWavAndCleanUp(copiedFile, wasAlreadyInDestination);
     }
 
     @NonNull
-    private File convertToWavAndCleanUp(@NonNull File sourceFile) throws IOException {
+    File convertToWavAndCleanUp(@NonNull File sourceFile, boolean preserveSource) throws IOException {
         File wavFile = createWavTargetFile(sharedHistoryStorage.getSharedDir(), sourceFile);
         try {
             File convertedFile = AudioConverter.convertToWav(sourceFile, wavFile);
-            if (!Objects.equals(convertedFile, sourceFile)) {
+            if (!preserveSource && !Objects.equals(convertedFile, sourceFile)) {
                 sharedHistoryStorage.deleteFileSync(sourceFile);
             }
             return convertedFile;
@@ -302,7 +311,8 @@ public class SharedMediaImporter {
     public static File createWavTargetFile(@NonNull File sharedDir, @NonNull File sourceFile) {
         String baseName = sourceFile.getName();
         int dotIndex = baseName.lastIndexOf('.');
-        String wavName = (dotIndex != -1 ? baseName.substring(0, dotIndex) : baseName) + ".wav";
+        String cleanBase = (dotIndex != -1 ? baseName.substring(0, dotIndex) : baseName);
+        String wavName = System.currentTimeMillis() + "_" + UUID.randomUUID().toString().substring(0, 8) + "_" + cleanBase + ".wav";
         return new File(sharedDir, wavName);
     }
 }

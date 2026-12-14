@@ -13,8 +13,12 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.textfield.TextInputEditText;
 import com.google.android.material.textfield.TextInputLayout;
 
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+
 import java.io.File;
 import java.io.FilenameFilter;
+import java.nio.file.Path;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -264,5 +268,79 @@ public class FileUtils {
             result = result.replaceAll("[\u0000-\u001F/\\\\:*?\"<>|]", "_");
         }
         return result;
+    }
+
+    public static boolean isFileInDirectory(@Nullable File file, @NonNull File directory) {
+        if (file == null || !file.isFile() || !directory.isDirectory()) {
+            return false;
+        }
+        try {
+            Path fileCanonicalPath = file.getCanonicalFile().toPath().normalize();
+            Path dirCanonicalPath = directory.getCanonicalFile().toPath().normalize();
+            return fileCanonicalPath.startsWith(dirCanonicalPath);
+        } catch (Exception e) {
+            try {
+                Path filePath = file.getAbsoluteFile().toPath().normalize();
+                Path dirPath = directory.getAbsoluteFile().toPath().normalize();
+                return filePath.startsWith(dirPath);
+            } catch (Exception ignored) {
+                return false;
+            }
+        }
+    }
+
+    @Nullable
+    public static File getFileFromUri(@Nullable Uri uri) {
+        if (uri == null) {
+            return null;
+        }
+        String scheme = uri.getScheme();
+        if (!"file".equalsIgnoreCase(scheme)) {
+            return null;
+        }
+        String path = uri.getPath();
+        if (path != null && !path.isEmpty()) {
+            File file = new File(path);
+            if (file.exists() && file.isFile()) {
+                return file;
+            }
+            if (path.startsWith("/") && path.length() > 2 && path.charAt(2) == ':') {
+                File winFile = new File(path.substring(1));
+                if (winFile.exists() && winFile.isFile()) {
+                    return winFile;
+                }
+            }
+        }
+        String uriStr = uri.toString();
+        if (uriStr.startsWith("file:")) {
+            String rawPath = Uri.decode(uriStr.substring(5));
+            if (rawPath.startsWith("///")) {
+                rawPath = rawPath.substring(2);
+            } else if (rawPath.startsWith("//")) {
+                rawPath = rawPath.substring(2);
+            }
+            if (!rawPath.isEmpty()) {
+                File fileFromStr = new File(rawPath);
+                if (fileFromStr.exists() && fileFromStr.isFile()) {
+                    return fileFromStr;
+                }
+                if (rawPath.startsWith("/") && rawPath.length() > 2 && rawPath.charAt(2) == ':') {
+                    File winFile = new File(rawPath.substring(1));
+                    if (winFile.exists() && winFile.isFile()) {
+                        return winFile;
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    @Nullable
+    public static File resolveFileFromUriIfInDirectory(@Nullable Uri uri, @NonNull File directory) {
+        File file = getFileFromUri(uri);
+        if (isFileInDirectory(file, directory)) {
+            return file;
+        }
+        return null;
     }
 }

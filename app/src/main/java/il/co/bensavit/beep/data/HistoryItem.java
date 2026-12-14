@@ -17,11 +17,17 @@ public class HistoryItem {
     private final File file;
     private final String duration;
     private final long date;
+    private final boolean readOnly;
 
-    public HistoryItem(File file, String duration, long date) {
+    public HistoryItem(File file, String duration, long date, boolean readOnly) {
         this.file = file;
         this.duration = duration;
         this.date = date;
+        this.readOnly = readOnly;
+    }
+
+    public HistoryItem(File file, String duration, long date) {
+        this(file, duration, date, SharedHistoryStorage.isReadOnlyFile(file));
     }
 
     public File getFile() {
@@ -34,6 +40,10 @@ public class HistoryItem {
 
     public long getDate() {
         return date;
+    }
+
+    public boolean isReadOnly() {
+        return readOnly;
     }
 
     public String getName() {

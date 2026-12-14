@@ -121,4 +121,65 @@ public class SharedHistoryStorageTest {
     public void isOnMainThread_returnsFalseWhenMainLooperIsNullInUnitTests() {
         assertFalse(SharedHistoryStorage.isOnMainThread());
     }
+
+    @Test
+    public void isReadOnlyFile_identifiesSampleAndNonWritableFiles() throws IOException {
+        assertFalse("Null file should not be read-only", SharedHistoryStorage.isReadOnlyFile(null));
+
+        File nonexistentFile = new File(tempFolder.getRoot(), "nonexistent.wav");
+        assertFalse("Non-existent file must not be read-only", SharedHistoryStorage.isReadOnlyFile(nonexistentFile));
+
+        File sampleFile = new File(tempFolder.getRoot(), SharedHistoryStorage.SAMPLE_FILE_NAME);
+        assertTrue("Sample file must be identified as read-only", SharedHistoryStorage.isReadOnlyFile(sampleFile));
+
+        File writableFile = tempFolder.newFile("writable.wav");
+        assertFalse("Normal writable file must not be read-only", SharedHistoryStorage.isReadOnlyFile(writableFile));
+
+        File readOnlyFile = tempFolder.newFile("readonly.wav");
+        if (readOnlyFile.setReadOnly()) {
+            assertTrue("Non-writable file must be identified as read-only", SharedHistoryStorage.isReadOnlyFile(readOnlyFile));
+        }
+    }
+
+    @Test
+    public void historyItem_exposesReadOnlyStatus() throws IOException {
+        File sampleFile = new File(tempFolder.getRoot(), SharedHistoryStorage.SAMPLE_FILE_NAME);
+        HistoryItem sampleItem = new HistoryItem(sampleFile, "10 sec", System.currentTimeMillis());
+        assertTrue("Sample HistoryItem should default to read-only", sampleItem.isReadOnly());
+
+        File regularFile = tempFolder.newFile("regular.wav");
+        HistoryItem regularItem = new HistoryItem(regularFile, "5 sec", System.currentTimeMillis());
+        assertFalse("Regular HistoryItem should default to false", regularItem.isReadOnly());
+
+        HistoryItem customReadOnlyItem = new HistoryItem(regularFile, "5 sec", System.currentTimeMillis(), true);
+        assertTrue("Custom readOnly value should be preserved", customReadOnlyItem.isReadOnly());
+    }
+
+    @Test
+    public void pruneOldHistoryFiles_prunesOldWritableFilesEvenWhenOlderReadOnlyFilesExist() throws IOException {
+        File sharedDir = tempFolder.newFolder("sharedPruneTest");
+
+        File sample = new File(sharedDir, SharedHistoryStorage.SAMPLE_FILE_NAME);
+        assertTrue(sample.createNewFile());
+        assertTrue(sample.setLastModified(100L));
+
+        File oldestWritable = new File(sharedDir, "oldest_writable.wav");
+        assertTrue(oldestWritable.createNewFile());
+        assertTrue(oldestWritable.setLastModified(1_000L));
+
+        File middleWritable = new File(sharedDir, "middle_writable.wav");
+        assertTrue(middleWritable.createNewFile());
+        assertTrue(middleWritable.setLastModified(2_000L));
+
+        File newestWritable = new File(sharedDir, "newest_writable.wav");
+        assertTrue(newestWritable.createNewFile());
+        assertTrue(newestWritable.setLastModified(3_000L));
+
+        SharedHistoryStorage.pruneOldHistoryFiles(sharedDir, 2);
+
+        assertTrue("Sample file must be preserved", sample.exists());
+        assertTrue("Newest writable file must be kept", newestWritable.exists());
+        assertTrue("Second newest writable file must be kept", middleWritable.exists());
+        assertFalse("Oldest writable file beyond limit must be deleted", oldestWritable.exists());
+    }
 }

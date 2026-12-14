@@ -43,7 +43,7 @@ public class CleanupWorker extends Worker {
                 if (files != null) {
                     long now = System.currentTimeMillis();
                     for (File file : files) {
-                        if (SharedHistoryStorage.SAMPLE_FILE_NAME.equals(file.getName())) continue; // Preserve sample
+                        if (SharedHistoryStorage.isReadOnlyFile(file)) continue; // Preserve read-only and sample files
 
                         if (now - file.lastModified() > MAX_AGE_MS) {
                             if (file.delete()) {

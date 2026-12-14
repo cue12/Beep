@@ -7,7 +7,8 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import java.io.File;
-import java.util.Arrays;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.function.Consumer;
@@ -76,15 +77,25 @@ public class SharedHistoryStorage {
         }
     }
 
+    public static boolean isReadOnlyFile(@Nullable File file) {
+        if (file == null) return false;
+        return SAMPLE_FILE_NAME.equals(file.getName()) || (file.exists() && !file.canWrite());
+    }
+
     public static void pruneOldHistoryFiles(@NonNull File sharedDir, int maxFiles) {
         File[] files = sharedDir.listFiles(FileUtils.SUPPORTED_FILE_FILTER);
-        if (files != null && files.length > maxFiles) {
-            Arrays.sort(files, (f1, f2) -> Long.compare(f2.lastModified(), f1.lastModified()));
-            for (int index = maxFiles; index < files.length; index++) {
-                if (!SAMPLE_FILE_NAME.equals(files[index].getName())) {
-                    if (files[index].delete()) {
-                        Logger.d(TAG, "Deleted old history file: " + files[index].getName());
-                    }
+        if (files == null) return;
+        List<File> writableFiles = new ArrayList<>();
+        for (File file : files) {
+            if (!isReadOnlyFile(file)) {
+                writableFiles.add(file);
+            }
+        }
+        if (writableFiles.size() > maxFiles) {
+            writableFiles.sort((f1, f2) -> Long.compare(f2.lastModified(), f1.lastModified()));
+            for (int index = maxFiles; index < writableFiles.size(); index++) {
+                if (writableFiles.get(index).delete()) {
+                    Logger.d(TAG, "Deleted old history file: " + writableFiles.get(index).getName());
                 }
             }
         }

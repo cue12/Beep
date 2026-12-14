@@ -39,6 +39,7 @@ import android.util.Log;
 import il.co.bensavit.beep.R;
 import il.co.bensavit.beep.TranscriptionTaskViewModel;
 import il.co.bensavit.beep.data.HistoryItem;
+import il.co.bensavit.beep.data.SharedHistoryStorage;
 import il.co.bensavit.beep.utils.FileUtils;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -178,7 +179,7 @@ public class HistoryFilePicker extends BottomSheetDialogFragment {
     }
 
     private void showRenameDialog(File file) {
-        if (TranscriptionTaskViewModel.isAnyTranscriptionRunning()) {
+        if (TranscriptionTaskViewModel.isAnyTranscriptionRunning() || SharedHistoryStorage.isReadOnlyFile(file)) {
             return;
         }
         FileUtils.showRenameDialog(requireContext(), file, newFile -> loadFiles());
@@ -234,8 +235,9 @@ public class HistoryFilePicker extends BottomSheetDialogFragment {
             fileInfo.setText(info);
 
             boolean isTaskRunning = TranscriptionTaskViewModel.isAnyTranscriptionRunning();
-            renameButton.setEnabled(!isTaskRunning);
-            renameButton.setAlpha(isTaskRunning ? 0.3f : 1.0f);
+            boolean canRename = !isTaskRunning && !item.isReadOnly();
+            renameButton.setEnabled(canRename);
+            renameButton.setAlpha(canRename ? 1.0f : 0.3f);
 
             FileItemClickListener clickListener = new FileItemClickListener(file);
             itemView.setOnClickListener(clickListener);
@@ -244,8 +246,8 @@ public class HistoryFilePicker extends BottomSheetDialogFragment {
                 playButton.setVisibility(isNonAudio ? View.GONE : View.VISIBLE);
                 playButton.setOnClickListener(clickListener);
             }
-            renameButton.setOnClickListener(new RenameButtonClickListener(file));
-            itemView.setOnLongClickListener(new FileLongClickListener(file));
+            renameButton.setOnClickListener(new RenameButtonClickListener(item));
+            itemView.setOnLongClickListener(new FileLongClickListener(item));
         }
     }
 
@@ -297,30 +299,41 @@ public class HistoryFilePicker extends BottomSheetDialogFragment {
     }
 
     private class RenameButtonClickListener implements View.OnClickListener {
-        private final File file;
+        private final HistoryItem historyItem;
 
-        RenameButtonClickListener(File file) {
-            this.file = file;
+        RenameButtonClickListener(HistoryItem historyItem) {
+            this.historyItem = historyItem;
         }
 
         @Override
         public void onClick(View v) {
-            if (TranscriptionTaskViewModel.isAnyTranscriptionRunning()) {
+            if (TranscriptionTaskViewModel.isAnyTranscriptionRunning() || historyItem.isReadOnly()) {
                 return;
             }
-            showRenameDialog(file);
+            showRenameDialog(historyItem.getFile());
         }
     }
 
     private class FileLongClickListener implements View.OnLongClickListener {
-        private final File file;
+        private final HistoryItem historyItem;
 
-        FileLongClickListener(File file) {
-            this.file = file;
+        FileLongClickListener(HistoryItem historyItem) {
+            this.historyItem = historyItem;
         }
 
         @Override
         public boolean onLongClick(View v) {
+            if (historyItem.isReadOnly()) {
+                if (getView() != null) {
+                    Snackbar.make(
+                            getView(),
+                            R.string.read_only_file_cannot_be_deleted,
+                            Snackbar.LENGTH_SHORT
+                    ).show();
+                }
+                return true;
+            }
+            File file = historyItem.getFile();
             new MaterialAlertDialogBuilder(requireContext())
                     .setTitle(R.string.delete_file_title)
                     .setMessage(getString(R.string.delete_file_message, file.getName()))
@@ -342,6 +355,9 @@ public class HistoryFilePicker extends BottomSheetDialogFragment {
         public void onClick(DialogInterface dialog, int which) {
             if (mExecutor.isShutdown()) return;
             mExecutor.execute(() -> {
+                if (SharedHistoryStorage.isReadOnlyFile(file)) {
+                    return;
+                }
                 boolean deleted = file.delete();
                 if (deleted) {
                     FragmentActivity activity = getActivity();
@@ -356,6 +372,19 @@ public class HistoryFilePicker extends BottomSheetDialogFragment {
                                             Snackbar.LENGTH_LONG
                                     ).show();
                                 }
+                            }
+                        });
+                    }
+                } else {
+                    FragmentActivity activity = getActivity();
+                    if (activity != null) {
+                        activity.runOnUiThread(() -> {
+                            if (isAdded() && getContext() != null && getView() != null) {
+                                Snackbar.make(
+                                        getView(),
+                                        R.string.read_only_file_cannot_be_deleted,
+                                        Snackbar.LENGTH_SHORT
+                                ).show();
                             }
                         });
                     }

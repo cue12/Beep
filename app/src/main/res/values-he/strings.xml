@@ -57,6 +57,7 @@
     <string name="delete">מחק</string>
     <string name="delete_file_title">למחוק קובץ?</string>
     <string name="delete_file_message">האם אתה בטוח שברצונך למחוק את %1$s?</string>
+    <string name="read_only_file_cannot_be_deleted">לא ניתן למחוק קבצים לקריאה בלבד</string>
     <string name="rename_failed">שינוי השם נכשל</string>
     <string name="file_info_format">%1$s • %2$s</string>
     <string name="model_not_loaded_title">מודל לא טעון</string>

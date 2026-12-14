@@ -467,4 +467,183 @@ public class SharedMediaImporterTest {
         assertFalse(SharedMediaImporter.isWavFile(imageFile));
         assertFalse(SharedMediaImporter.isWavFile(textFile));
     }
+
+    @Test
+    public void importUri_fileAlreadyInDestination_reusesFileWithoutCopying() throws Exception {
+        File filesDir = tempFolder.newFolder("files_reuse");
+        Context testContext = createTestContext(filesDir);
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        SharedHistoryStorage storage = new SharedHistoryStorage(testContext, executor);
+
+        File existingHistoryWav = new File(storage.getSharedDir(), "existing_history.wav");
+        assertTrue(Objects.requireNonNull(existingHistoryWav.getParentFile()).mkdirs() || existingHistoryWav.getParentFile().exists());
+        assertTrue(existingHistoryWav.createNewFile());
+
+        AtomicBoolean copyCalled = new AtomicBoolean(false);
+        SharedMediaImporter importer = new SharedMediaImporter(
+                testContext,
+                storage,
+                executor,
+                file -> false
+        ) {
+            @Override
+            File copyUriToSharedDir(@NonNull Uri uri, @Nullable String originalFileName) {
+                copyCalled.set(true);
+                return super.copyUriToSharedDir(uri, originalFileName);
+            }
+        };
+
+        AtomicReference<File> preparedFileRef = new AtomicReference<>();
+        AtomicBoolean preparedCalled = new AtomicBoolean(false);
+
+        importer.importUri(new android.net.TestUri(existingHistoryWav), "existing_history.wav", true, null, new SharedMediaImporter.ImportCallback() {
+            @Override
+            public void onImportStarting() {}
+
+            @Override
+            public void onImportRollback() {}
+
+            @Override
+            public void onStageChanged(@NonNull SharedMediaImporter.ImportStage stage) {}
+
+            @Override
+            public void onPrepared(@NonNull File preparedFile, boolean autoTranscribe) {
+                preparedCalled.set(true);
+                preparedFileRef.set(preparedFile);
+            }
+
+            @Override
+            public void onFailed(@NonNull SharedMediaImporter.ImportError error, @Nullable Throwable cause) {}
+
+            @Override
+            public void onPreparationFinished() {}
+
+            @Override
+            public void onWorkerFinished() {}
+        });
+
+        executor.shutdown();
+        assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS));
+
+        assertFalse("copyUriToSharedDir must not be called when file is already in sharedDir", copyCalled.get());
+        assertTrue("onPrepared should be called", preparedCalled.get());
+        assertEquals("Prepared file must be the exact existing history file", existingHistoryWav.getCanonicalFile(), preparedFileRef.get().getCanonicalFile());
+    }
+
+    @Test
+    public void isFileInDirectory_and_resolveFileFromUriIfInDirectory_checkDirectoryContainment() throws Exception {
+        File sharedDir = tempFolder.newFolder("shared_dir");
+        File externalDir = tempFolder.newFolder("external_dir");
+
+        File childFile = new File(sharedDir, "history_item.wav");
+        assertTrue(childFile.createNewFile());
+
+        File externalFile = new File(externalDir, "download.wav");
+        assertTrue(externalFile.createNewFile());
+
+        assertTrue(FileUtils.isFileInDirectory(childFile, sharedDir));
+        assertFalse(FileUtils.isFileInDirectory(externalFile, sharedDir));
+        assertFalse(FileUtils.isFileInDirectory(null, sharedDir));
+        assertFalse(FileUtils.isFileInDirectory(new File(sharedDir, "non_existent.wav"), sharedDir));
+
+        assertEquals(childFile.getCanonicalFile(), Objects.requireNonNull(FileUtils.resolveFileFromUriIfInDirectory(new android.net.TestUri(childFile), sharedDir)).getCanonicalFile());
+        assertNull(FileUtils.resolveFileFromUriIfInDirectory(new android.net.TestUri(externalFile), sharedDir));
+        assertNull(FileUtils.resolveFileFromUriIfInDirectory(Uri.parse("content://media/external/audio/media/100"), sharedDir));
+        assertNull(FileUtils.resolveFileFromUriIfInDirectory(null, sharedDir));
+    }
+
+    @Test
+    public void importUri_nonWavFileAlreadyInDestination_preservesOriginalFileOnConversion() throws Exception {
+        File filesDir = tempFolder.newFolder("files_nonwav_preserve");
+        Context testContext = createTestContext(filesDir);
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        SharedHistoryStorage storage = new SharedHistoryStorage(testContext, executor);
+
+        File existingM4a = new File(storage.getSharedDir(), "existing_history.m4a");
+        assertTrue(Objects.requireNonNull(existingM4a.getParentFile()).mkdirs() || existingM4a.getParentFile().exists());
+        assertTrue(existingM4a.createNewFile());
+
+        File mockWav = new File(storage.getSharedDir(), "converted_history.wav");
+        assertTrue(mockWav.createNewFile());
+
+        SharedMediaImporter importer = new SharedMediaImporter(
+                testContext,
+                storage,
+                executor,
+                file -> false
+        ) {
+            @NonNull
+            @Override
+            File convertToWavAndCleanUp(@NonNull File sourceFile, boolean preserveSource) {
+                if (!preserveSource) {
+                    storage.deleteFileSync(sourceFile);
+                }
+                return mockWav;
+            }
+        };
+
+        AtomicBoolean preparedCalled = new AtomicBoolean(false);
+        importer.importUri(new android.net.TestUri(existingM4a), "existing_history.m4a", true, null, new SharedMediaImporter.ImportCallback() {
+            @Override public void onImportStarting() {}
+            @Override public void onImportRollback() {}
+            @Override public void onStageChanged(@NonNull SharedMediaImporter.ImportStage stage) {}
+            @Override
+            public void onPrepared(@NonNull File preparedFile, boolean autoTranscribe) {
+                preparedCalled.set(true);
+            }
+            @Override public void onFailed(@NonNull SharedMediaImporter.ImportError error, @Nullable Throwable cause) {}
+            @Override public void onPreparationFinished() {}
+            @Override public void onWorkerFinished() {}
+        });
+
+        executor.shutdown();
+        assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS));
+
+        assertTrue("onPrepared should be called", preparedCalled.get());
+        assertTrue("Original non-WAV file in sharedDir must be preserved", existingM4a.exists());
+    }
+
+    @Test
+    public void isFileInDirectory_directoryTarget_returnsFalse() throws Exception {
+        File sharedDir = tempFolder.newFolder("shared_dir_test");
+        assertFalse(FileUtils.isFileInDirectory(sharedDir, sharedDir));
+        assertNull(FileUtils.resolveFileFromUriIfInDirectory(new android.net.TestUri(sharedDir), sharedDir));
+    }
+
+    @Test
+    public void getFileFromUri_schemeAndEncodingValidation() throws Exception {
+        File dir = tempFolder.newFolder("uri_test_dir");
+        File sampleFile = new File(dir, "my test audio.wav");
+        assertTrue(sampleFile.createNewFile());
+
+        File resolved = FileUtils.getFileFromUri(Uri.fromFile(sampleFile));
+        assertNotNull(resolved);
+        assertEquals(sampleFile.getCanonicalFile(), resolved.getCanonicalFile());
+
+        Uri encodedUri = Uri.parse("file://" + sampleFile.getAbsolutePath().replace(" ", "%20"));
+        File resolvedEncoded = FileUtils.getFileFromUri(encodedUri);
+        assertNotNull(resolvedEncoded);
+        assertEquals(sampleFile.getCanonicalFile(), resolvedEncoded.getCanonicalFile());
+
+        assertNull(FileUtils.getFileFromUri(null));
+        assertNull(FileUtils.getFileFromUri(Uri.parse("http://example.com/audio.wav")));
+        assertNull(FileUtils.getFileFromUri(Uri.parse("content://media/external/audio/1")));
+        assertNull(FileUtils.getFileFromUri(Uri.parse("audio.wav")));
+    }
+
+    @Test
+    public void createWavTargetFile_generatesUniqueFilename() throws Exception {
+        File sharedDir = tempFolder.newFolder("unique_wav_dir");
+        File sourceFile = new File(sharedDir, "recording.m4a");
+
+        File target1 = SharedMediaImporter.createWavTargetFile(sharedDir, sourceFile);
+        Thread.sleep(2);
+        File target2 = SharedMediaImporter.createWavTargetFile(sharedDir, sourceFile);
+
+        assertNotNull(target1);
+        assertNotNull(target2);
+        assertNotEquals(target1.getName(), target2.getName());
+        assertTrue(target1.getName().endsWith(".wav"));
+        assertTrue(target2.getName().endsWith(".wav"));
+    }
 }
