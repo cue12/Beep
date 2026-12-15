@@ -11,6 +11,7 @@ import androidx.annotation.Nullable;
 import androidx.core.os.HandlerCompat;
 import androidx.lifecycle.AndroidViewModel;
 import androidx.lifecycle.LiveData;
+import androidx.lifecycle.MutableLiveData;
 import androidx.lifecycle.Observer;
 
 import java.io.File;
@@ -97,6 +98,35 @@ public class MainViewModel extends AndroidViewModel {
     public final LiveData<AppExecutionState> appExecutionState;
     public final LiveData<Boolean> isProgressVisible;
     public final LiveData<Boolean> showLogWindow;
+    public static class PendingSharedModelTaskEvent {
+        public final String taskKey;
+        public final File file;
+        private boolean handled = false;
+
+        public PendingSharedModelTaskEvent(String taskKey, File file) {
+            this.taskKey = taskKey;
+            this.file = file;
+        }
+
+        public boolean isHandled() {
+            return handled;
+        }
+
+        public void markHandled() {
+            this.handled = true;
+        }
+    }
+
+    private final MutableLiveData<PendingSharedModelTaskEvent> _pendingSharedModelTaskEvent = new MutableLiveData<>();
+    public final LiveData<PendingSharedModelTaskEvent> pendingSharedModelTaskEvent = _pendingSharedModelTaskEvent;
+
+    public void consumePendingSharedModelTaskEvent() {
+        PendingSharedModelTaskEvent event = _pendingSharedModelTaskEvent.getValue();
+        if (event != null) {
+            event.markHandled();
+        }
+    }
+
     public final LiveData<Integer> downloadProgress;
     public final LiveData<String> downloadingModelName;
     public final LiveData<String> loadingModelName;
@@ -306,6 +336,12 @@ public class MainViewModel extends AndroidViewModel {
         taskExecutionCoordinator.resendTask(taskKey, file, lang, modelName, useGemini);
     }
 
+    public void startPendingModelTask(@NonNull String taskKey, @NonNull File file, @Nullable String modelName, boolean useGemini) {
+        String selectedLang = settingsManager.getLanguage();
+        String lang = (selectedLang != null) ? selectedLang : "auto";
+        taskExecutionCoordinator.startPendingModelTask(taskKey, file, lang, useGemini, modelName);
+    }
+
     public void updateTaskEntryFile(@NonNull String taskKey, @NonNull File newFile) {
         taskRepository.updateTaskFile(taskKey, newFile);
     }
@@ -414,8 +450,15 @@ public class MainViewModel extends AndroidViewModel {
                                 executionStateTracker.completeSharedUriPreparationOnMainThread(hasRunningTranscriptionTask());
                             });
                         } else {
-                            showUserMessage(getApplication().getString(R.string.shared_file_saved_load_offline_model));
-                            executionStateTracker.finishSharedUriPreparation(MainViewModel.this::hasRunningTranscriptionTask);
+                            mainHandler.post(() -> {
+                                if (!isCleared.get()) {
+                                    String taskKey = taskExecutionCoordinator.createPendingModelTask(preparedFile);
+                                    if (taskKey != null) {
+                                        _pendingSharedModelTaskEvent.setValue(new PendingSharedModelTaskEvent(taskKey, preparedFile));
+                                    }
+                                }
+                                executionStateTracker.finishSharedUriPreparation(MainViewModel.this::hasRunningTranscriptionTask);
+                            });
                         }
                     }
 

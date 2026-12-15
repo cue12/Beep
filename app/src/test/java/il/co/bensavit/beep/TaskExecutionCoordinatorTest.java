@@ -415,6 +415,47 @@ public class TaskExecutionCoordinatorTest {
         assertTrue("Success callback should record result for Task 2", completionCallback.succeededResults.contains("Success Result"));
     }
 
+    @Test
+    public void createPendingModelTask_addsPendingModelTaskToRepository() {
+        File file = new File("pending_audio.wav");
+        String taskKey = coordinator.createPendingModelTask(file);
+
+        assertNotNull("taskKey should not be null", taskKey);
+        TaskEntry entry = repository.getTask(taskKey);
+        assertNotNull("Task entry should exist in repository", entry);
+        assertEquals("Task status should be MODEL_MISSING", TaskStatus.MODEL_MISSING, entry.status);
+    }
+
+    @Test
+    public void startPendingModelTask_transitionsStatusToRunningAndEnqueuesWork() {
+        File file = new File("pending_audio.wav");
+        String taskKey = coordinator.createPendingModelTask(file);
+        assertNotNull(taskKey);
+
+        coordinator.startPendingModelTask(taskKey, file, "auto", false, "ggml-base.bin");
+
+        TaskEntry entry = repository.getTask(taskKey);
+        assertNotNull(entry);
+        assertEquals("Task status should transition to RUNNING", TaskStatus.RUNNING, entry.status);
+        assertEquals("Model name should be updated", "ggml-base.bin", entry.modelName);
+
+        FakeTaskRunner runner = runnerFactory.runners.get(taskKey);
+        assertNotNull("Task runner should be created", runner);
+        assertEquals("Work should be enqueued", 1, runner.enqueuedWorkIds.size());
+    }
+
+    @Test
+    public void startPendingModelTask_aborts_whenTaskNotInRepository() {
+        File file = new File("missing_audio.wav");
+        String nonExistentKey = "non_existent_task_key";
+
+        coordinator.startPendingModelTask(nonExistentKey, file, "auto", false, "ggml-base.bin");
+
+        assertNull("Task entry should not exist in repository", repository.getTask(nonExistentKey));
+        FakeTaskRunner runner = runnerFactory.runners.get(nonExistentKey);
+        assertNull("Task runner should not be created for non-existent key", runner);
+    }
+
     private Context createTestContext() {
         Map<String, Object> prefsMap = new HashMap<>();
         SharedPreferences mockPrefs = new SharedPreferences() {

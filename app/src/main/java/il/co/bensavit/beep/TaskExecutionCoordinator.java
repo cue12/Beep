@@ -152,6 +152,55 @@ public class TaskExecutionCoordinator implements TaskStateListener {
     }
 
     /**
+     * Creates a task entry in TaskStatus.MODEL_MISSING state without scheduling WorkManager execution.
+     */
+    @Nullable
+    public synchronized String createPendingModelTask(@NonNull File file) {
+        if (disposed) {
+            return null;
+        }
+        long timestamp = System.currentTimeMillis();
+        String taskKey = file.getAbsolutePath() + "_" + timestamp;
+        taskRepository.addPendingModelTask(file, taskKey, null, timestamp);
+        return taskKey;
+    }
+
+    /**
+     * Transitions a task from TaskStatus.MODEL_MISSING to RUNNING by creating a WorkManager request.
+     */
+    public synchronized void startPendingModelTask(
+            @NonNull String taskKey,
+            @NonNull File file,
+            @Nullable String language,
+            boolean useGemini,
+            @Nullable String modelName
+    ) {
+        if (disposed) {
+            return;
+        }
+        OneTimeWorkRequest workRequest = TranscriptionTaskViewModel.createWorkRequest(
+                file, language, useGemini, taskKey
+        );
+        String workId = workRequest.getId().toString();
+
+        pendingEnqueueKeys.add(taskKey);
+        try {
+            notifiedCompletions.remove(taskKey);
+            setTaskProgress(taskKey, TaskProgress.starting());
+            if (!taskRepository.updateTaskStatusAndWorkId(taskKey, TaskStatus.RUNNING, workId, modelName)) {
+                clearTaskProgress(taskKey);
+                return;
+            }
+
+            TaskRunner taskRunner = getOrCreateTaskRunner(taskKey);
+            taskRunner.initTask(taskKey, this);
+            taskRunner.enqueueAndObserveWork(workRequest);
+        } finally {
+            pendingEnqueueKeys.remove(taskKey);
+        }
+    }
+
+    /**
      * Atomically resets an existing task to RUNNING with a fresh WorkManager request
      * without emitting intermediate CANCELLED states or keeping stale results.
      */

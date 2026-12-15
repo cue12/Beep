@@ -18,5 +18,6 @@ public enum TaskStatus {
     RUNNING,
     SUCCEEDED,
     FAILED,
-    CANCELLED
+    CANCELLED,
+    MODEL_MISSING
 }

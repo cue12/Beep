@@ -287,6 +287,38 @@ public class TaskRepository {
         dispatchLiveDataSnapshot(snapshot);
     }
 
+    public void addPendingModelTask(
+            @NonNull File file,
+            @NonNull String taskKey,
+            @Nullable String modelName,
+            long timestamp
+    ) {
+        List<TaskEntry> snapshot;
+        synchronized (this) {
+            for (TaskEntry entry : taskEntries) {
+                if (entry.taskKey.equals(taskKey)) {
+                    return;
+                }
+            }
+            taskEntries.add(new TaskEntry(
+                    file,
+                    taskKey,
+                    TaskStatus.MODEL_MISSING,
+                    null,
+                    null,
+                    0,
+                    true,
+                    true,
+                    modelName,
+                    timestamp
+            ));
+            snapshot = getTasksSnapshot();
+            updateLastPersistedLogsLocked(snapshot);
+            saveTaskEntriesToDisk(snapshot);
+        }
+        dispatchLiveDataSnapshot(snapshot);
+    }
+
     public boolean resetTaskForResend(
             @NonNull String taskKey,
             @Nullable String workId,
@@ -481,6 +513,34 @@ public class TaskRepository {
         if (snapshot != null) {
             dispatchLiveDataSnapshot(snapshot);
         }
+    }
+
+    public boolean updateTaskStatusAndWorkId(
+            @NonNull String taskKey,
+            @NonNull TaskStatus newStatus,
+            @Nullable String workId,
+            @Nullable String modelName
+    ) {
+        List<TaskEntry> snapshot = null;
+        synchronized (this) {
+            for (TaskEntry entry : taskEntries) {
+                if (entry.taskKey.equals(taskKey)) {
+                    entry.status = newStatus;
+                    entry.workId = workId;
+                    if (modelName != null) {
+                        entry.modelName = modelName;
+                    }
+                    snapshot = getTasksSnapshot();
+                    saveTaskEntriesToDisk(snapshot);
+                    break;
+                }
+            }
+        }
+        if (snapshot != null) {
+            dispatchLiveDataSnapshot(snapshot);
+            return true;
+        }
+        return false;
     }
 
     public void updateTaskFile(@NonNull String taskKey, @NonNull File newFile) {

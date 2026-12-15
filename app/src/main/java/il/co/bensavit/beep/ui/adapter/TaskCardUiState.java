@@ -97,6 +97,10 @@ public final class TaskCardUiState {
         return status == TaskStatus.RUNNING;
     }
 
+    public boolean isModelMissing() {
+        return status == TaskStatus.MODEL_MISSING;
+    }
+
     public boolean hasSucceededResult() {
         return status == TaskStatus.SUCCEEDED && rawResultText != null && !rawResultText.isEmpty();
     }

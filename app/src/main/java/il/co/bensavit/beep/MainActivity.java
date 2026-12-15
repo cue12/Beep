@@ -37,7 +37,9 @@ import java.util.Objects;
 import java.util.regex.Pattern;
 
 import il.co.bensavit.beep.data.AppExecutionState;
+import il.co.bensavit.beep.data.ModelRepository;
 import il.co.bensavit.beep.databinding.ActivityMainBinding;
+import il.co.bensavit.beep.single.LocalWhisper;
 import il.co.bensavit.beep.ui.HistoryFilePicker;
 import il.co.bensavit.beep.ui.ModelPickerAndDownloader;
 import il.co.bensavit.beep.ui.TutorialManager;
@@ -54,6 +56,7 @@ import il.co.bensavit.beep.ui.dialogs.DriveWebDownloadDialogFragment;
 import il.co.bensavit.beep.ui.dialogs.GeminiConfigDialogFragment;
 import il.co.bensavit.beep.ui.dialogs.LogWindowDialogFragment;
 import il.co.bensavit.beep.ui.dialogs.ModelLoadingDialogFragment;
+import il.co.bensavit.beep.ui.dialogs.PendingSharedModelTaskDialogFragment;
 import il.co.bensavit.beep.ui.dialogs.TranscriptionOptionsDialogFragment;
 import il.co.bensavit.beep.utils.FileUtils;
 import il.co.bensavit.beep.utils.InAppUpdateManager;
@@ -255,6 +258,15 @@ public class MainActivity extends AppCompatActivity {
             @Override
             public void onCopyTextRequested(@NonNull String text) {
                 copyTranscriptionToClipboard(text);
+            }
+
+            @Override
+            public void onPendingModelTaskClicked(@NonNull TaskCardUiState item) {
+                if (item.file != null && item.file.exists()) {
+                    showPendingSharedModelTaskDialog(item.taskKey, item.file);
+                } else {
+                    showSnackbar(getString(R.string.error_failed_to_read_audio));
+                }
             }
         });
 
@@ -549,6 +561,13 @@ public class MainActivity extends AppCompatActivity {
             if (copyText != null && !copyText.isEmpty()) {
                 viewModel.consumeAutoCopyTextEvent();
                 copyTranscriptionToClipboard(copyText);
+            }
+        });
+
+        viewModel.pendingSharedModelTaskEvent.observe(this, event -> {
+            if (event != null && !event.isHandled() && event.taskKey != null && event.file != null) {
+                viewModel.consumePendingSharedModelTaskEvent();
+                showPendingSharedModelTaskDialog(event.taskKey, event.file);
             }
         });
 
@@ -867,6 +886,13 @@ public class MainActivity extends AppCompatActivity {
             }
         }
         return false;
+    }
+
+    private void showPendingSharedModelTaskDialog(@NonNull String taskKey, @NonNull File file) {
+        if (getSupportFragmentManager().findFragmentByTag("PendingSharedModelTask") == null) {
+            PendingSharedModelTaskDialogFragment.newInstance(taskKey, file)
+                    .show(getSupportFragmentManager(), "PendingSharedModelTask");
+        }
     }
 
     public void checkForUpdatesManually() {

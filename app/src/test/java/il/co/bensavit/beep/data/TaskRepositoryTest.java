@@ -447,4 +447,36 @@ public class TaskRepositoryTest {
             repository.getTasksLiveData().removeObserver(observer);
         }
     }
+
+    @Test
+    public void addPendingModelTask_addsTaskWithModelMissingStatus() {
+        File file = new File("/storage/pending_sample.wav");
+        repository.addPendingModelTask(file, "key_pending_1", "ggml-base.bin", 12345L);
+
+        TaskEntry entry = repository.getTask("key_pending_1");
+        assertNotNull("Pending model task entry should exist", entry);
+        assertEquals("Task status should be MODEL_MISSING", TaskStatus.MODEL_MISSING, entry.status);
+    }
+
+    @Test
+    public void updateTaskStatusAndWorkId_returnsTrueAndUpdatesEntry_whenTaskExists() {
+        File file = new File("/storage/pending_sample2.wav");
+        repository.addPendingModelTask(file, "key_pending_2", null, 12345L);
+
+        boolean updated = repository.updateTaskStatusAndWorkId("key_pending_2", TaskStatus.RUNNING, "work_123", "ggml-base.bin");
+
+        assertTrue("updateTaskStatusAndWorkId should return true when task exists", updated);
+        TaskEntry entry = repository.getTask("key_pending_2");
+        assertNotNull(entry);
+        assertEquals("Task status should be updated to RUNNING", TaskStatus.RUNNING, entry.status);
+        assertEquals("WorkId should be updated", "work_123", entry.workId);
+        assertEquals("Model name should be updated", "ggml-base.bin", entry.modelName);
+    }
+
+    @Test
+    public void updateTaskStatusAndWorkId_returnsFalse_whenTaskDoesNotExist() {
+        boolean updated = repository.updateTaskStatusAndWorkId("non_existent_key", TaskStatus.RUNNING, "work_123", "ggml-base.bin");
+
+        assertFalse("updateTaskStatusAndWorkId should return false when task key does not exist", updated);
+    }
 }

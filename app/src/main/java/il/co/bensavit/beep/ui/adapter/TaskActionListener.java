@@ -23,4 +23,5 @@ public interface TaskActionListener {
     void onMinimizeOtherTasks(@NonNull String keepTaskKey);
     void onSetAllTasksMinimized(boolean minimize);
     void onCopyTextRequested(@NonNull String text);
+    default void onPendingModelTaskClicked(@NonNull TaskCardUiState item) {}
 }

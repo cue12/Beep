@@ -146,6 +146,16 @@ public class TranscriptionTaskViewHolder extends RecyclerView.ViewHolder {
             });
         }
 
+        if (item.isModelMissing()) {
+            itemView.setOnClickListener(v -> {
+                if (boundItem != null) {
+                    actionListener.onPendingModelTaskClicked(boundItem);
+                }
+            });
+        } else {
+            itemView.setOnClickListener(null);
+        }
+
         itemView.setOnLongClickListener(v -> {
             if (boundItem != null) {
                 actionListener.onTaskLongClicked(boundItem);
@@ -318,6 +328,9 @@ public class TranscriptionTaskViewHolder extends RecyclerView.ViewHolder {
 
     @NonNull
     static String formatTerminalStatusText(@NonNull Context context, @NonNull TaskCardUiState item) {
+        if (item.status == TaskStatus.MODEL_MISSING) {
+            return context.getResources().getString(R.string.model_not_loaded_title);
+        }
         if (item.status == TaskStatus.SUCCEEDED) {
             String displayName = ModelUtils.formatModelDisplayName(context, item.resolvedModelName);
             return context.getResources().getString(R.string.transcription_complete, displayName);
