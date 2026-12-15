@@ -1,10 +1,12 @@
 package il.co.bensavit.beep.ui.dialogs;
 
+import il.co.bensavit.beep.R;
 import il.co.bensavit.beep.data.AppExecutionState;
 import il.co.bensavit.beep.ui.dialogs.AudioRecordControlStateEvaluator.ControlState;
 import il.co.bensavit.beep.ui.dialogs.AudioRecordDialogFragment.AudioState;
 import org.junit.Test;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
@@ -332,5 +334,29 @@ public class AudioRecordControlStateEvaluatorTest {
         assertFalse(state.isPlayIconPause);
         assertFalse(state.isTranscribeEnabled);
         assertTrue(state.isTranscribingNoticeVisible);
+    }
+
+    @Test
+    public void evaluate_bareState_true_returnsSaveTaskStringResAndEnablesPositiveButton() {
+        ControlState state = AudioRecordControlStateEvaluator.evaluate(
+                AudioState.PAUSED, false, true, 5000, 10000, false, AppExecutionState.IDLE, true
+        );
+
+        assertTrue(state.isPlayEnabled);
+        assertTrue(state.isRecordEnabled);
+        assertTrue(state.isTranscribeEnabled);
+        assertEquals(R.string.button_save_task, state.positiveButtonTextRes);
+    }
+
+    @Test
+    public void evaluate_bareState_false_returnsTranscribeStringRes() {
+        ControlState state = AudioRecordControlStateEvaluator.evaluate(
+                AudioState.PAUSED, false, true, 5000, 10000, false, AppExecutionState.IDLE, false
+        );
+
+        assertTrue(state.isPlayEnabled);
+        assertTrue(state.isRecordEnabled);
+        assertTrue(state.isTranscribeEnabled);
+        assertEquals(R.string.button_transcribe, state.positiveButtonTextRes);
     }
 }

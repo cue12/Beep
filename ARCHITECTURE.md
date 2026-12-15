@@ -208,6 +208,7 @@ Handles persistence, dual-source model binary downloads, SHA-1 checksum verifica
   * **Cancellation & Storage Maintenance**: Supports thread-safe cancellation via `AtomicBoolean downloadCancelled` and `manager.remove(downloadId)`, as well as model file deletion (`deleteDownloadedModel`, `clearDownloadedModels`).
 * **[SettingsManager](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/data/SettingsManager.java)**:
   * Manages user preferences (chosen engine, active model name, Gemini model name, Gemini API key, preferred language, tutorial state). Uses `EncryptedSharedPreferences` (`BeepSecurePrefs`) with AES256 encryption for the Gemini API key, including legacy unencrypted preference migration.
+  * **SSOT for Global Bare State (`isBareState` / `isBareStateLiveData`)**: Authoritatively computes when the app lacks transcription capabilities (no Gemini key in online mode or no Whisper model loaded in offline mode). Exposes reactive `isBareStateLiveData` to keep UI components synchronized without duplicating evaluation logic.
 * **Utility Classes**:
   * **[InAppUpdateManager](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/utils/InAppUpdateManager.java)**: Integrates Google Play App Update API (`AppUpdateManager`) to support flexible in-app software updates, download state listeners, and restart prompts.
   * **[ModelUtils](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/utils/ModelUtils.java)**: Formats model display names and subtitles, computes SHA-1 checksums (`getFileSha1`), detects English-only models, and verifies language-model conflicts (`isLanguageConflicting`).
@@ -418,10 +419,11 @@ graph TD
 2. **Single Source of Truth (SSOT) & Unidirectional Data Flow (UDF)**:
    * Every piece of application state has a single, authoritative owner in the Data or Service layer. State changes flow downward from `Repository/Service` -> `ViewModel` -> `UI`, while user actions trigger events upward from `UI` -> `ViewModel` -> `Repository/Service`.
    * **Domain SSOT Authorities in Beep**:
-     * **Application Settings & User Preferences**: `SettingsManager` (backed by `SharedPreferences` / `EncryptedSharedPreferences`) is the SSOT. `MainViewModel` exposes these as reactive `LiveData` streams. The UI must observe these streams rather than storing mutable duplicate fields.
+     * **Application Settings & User Preferences**: `SettingsManager` (backed by `SharedPreferences` / `EncryptedSharedPreferences`) is the SSOT for configuration and `isBareState`. `MainViewModel` exposes these as reactive `LiveData` streams. The UI must observe these streams rather than storing mutable duplicate fields.
      * **Model Catalog & Downloaded Artifacts**: `ModelRepository` is the SSOT for available model metadata, OCI/Direct remote endpoints, SHA-1 checksum verification, and local file status.
      * **Active Tasks & Execution Engine State**: `WhisperService` and `TranscriptionTaskViewModel` act as the SSOT for transcription task progress and execution status.
      * **Transcription History & File Artifacts**: Storage Utilities / History Repositories serve as the SSOT for persisted audio recordings and generated transcription outputs.
+     * **Global Bare State & Playback UX**: When in `isBareState`, `AudioRecordDialogFragment` uses native `MediaPlayer` to support full audio recording and playback previews without requiring AI transcription engines. Saving a recording in Bare state creates a task card with status `TaskStatus.MODEL_MISSING` ("Save Task" action), enabling future transcription once an engine becomes available.
 3. **Singleton Pattern**:
    * Applied to `WhisperService` and `LocalWhisper` to guarantee single-instance control over heavy native C++ memory resources and prevent concurrent native access conflicts.
 4. **Repository Pattern**:

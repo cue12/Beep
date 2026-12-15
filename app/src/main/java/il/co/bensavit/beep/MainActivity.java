@@ -457,6 +457,7 @@ public class MainActivity extends AppCompatActivity {
         });
 
         settingsViewModel.currentModelName.observe(this, this::updateModelSubtitle);
+        settingsViewModel.isBareState.observe(this, isBare -> updateModelSubtitle());
 
         viewModel.taskUiItems.observe(this, items -> {
             List<TaskCardUiState> safeItems = items != null ? items : Collections.emptyList();
@@ -613,9 +614,6 @@ public class MainActivity extends AppCompatActivity {
                 if (FileUtils.isImageFile(file.getName()) || FileUtils.isTextFile(file.getName())) {
                     viewModel.startTranscriptionTask(file);
                 } else {
-                    if (isModelMissing()) {
-                        return;
-                    }
                     showAudioRecordDialog(file);
                 }
             }
@@ -698,14 +696,6 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void handleSharedUri(android.net.Uri uri) {
-        boolean isGemini = settingsViewModel.isGeminiSelectedValue();
-        if (!isGemini && !il.co.bensavit.beep.single.LocalWhisper.INSTANCE.isInitialized()) {
-            viewModel.handleSharedUri(uri, FileUtils.getFileName(this, uri), false);
-            return;
-        }
-        if (isModelMissing()) {
-            return;
-        }
         viewModel.handleSharedUri(uri, FileUtils.getFileName(this, uri));
     }
 
@@ -736,9 +726,6 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void showAudioRecordDialog(@Nullable File audioFile) {
-        if (isModelMissing()) {
-            return;
-        }
         if (getSupportFragmentManager().findFragmentByTag("AudioRecord") != null) {
             return;
         }

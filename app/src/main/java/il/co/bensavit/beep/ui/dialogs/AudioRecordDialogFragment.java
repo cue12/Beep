@@ -261,6 +261,7 @@ public class AudioRecordDialogFragment extends DialogFragment {
 
         viewModel.taskUiItems.observe(this, items -> syncPlaybackWithTranscriptionState());
         viewModel.appExecutionState.observe(this, state -> syncPlaybackWithTranscriptionState());
+        viewModel.isBareState.observe(this, isBare -> updateUiControlsState());
 
         int dialogTitleRes = isReadOnlyPlayback()
                 ? R.string.audio_player_dialog_title
@@ -375,12 +376,15 @@ public class AudioRecordDialogFragment extends DialogFragment {
             tempFileToCleanup = null;
         }
         releaseMediaPlayer();
-        viewModel.handleSharedUri(
-                Uri.fromFile(targetFile),
-                targetFile.getName(),
-                true,
-                tempFileToCleanup
-        );
+        if (viewModel != null) {
+            boolean isBareState = viewModel.isBareState();
+            viewModel.handleSharedUri(
+                    Uri.fromFile(targetFile),
+                    targetFile.getName(),
+                    !isBareState,
+                    tempFileToCleanup
+            );
+        }
         dismiss();
     }
 
@@ -423,6 +427,7 @@ public class AudioRecordDialogFragment extends DialogFragment {
 
         AppExecutionState executionState = viewModel != null ? viewModel.getExecutionState() : null;
         boolean fileBeingTranscribed = isFileBeingTranscribed(validAudioFile);
+        boolean isBareState = viewModel != null && viewModel.isBareState();
 
         AudioRecordControlStateEvaluator.ControlState controlState = AudioRecordControlStateEvaluator.evaluate(
                 currentState,
@@ -431,7 +436,8 @@ public class AudioRecordDialogFragment extends DialogFragment {
                 currentPosMs,
                 durationMs,
                 fileBeingTranscribed,
-                executionState
+                executionState,
+                isBareState
         );
 
         if (recordButton != null) {
@@ -471,6 +477,7 @@ public class AudioRecordDialogFragment extends DialogFragment {
         Button positiveButton = getPositiveButton();
         if (positiveButton != null) {
             positiveButton.setEnabled(controlState.isTranscribeEnabled);
+            positiveButton.setText(controlState.positiveButtonTextRes);
         }
 
         if (noticeTextView != null) {

@@ -57,7 +57,7 @@ public class App extends Application {
     StorageUtils.ensureDirectoriesExist(this);
 
     settingsManager = new SettingsManager(this);
-    modelRepository = new ModelRepository(this);
+    modelRepository = new ModelRepository(this, settingsManager);
     executorService = Executors.newFixedThreadPool(Math.max(2, Runtime.getRuntime().availableProcessors()));
     sharedHistoryStorage = new SharedHistoryStorage(this, executorService);
     sharedHistoryStorage.ensureSampleFileAsync();

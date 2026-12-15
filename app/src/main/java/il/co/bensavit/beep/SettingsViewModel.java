@@ -48,6 +48,7 @@ public class SettingsViewModel extends AndroidViewModel {
     public final LiveData<Boolean> isVibrationEnabledLiveData;
     public final LiveData<Boolean> isAutoCopyEnabledLiveData;
     public final LiveData<Integer> transcriptionTimeoutMinutes;
+    public final LiveData<Boolean> isBareState;
 
     private final MutableLiveData<List<String>> _geminiModels = new MutableLiveData<>(new ArrayList<>());
     public final LiveData<List<String>> geminiModels = _geminiModels;
@@ -69,6 +70,7 @@ public class SettingsViewModel extends AndroidViewModel {
         this.isVibrationEnabledLiveData = settingsManager.isVibrationEnabledLiveData;
         this.isAutoCopyEnabledLiveData = settingsManager.isAutoCopyEnabledLiveData;
         this.transcriptionTimeoutMinutes = settingsManager.transcriptionTimeoutMinutesLiveData;
+        this.isBareState = settingsManager.isBareStateLiveData;
 
         String apiKey = settingsManager.getGeminiApiKey();
         if (!apiKey.isEmpty()) {
@@ -78,6 +80,10 @@ public class SettingsViewModel extends AndroidViewModel {
 
     public boolean isGeminiSelectedValue() {
         return Boolean.TRUE.equals(isGeminiSelected.getValue());
+    }
+
+    public boolean isBareState() {
+        return settingsManager.isBareState();
     }
 
     public void setGeminiSelected(boolean selected) {

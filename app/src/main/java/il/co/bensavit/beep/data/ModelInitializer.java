@@ -53,5 +53,6 @@ public class ModelInitializer {
                 }
             }
         }
+        settingsManager.updateBareState();
     }
 }

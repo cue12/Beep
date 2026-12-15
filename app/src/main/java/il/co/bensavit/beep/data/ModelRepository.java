@@ -6,6 +6,8 @@ import android.content.Context;
 import android.database.Cursor;
 import android.net.Uri;
 
+import androidx.annotation.Nullable;
+
 import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
@@ -16,6 +18,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import il.co.bensavit.beep.app.App;
 import il.co.bensavit.beep.single.LocalWhisper;
 import il.co.bensavit.beep.utils.DownloadManagerHelper;
 import il.co.bensavit.beep.utils.DriveDownloadManagerHelper;
@@ -153,6 +156,8 @@ public class ModelRepository {
     }
 
     private final Application application;
+    @Nullable
+    private final SettingsManager settingsManager;
     private final ExecutorService executorService = Executors.newSingleThreadExecutor();
     private final AtomicBoolean downloadCancelled = new AtomicBoolean(false);
     private volatile long currentDownloadId = -1;
@@ -188,7 +193,12 @@ public class ModelRepository {
     }
 
     public ModelRepository(Application application) {
+        this(application, null);
+    }
+
+    public ModelRepository(Application application, @Nullable SettingsManager settingsManager) {
         this.application = application;
+        this.settingsManager = settingsManager;
     }
 
     public void onDriveUrlResolved(String modelName, String directUrl, String cookies) {
@@ -313,6 +323,7 @@ public class ModelRepository {
                         Logger.w(TAG, "Failed to delete corrupted/unreadable model file: " + modelFile.getAbsolutePath());
                     }
                 }
+                updateBareState();
                 if (callback != null) callback.onError(modelName, false, false);
             }
 
@@ -347,6 +358,7 @@ public class ModelRepository {
                 Logger.w(TAG, "Failed to delete corrupted model file: " + corruptedFile.getAbsolutePath());
             }
         }
+        updateBareState();
     }
 
     public void clearDownloadedModels() {
@@ -365,7 +377,16 @@ public class ModelRepository {
                     }
                 }
             }
+            updateBareState();
         });
+    }
+
+    private void updateBareState() {
+        if (settingsManager != null) {
+            settingsManager.updateBareState();
+        } else if (application instanceof App app) {
+            app.getSettingsManager().updateBareState();
+        }
     }
 
     private boolean waitForDownloadManager(long downloadId, String modelName, File dstFile, ModelLoadCallback callback) {

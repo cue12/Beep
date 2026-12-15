@@ -97,6 +97,7 @@ public class MainViewModel extends AndroidViewModel {
     // Exposed LiveData streams derived from delegates
     public final LiveData<AppExecutionState> appExecutionState;
     public final LiveData<Boolean> isProgressVisible;
+    public final LiveData<Boolean> isBareState;
     public final LiveData<Boolean> showLogWindow;
     public static class PendingSharedModelTaskEvent {
         public final String taskKey;
@@ -150,6 +151,7 @@ public class MainViewModel extends AndroidViewModel {
         this.executionStateTracker = new AppExecutionStateTracker(this.mainHandler);
         this.appExecutionState = this.executionStateTracker.appExecutionState;
         this.isProgressVisible = this.executionStateTracker.isProgressVisible;
+        this.isBareState = this.settingsManager.isBareStateLiveData;
 
         this.uiMessageManager = new UiMessageManager();
         this.userMessage = this.uiMessageManager.userMessage;
@@ -238,6 +240,10 @@ public class MainViewModel extends AndroidViewModel {
     // App Execution State Delegation
     public AppExecutionState getExecutionState() {
         return executionStateTracker.getExecutionState();
+    }
+
+    public boolean isBareState() {
+        return settingsManager.isBareState();
     }
 
     public void updateExecutionState(AppExecutionState newState) {
@@ -438,7 +444,8 @@ public class MainViewModel extends AndroidViewModel {
 
                     @Override
                     public void onPrepared(@NonNull File preparedFile, boolean shouldAutoTranscribe) {
-                        if (shouldAutoTranscribe) {
+                        boolean effectiveAutoTranscribe = shouldAutoTranscribe && !isBareState();
+                        if (effectiveAutoTranscribe) {
                             if (isCleared.get()) {
                                 executionStateTracker.finishSharedUriPreparation(MainViewModel.this::hasRunningTranscriptionTask);
                                 return;
@@ -454,6 +461,7 @@ public class MainViewModel extends AndroidViewModel {
                                 if (!isCleared.get()) {
                                     String taskKey = taskExecutionCoordinator.createPendingModelTask(preparedFile);
                                     if (taskKey != null) {
+                                        taskUiStateCoordinator.notifyNewlyAddedTask(taskKey);
                                         _pendingSharedModelTaskEvent.setValue(new PendingSharedModelTaskEvent(taskKey, preparedFile));
                                     }
                                 }

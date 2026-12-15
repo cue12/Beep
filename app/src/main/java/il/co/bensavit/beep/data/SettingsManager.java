@@ -11,6 +11,8 @@ import androidx.lifecycle.MutableLiveData;
 import androidx.security.crypto.EncryptedSharedPreferences;
 import androidx.security.crypto.MasterKey;
 
+import il.co.bensavit.beep.single.LocalWhisper;
+
 /**
  * Single Source of Truth (SSOT) for application preferences and secure key configuration.
  * All preference mutations and persistent user configurations (e.g., selected model,
@@ -75,6 +77,9 @@ public class SettingsManager {
     private final MutableLiveData<Integer> _transcriptionTimeoutMinutes;
     public final LiveData<Integer> transcriptionTimeoutMinutesLiveData;
 
+    private final MutableLiveData<Boolean> _isBareState;
+    public final LiveData<Boolean> isBareStateLiveData;
+
     public SettingsManager(Context context) {
         this.appContext = context.getApplicationContext();
         this.prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
@@ -106,14 +111,25 @@ public class SettingsManager {
 
         this._transcriptionTimeoutMinutes = new MutableLiveData<>(getTranscriptionTimeoutMinutes());
         this.transcriptionTimeoutMinutesLiveData = this._transcriptionTimeoutMinutes;
+
+        this._isBareState = new MutableLiveData<>(isBareState());
+        this.isBareStateLiveData = this._isBareState;
     }
 
     private <T> void publish(@NonNull MutableLiveData<T> liveData, T value) {
-        Looper mainLooper = Looper.getMainLooper();
-        if (mainLooper != null && Looper.myLooper() == mainLooper) {
-            liveData.setValue(value);
-        } else {
-            liveData.postValue(value);
+        try {
+            Looper mainLooper = Looper.getMainLooper();
+            if (mainLooper != null && Looper.myLooper() == mainLooper) {
+                liveData.setValue(value);
+            } else {
+                liveData.postValue(value);
+            }
+        } catch (Throwable e) {
+            try {
+                Log.w(TAG, "Failed to publish LiveData update", e);
+            } catch (Throwable ignored) {
+                // Android Log unmocked in JVM unit tests
+            }
         }
     }
 
@@ -135,19 +151,51 @@ public class SettingsManager {
                         .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
                         .build();
 
-                securePrefs = EncryptedSharedPreferences.create(
+                SharedPreferences encrypted = EncryptedSharedPreferences.create(
                         appContext,
                         SECURE_PREFS_NAME,
                         masterKey,
                         EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
                         EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
                 );
-            } catch (Exception e) {
-                Log.e(TAG, "Failed to initialize EncryptedSharedPreferences, falling back to standard prefs", e);
-                return prefs;
+                encrypted.edit().putString("__test_crypto__", "1").commit();
+                if (!"1".equals(encrypted.getString("__test_crypto__", null))) {
+                    throw new IllegalStateException("EncryptedSharedPreferences test read/write failed");
+                }
+                encrypted.edit().remove("__test_crypto__").commit();
+                securePrefs = encrypted;
+            } catch (Throwable e) {
+                try {
+                    Log.e(TAG, "Failed to initialize EncryptedSharedPreferences, falling back to standard prefs", e);
+                } catch (Throwable ignored) {}
+                securePrefs = prefs;
             }
         }
         return securePrefs;
+    }
+
+    public boolean isBareState() {
+        boolean isGemini = isGeminiSelected();
+        if (isGemini) {
+            String key = getGeminiApiKey();
+            return key == null || key.trim().isEmpty();
+        } else {
+            String modelName = getModelName();
+            if (modelName == null || modelName.trim().isEmpty()) {
+                return true;
+            }
+            if (LocalWhisper.INSTANCE.isInitialized()) {
+                return false;
+            }
+            if (appContext != null) {
+                return !ModelRepository.verifyModel(appContext, modelName);
+            }
+            return true;
+        }
+    }
+
+    public void updateBareState() {
+        publish(_isBareState, isBareState());
     }
 
     public boolean isGeminiSelected() {
@@ -157,6 +205,7 @@ public class SettingsManager {
     public void setGeminiSelected(boolean selected) {
         prefs.edit().putBoolean(KEY_IS_GEMINI, selected).apply();
         publish(_isGeminiSelected, selected);
+        updateBareState();
     }
 
     public String getModelName() {
@@ -166,6 +215,7 @@ public class SettingsManager {
     public void setModelName(String modelName) {
         prefs.edit().putString(KEY_MODEL_NAME, modelName).apply();
         publish(_modelName, modelName);
+        updateBareState();
     }
 
     public String getGeminiModelName() {
@@ -186,7 +236,7 @@ public class SettingsManager {
         }
 
         // Migration from legacy unencrypted SharedPreferences if exists
-        if (prefs.contains(KEY_GEMINI_API_KEY)) {
+        if (secure != prefs && prefs.contains(KEY_GEMINI_API_KEY)) {
             String legacyKey = prefs.getString(KEY_GEMINI_API_KEY, "");
             if (!legacyKey.isEmpty()) {
                 secure.edit().putString(KEY_GEMINI_API_KEY, legacyKey).apply();
@@ -199,11 +249,13 @@ public class SettingsManager {
     }
 
     public void setGeminiApiKey(String key) {
-        getSecurePrefs().edit().putString(KEY_GEMINI_API_KEY, key != null ? key : "").apply();
+        SharedPreferences secure = getSecurePrefs();
+        secure.edit().putString(KEY_GEMINI_API_KEY, key != null ? key : "").apply();
         // Remove from legacy unencrypted prefs if present
-        if (prefs.contains(KEY_GEMINI_API_KEY)) {
+        if (secure != prefs && prefs.contains(KEY_GEMINI_API_KEY)) {
             prefs.edit().remove(KEY_GEMINI_API_KEY).apply();
         }
+        updateBareState();
     }
 
     public boolean isTutorialShown() {

@@ -5,6 +5,7 @@
     <string name="button_load_model">טען מודל</string>
     <string name="button_clear">נקה</string>
     <string name="button_transcribe">תמלל</string>
+    <string name="button_save_task">שמור משימה</string>
     <string name="mode_offline">⚡ אופליין (Whisper)</string>
     <string name="mode_online">☁️ אונליין (Gemini)</string>
     <string name="model_none_loaded">לא נטען מודל</string>
