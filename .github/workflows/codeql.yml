@@ -44,7 +44,7 @@ jobs:
       - name: Build Android Application
         env:
           JAVA_TOOL_OPTIONS: "-Xmx4g"
-        run: ./gradlew assembleDebug --no-daemon
+        run: ./gradlew assembleDebug --no-daemon --no-build-cache
 
       - name: Perform CodeQL Analysis
         uses: github/codeql-action/analyze@v3
