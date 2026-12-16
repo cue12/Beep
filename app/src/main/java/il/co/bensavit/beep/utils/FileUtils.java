@@ -294,10 +294,6 @@ public class FileUtils {
         if (uri == null) {
             return null;
         }
-        String scheme = uri.getScheme();
-        if (!"file".equalsIgnoreCase(scheme)) {
-            return null;
-        }
         String path = uri.getPath();
         if (path != null && !path.isEmpty()) {
             File file = new File(path);

@@ -214,12 +214,26 @@ public class TaskRepositoryTest {
     }
 
     @Test
+    public void updateTaskProgress_ignoresNonRunningTasks() {
+        File file = new File("/storage/finished.wav");
+        repository.addTask(file, "key_completed", "work-1", "ggml-base.bin", 1000L);
+        repository.updateTaskResult("key_completed", TaskStatus.SUCCEEDED, "Done text", "ggml-base.bin", 2000L);
+
+        repository.updateTaskProgress("key_completed", "Processing 99%", "ggml-base.bin");
+
+        TaskEntry entry = repository.getTask("key_completed");
+        assertNotNull(entry);
+        assertNull("Progress message on completed task must remain null", entry.progressMsg);
+        assertEquals(TaskStatus.SUCCEEDED, entry.status);
+    }
+
+    @Test
     public void reconcileTerminalStateIfRunning_updatesOnlyWhenRunningAndPreventsDuplicateEmissions() {
         File file = new File("/storage/reconcile.wav");
         repository.addTask(file, "key_rec", "work-1", null, 1000L);
 
-        java.util.concurrent.atomic.AtomicInteger emissionCount = new java.util.concurrent.atomic.AtomicInteger(0);
-        androidx.lifecycle.Observer<java.util.List<TaskEntry>> observer = list -> emissionCount.incrementAndGet();
+        AtomicInteger emissionCount = new AtomicInteger(0);
+        Observer<List<TaskEntry>> observer = list -> emissionCount.incrementAndGet();
         repository.getTasksLiveData().observeForever(observer);
         try {
             emissionCount.set(0);

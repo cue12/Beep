@@ -71,7 +71,9 @@ public class TaskExecutionCoordinator implements TaskStateListener {
     private final Map<String, TaskProgress> progressBackingMap = new HashMap<>();
     private final Set<String> notifiedCompletions = new HashSet<>();
     private final Set<String> pendingEnqueueKeys = new HashSet<>();
+    private final Set<String> locallyInitiatedKeys = new HashSet<>();
     private boolean disposed = false;
+    private boolean initialReconciliationDone = false;
 
     private final MutableLiveData<Map<String, TaskProgress>> _taskProgressMap =
             new MutableLiveData<>(Collections.emptyMap());
@@ -137,6 +139,7 @@ public class TaskExecutionCoordinator implements TaskStateListener {
         String workId = workRequest.getId().toString();
 
         pendingEnqueueKeys.add(taskKey);
+        locallyInitiatedKeys.add(taskKey);
         try {
             notifiedCompletions.remove(taskKey);
             setTaskProgress(taskKey, TaskProgress.starting());
@@ -184,6 +187,7 @@ public class TaskExecutionCoordinator implements TaskStateListener {
         String workId = workRequest.getId().toString();
 
         pendingEnqueueKeys.add(taskKey);
+        locallyInitiatedKeys.add(taskKey);
         try {
             notifiedCompletions.remove(taskKey);
             setTaskProgress(taskKey, TaskProgress.starting());
@@ -220,6 +224,7 @@ public class TaskExecutionCoordinator implements TaskStateListener {
         String workId = workRequest.getId().toString();
 
         pendingEnqueueKeys.add(taskKey);
+        locallyInitiatedKeys.add(taskKey);
         try {
             notifiedCompletions.remove(taskKey);
             TaskRunner existingRunner = activeTaskRunners.get(taskKey);
@@ -249,6 +254,7 @@ public class TaskExecutionCoordinator implements TaskStateListener {
         removeTaskRunner(taskKey);
         clearTaskProgress(taskKey);
         notifiedCompletions.remove(taskKey);
+        locallyInitiatedKeys.remove(taskKey);
         taskRepository.removeTask(taskKey);
     }
 
@@ -264,20 +270,22 @@ public class TaskExecutionCoordinator implements TaskStateListener {
         activeTaskRunners.clear();
         taskRunnerFactory.clearAll();
         notifiedCompletions.clear();
+        locallyInitiatedKeys.clear();
         clearAllTaskProgress();
         taskRepository.clearAllTasks();
     }
 
     /**
-     * Ensures every persisted RUNNING task has an active WorkManager observer attached
-     * (surviving process death / configuration changes without ViewHolder involvement)
-     * and prunes stale transient progress entries for finished tasks.
+     * Reconciles task progress and completion callbacks directly from TaskRepository SSOT entries
+     * across process death / configuration changes without requiring WorkManager LiveData observers.
      */
     public synchronized void reconcileRunningTasks(@Nullable List<TaskEntry> tasks) {
         if (disposed) {
             return;
         }
         Set<String> runningKeys = new HashSet<>();
+        boolean progressChanged = false;
+        boolean isFirstPass = !initialReconciliationDone;
         if (tasks != null) {
             for (TaskEntry entry : tasks) {
                 if (entry == null) {
@@ -285,26 +293,52 @@ public class TaskExecutionCoordinator implements TaskStateListener {
                 }
                 if (entry.status == TaskStatus.RUNNING) {
                     runningKeys.add(entry.taskKey);
-                    if (!pendingEnqueueKeys.contains(entry.taskKey)
-                            && entry.workId != null
-                            && !entry.workId.isEmpty()) {
-                        TaskRunner taskRunner = getOrCreateTaskRunner(entry.taskKey);
-                        taskRunner.initTask(entry.taskKey, this);
-                        taskRunner.observeExistingWork(entry.workId);
+                    TaskProgress previous = progressBackingMap.get(entry.taskKey);
+                    TaskProgress next = TaskProgressParser.parse(previous, entry.progressMsg, entry.modelName);
+                    if (!Objects.equals(previous, next)) {
+                        progressBackingMap.put(entry.taskKey, next);
+                        progressChanged = true;
+                    }
+                } else if (entry.status == TaskStatus.SUCCEEDED) {
+                    if (progressBackingMap.remove(entry.taskKey) != null) {
+                        progressChanged = true;
+                    }
+                    if (notifiedCompletions.add(entry.taskKey)) {
+                        boolean shouldNotify = !isFirstPass || locallyInitiatedKeys.contains(entry.taskKey);
+                        if (shouldNotify && entry.resultText != null && !entry.resultText.isEmpty()) {
+                            completionCallback.onTaskSucceeded(entry.resultText);
+                        }
+                    }
+                } else if (entry.status == TaskStatus.FAILED) {
+                    if (progressBackingMap.remove(entry.taskKey) != null) {
+                        progressChanged = true;
+                    }
+                    if (notifiedCompletions.add(entry.taskKey)) {
+                        boolean shouldNotify = !isFirstPass || locallyInitiatedKeys.contains(entry.taskKey);
+                        if (shouldNotify && TranscriptionWorker.ERROR_OUT_OF_MEMORY.equals(entry.resultText)) {
+                            completionCallback.onTaskOutOfMemory();
+                        }
+                    }
+                } else {
+                    if (progressBackingMap.remove(entry.taskKey) != null) {
+                        progressChanged = true;
                     }
                 }
             }
         }
 
-        boolean progressRemoved = false;
         for (String key : new ArrayList<>(progressBackingMap.keySet())) {
             if (!runningKeys.contains(key)) {
                 progressBackingMap.remove(key);
-                progressRemoved = true;
+                progressChanged = true;
             }
         }
-        if (progressRemoved) {
+        if (progressChanged) {
             publishProgressSnapshot();
+        }
+        TranscriptionTaskViewModel.setActiveTaskCount(runningKeys.size());
+        if (tasks != null) {
+            initialReconciliationDone = true;
         }
     }
 
@@ -337,52 +371,13 @@ public class TaskExecutionCoordinator implements TaskStateListener {
         if (disposed) {
             return;
         }
-        clearTaskProgress(taskKey);
-
-        if (taskRepository.getTask(taskKey) == null) {
-            return;
-        }
-
-        TaskStatus terminalStatus = mapWorkStateToTaskStatus(finalState);
-        String fallbackResultText = null;
-        if (terminalStatus == TaskStatus.SUCCEEDED) {
-            fallbackResultText = outputResult;
-        } else if (terminalStatus == TaskStatus.FAILED) {
-            fallbackResultText = outputError != null ? outputError : "Unknown error";
-        }
-
-        // Only updates TaskRepository if TranscriptionWorker.finalizeWork did not already persist terminal state.
-        taskRepository.reconcileTerminalStateIfRunning(
-                taskKey,
-                terminalStatus,
-                fallbackResultText,
-                outputModelName,
-                fallbackElapsedMs
-        );
-
-        if (!notifiedCompletions.add(taskKey)) {
-            return;
-        }
-
-        TaskEntry entry = taskRepository.getTask(taskKey);
-        if (entry == null) {
-            return;
-        }
-        if (terminalStatus == TaskStatus.SUCCEEDED) {
-            String finalResult = entry.resultText != null ? entry.resultText : outputResult;
-            if (finalResult != null && !finalResult.isEmpty()) {
-                completionCallback.onTaskSucceeded(finalResult);
-            }
-        } else if (terminalStatus == TaskStatus.FAILED) {
-            String finalError = entry.resultText != null ? entry.resultText : outputError;
-            if (TranscriptionWorker.ERROR_OUT_OF_MEMORY.equals(finalError)) {
-                completionCallback.onTaskOutOfMemory();
-            }
-        }
+        reconcileRunningTasks(taskRepository.getTasksSnapshot());
     }
 
     public synchronized void dispose() {
         disposed = true;
+        initialReconciliationDone = false;
+        locallyInitiatedKeys.clear();
         for (TaskRunner runner : new ArrayList<>(activeTaskRunners.values())) {
             if (runner != null) {
                 runner.dispose();
@@ -442,16 +437,5 @@ public class TaskExecutionCoordinator implements TaskStateListener {
         } else {
             _taskProgressMap.postValue(snapshot);
         }
-    }
-
-    @NonNull
-    private static TaskStatus mapWorkStateToTaskStatus(@NonNull WorkInfo.State state) {
-        if (state == WorkInfo.State.SUCCEEDED) {
-            return TaskStatus.SUCCEEDED;
-        }
-        if (state == WorkInfo.State.CANCELLED) {
-            return TaskStatus.CANCELLED;
-        }
-        return TaskStatus.FAILED;
     }
 }

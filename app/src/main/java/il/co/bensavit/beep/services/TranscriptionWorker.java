@@ -185,8 +185,15 @@ public class TranscriptionWorker extends Worker {
                     if (message != null && message.startsWith("MODEL_SELECTED:")) {
                         actualModelSelected.set(message.substring("MODEL_SELECTED:".length()));
                     }
-                    Data.Builder progressBuilder = new Data.Builder().putString(KEY_PROGRESS, message);
                     String selectedModel = actualModelSelected.get();
+                    if (taskKey != null) {
+                        try {
+                            TaskRepository.getInstance(getApplicationContext()).updateTaskProgress(taskKey, message, selectedModel);
+                        } catch (Exception e) {
+                            Logger.w(TAG, "Failed to update task repository progress: " + e.getMessage());
+                        }
+                    }
+                    Data.Builder progressBuilder = new Data.Builder().putString(KEY_PROGRESS, message);
                     if (selectedModel != null && !selectedModel.isEmpty()) {
                         progressBuilder.putString(KEY_MODEL_NAME, selectedModel);
                     }

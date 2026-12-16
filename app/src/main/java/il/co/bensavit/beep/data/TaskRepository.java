@@ -134,6 +134,7 @@ public class TaskRepository {
                         boolean isTranscriptionExpanded = obj.optBoolean("isTranscriptionExpanded", true);
                         String modelName = obj.has("modelName") && !obj.isNull("modelName") ? obj.getString("modelName") : null;
                         String taskLogs = obj.has("taskLogs") && !obj.isNull("taskLogs") ? obj.getString("taskLogs") : null;
+                        String progressMsg = obj.has("progressMsg") && !obj.isNull("progressMsg") ? obj.getString("progressMsg") : null;
                         long timestamp = obj.optLong("timestamp", 0);
                         if (timestamp == 0 && taskKey.contains("_")) {
                             try {
@@ -146,7 +147,7 @@ public class TaskRepository {
                         if (timestamp == 0 && file.exists()) {
                             timestamp = file.lastModified();
                         }
-                        TaskEntry entry = new TaskEntry(file, taskKey, status, resultText, workId, elapsedTimeMs, isSummaryExpanded, isTranscriptionExpanded, modelName, timestamp, taskLogs);
+                        TaskEntry entry = new TaskEntry(file, taskKey, status, resultText, workId, elapsedTimeMs, isSummaryExpanded, isTranscriptionExpanded, modelName, timestamp, taskLogs, progressMsg);
                         taskEntries.add(entry);
                         lastPersistedTaskLogs.put(taskKey, taskLogs);
                     } catch (Exception itemException) {
@@ -186,6 +187,9 @@ public class TaskRepository {
                     }
                     if (entry.taskLogs != null) {
                         obj.put("taskLogs", entry.taskLogs);
+                    }
+                    if (entry.progressMsg != null) {
+                        obj.put("progressMsg", entry.progressMsg);
                     }
                     obj.put("isSummaryExpanded", entry.isSummaryExpanded);
                     obj.put("isTranscriptionExpanded", entry.isTranscriptionExpanded);
@@ -330,6 +334,7 @@ public class TaskRepository {
                 if (entry.taskKey.equals(taskKey)) {
                     entry.status = TaskStatus.RUNNING;
                     entry.resultText = null;
+                    entry.progressMsg = null;
                     entry.elapsedTimeMs = 0;
                     entry.workId = workId;
                     entry.modelName = (modelName != null && !modelName.isEmpty()) ? modelName : null;
@@ -356,6 +361,39 @@ public class TaskRepository {
                     lastPersistedTaskLogs.remove(taskKey);
                     snapshot = getTasksSnapshot();
                     saveTaskEntriesToDisk(snapshot);
+                    break;
+                }
+            }
+        }
+        if (snapshot != null) {
+            dispatchLiveDataSnapshot(snapshot);
+        }
+    }
+
+    public void updateTaskProgress(
+            @NonNull String taskKey,
+            @Nullable String progressMsg,
+            @Nullable String modelName
+    ) {
+        List<TaskEntry> snapshot = null;
+        synchronized (this) {
+            for (TaskEntry entry : taskEntries) {
+                if (entry.taskKey.equals(taskKey)) {
+                    if (entry.status != TaskStatus.RUNNING) {
+                        break;
+                    }
+                    boolean updated = false;
+                    if (!Objects.equals(entry.progressMsg, progressMsg)) {
+                        entry.progressMsg = progressMsg;
+                        updated = true;
+                    }
+                    if (modelName != null && !modelName.isEmpty() && !Objects.equals(entry.modelName, modelName)) {
+                        entry.modelName = modelName;
+                        updated = true;
+                    }
+                    if (updated) {
+                        snapshot = getTasksSnapshot();
+                    }
                     break;
                 }
             }
@@ -411,8 +449,14 @@ public class TaskRepository {
                         updated = true;
                     }
                     boolean isTerminal = (status == TaskStatus.SUCCEEDED || status == TaskStatus.FAILED || status == TaskStatus.CANCELLED);
-                    if (isTerminal && !Objects.equals(entry.taskLogs, lastPersistedTaskLogs.get(entry.taskKey))) {
-                        updated = true;
+                    if (isTerminal) {
+                        if (entry.progressMsg != null) {
+                            entry.progressMsg = null;
+                            updated = true;
+                        }
+                        if (!Objects.equals(entry.taskLogs, lastPersistedTaskLogs.get(entry.taskKey))) {
+                            updated = true;
+                        }
                     }
                     break;
                 }

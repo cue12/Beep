@@ -1,15 +1,20 @@
 package il.co.bensavit.beep.audio;
 
+import android.app.Application;
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.net.Uri;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import org.robolectric.RuntimeEnvironment;
 
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
 
 import java.io.File;
 import java.io.IOException;
@@ -36,6 +41,8 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
+@RunWith(RobolectricTestRunner.class)
+@Config(application = Application.class)
 public class SharedMediaImporterTest {
 
     @Rule
@@ -172,18 +179,17 @@ public class SharedMediaImporterTest {
         assertTrue(SharedMediaImporter.isWavFile(new File("sample.WAV")));
         assertFalse(SharedMediaImporter.isWavFile(new File("sample.m4a")));
 
-        assertEquals(
-                new File(dir, "123_voice.wav"),
-                SharedMediaImporter.createWavTargetFile(dir, new File("123_voice.m4a"))
-        );
-        assertEquals(
-                new File(dir, "no_ext.wav"),
-                SharedMediaImporter.createWavTargetFile(dir, new File("no_ext"))
-        );
+        File target1 = SharedMediaImporter.createWavTargetFile(dir, new File("123_voice.m4a"));
+        assertTrue(target1.getName().endsWith("_123_voice.wav"));
+        assertEquals(dir, target1.getParentFile());
+
+        File target2 = SharedMediaImporter.createWavTargetFile(dir, new File("no_ext"));
+        assertTrue(target2.getName().endsWith("_no_ext.wav"));
+        assertEquals(dir, target2.getParentFile());
     }
 
     private Context createTestContext(File filesDir) {
-        return new ContextWrapper(null) {
+        return new ContextWrapper(RuntimeEnvironment.getApplication()) {
             @Override
             public Context getApplicationContext() {
                 return this;
@@ -496,7 +502,7 @@ public class SharedMediaImporterTest {
         AtomicReference<File> preparedFileRef = new AtomicReference<>();
         AtomicBoolean preparedCalled = new AtomicBoolean(false);
 
-        importer.importUri(new android.net.TestUri(existingHistoryWav), "existing_history.wav", true, null, new SharedMediaImporter.ImportCallback() {
+        importer.importUri(Uri.fromFile(existingHistoryWav), "existing_history.wav", true, null, new SharedMediaImporter.ImportCallback() {
             @Override
             public void onImportStarting() {}
 
@@ -546,8 +552,8 @@ public class SharedMediaImporterTest {
         assertFalse(FileUtils.isFileInDirectory(null, sharedDir));
         assertFalse(FileUtils.isFileInDirectory(new File(sharedDir, "non_existent.wav"), sharedDir));
 
-        assertEquals(childFile.getCanonicalFile(), Objects.requireNonNull(FileUtils.resolveFileFromUriIfInDirectory(new android.net.TestUri(childFile), sharedDir)).getCanonicalFile());
-        assertNull(FileUtils.resolveFileFromUriIfInDirectory(new android.net.TestUri(externalFile), sharedDir));
+        assertEquals(childFile.getCanonicalFile(), Objects.requireNonNull(FileUtils.resolveFileFromUriIfInDirectory(Uri.fromFile(childFile), sharedDir)).getCanonicalFile());
+        assertNull(FileUtils.resolveFileFromUriIfInDirectory(Uri.fromFile(externalFile), sharedDir));
         assertNull(FileUtils.resolveFileFromUriIfInDirectory(Uri.parse("content://media/external/audio/media/100"), sharedDir));
         assertNull(FileUtils.resolveFileFromUriIfInDirectory(null, sharedDir));
     }
@@ -583,7 +589,7 @@ public class SharedMediaImporterTest {
         };
 
         AtomicBoolean preparedCalled = new AtomicBoolean(false);
-        importer.importUri(new android.net.TestUri(existingM4a), "existing_history.m4a", true, null, new SharedMediaImporter.ImportCallback() {
+        importer.importUri(Uri.fromFile(existingM4a), "existing_history.m4a", true, null, new SharedMediaImporter.ImportCallback() {
             @Override public void onImportStarting() {}
             @Override public void onImportRollback() {}
             @Override public void onStageChanged(@NonNull SharedMediaImporter.ImportStage stage) {}
@@ -607,7 +613,7 @@ public class SharedMediaImporterTest {
     public void isFileInDirectory_directoryTarget_returnsFalse() throws Exception {
         File sharedDir = tempFolder.newFolder("shared_dir_test");
         assertFalse(FileUtils.isFileInDirectory(sharedDir, sharedDir));
-        assertNull(FileUtils.resolveFileFromUriIfInDirectory(new android.net.TestUri(sharedDir), sharedDir));
+        assertNull(FileUtils.resolveFileFromUriIfInDirectory(Uri.fromFile(sharedDir), sharedDir));
     }
 
     @Test
@@ -620,7 +626,7 @@ public class SharedMediaImporterTest {
         assertNotNull(resolved);
         assertEquals(sampleFile.getCanonicalFile(), resolved.getCanonicalFile());
 
-        Uri encodedUri = Uri.parse("file://" + sampleFile.getAbsolutePath().replace(" ", "%20"));
+        Uri encodedUri = Uri.parse(sampleFile.toURI().toString());
         File resolvedEncoded = FileUtils.getFileFromUri(encodedUri);
         assertNotNull(resolvedEncoded);
         assertEquals(sampleFile.getCanonicalFile(), resolvedEncoded.getCanonicalFile());

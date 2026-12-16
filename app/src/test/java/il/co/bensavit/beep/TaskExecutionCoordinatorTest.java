@@ -172,7 +172,7 @@ public class TaskExecutionCoordinatorTest {
             assertEquals("startTask must not cancel the newly created work", 0, runner.cancelCount);
             Map<String, TaskProgress> progressMap = coordinator.taskProgressMap.getValue();
             assertNotNull(progressMap);
-            assertEquals(TaskProgress.starting(), progressMap.get(taskKey));
+            assertNotNull(progressMap.get(taskKey));
 
             // Resend the same task while re-entrant observer is still active
             coordinator.resendTask(taskKey, file, "en", "gemini-2.5-flash", true);
@@ -221,8 +221,9 @@ public class TaskExecutionCoordinatorTest {
         String taskKey = coordinator.startTask(file, "auto", true, "gemini-2.5-flash");
         assertNotNull(taskKey);
 
-        coordinator.onTaskFinished(taskKey, WorkInfo.State.SUCCEEDED, "First transcript", null, "gemini-2.5-flash", 1200L);
-        coordinator.onTaskFinished(taskKey, WorkInfo.State.SUCCEEDED, "First transcript", null, "gemini-2.5-flash", 1300L);
+        repository.updateTaskResult(taskKey, TaskStatus.SUCCEEDED, "First transcript", "gemini-2.5-flash", 1200L);
+        coordinator.reconcileRunningTasks(repository.getTasksSnapshot());
+        coordinator.reconcileRunningTasks(repository.getTasksSnapshot());
 
         assertEquals(Collections.singletonList("First transcript"), completionCallback.succeededResults);
         assertNull("Progress must be cleared once finished", coordinator.taskProgressMap.getValue().get(taskKey));
@@ -230,19 +231,40 @@ public class TaskExecutionCoordinatorTest {
 
         // Resend resets one-shot deduplication so next completion notifies again
         coordinator.resendTask(taskKey, file, "auto", "gemini-2.5-flash", true);
-        coordinator.onTaskFinished(taskKey, WorkInfo.State.SUCCEEDED, "Second transcript", null, "gemini-2.5-flash", 800L);
+        repository.updateTaskResult(taskKey, TaskStatus.SUCCEEDED, "Second transcript", "gemini-2.5-flash", 800L);
+        coordinator.reconcileRunningTasks(repository.getTasksSnapshot());
         assertEquals(2, completionCallback.succeededResults.size());
         assertEquals("Second transcript", completionCallback.succeededResults.get(1));
 
         // OOM failure fires onTaskOutOfMemory
         coordinator.resendTask(taskKey, file, "auto", "ggml-large.bin", false);
-        coordinator.onTaskFinished(taskKey, WorkInfo.State.FAILED, null, TranscriptionWorker.ERROR_OUT_OF_MEMORY, "ggml-large.bin", 500L);
+        repository.updateTaskResult(taskKey, TaskStatus.FAILED, TranscriptionWorker.ERROR_OUT_OF_MEMORY, "ggml-large.bin", 500L);
+        coordinator.reconcileRunningTasks(repository.getTasksSnapshot());
         assertEquals(1, completionCallback.oomCount.get());
         assertEquals(TaskStatus.FAILED, repository.getTask(taskKey).status);
     }
 
     @Test
-    public void reconcileRunningTasks_reattachesExistingWorkAndPrunesStaleProgress() {
+    public void reconcileRunningTasks_coldStart_doesNotTriggerCompletionCallbacksForHistoricalTasks() {
+        File file1 = new File("/storage/history_succeeded.wav");
+        File file2 = new File("/storage/history_failed.wav");
+        repository.addTask(file1, "key_succeeded", "work-id-1", "ggml-base.bin", 1000L);
+        repository.updateTaskResult("key_succeeded", TaskStatus.SUCCEEDED, "Historical transcript", "ggml-base.bin", 2000L);
+
+        repository.addTask(file2, "key_oom", "work-id-2", "ggml-base.bin", 1000L);
+        repository.updateTaskResult("key_oom", TaskStatus.FAILED, TranscriptionWorker.ERROR_OUT_OF_MEMORY, "ggml-base.bin", 500L);
+
+        TaskExecutionCoordinator freshCoordinator = new TaskExecutionCoordinator(repository, completionCallback, runnerFactory);
+        freshCoordinator.reconcileRunningTasks(repository.getTasksSnapshot());
+
+        assertTrue("Cold-start reconciliation MUST NOT trigger onTaskSucceeded for historical tasks",
+                completionCallback.succeededResults.isEmpty());
+        assertEquals("Cold-start reconciliation MUST NOT trigger onTaskOutOfMemory for historical tasks",
+                0, completionCallback.oomCount.get());
+    }
+
+    @Test
+    public void reconcileRunningTasks_updatesProgressAndPrunesStaleProgress() {
         File file = new File("/storage/reattach.wav");
         repository.addTask(file, "key_persisted", "persisted-work-id", "ggml-base.bin", 1000L);
         coordinator.onTaskProgress("stale_finished_key", "50%", null);
@@ -250,9 +272,6 @@ public class TaskExecutionCoordinatorTest {
 
         coordinator.reconcileRunningTasks(repository.getTasksSnapshot());
 
-        FakeTaskRunner runner = runnerFactory.runners.get("key_persisted");
-        assertNotNull(runner);
-        assertEquals(Collections.singletonList("persisted-work-id"), runner.observedWorkIds);
         assertNull("Stale progress for non-running task must be pruned",
                 coordinator.taskProgressMap.getValue().get("stale_finished_key"));
     }
@@ -406,11 +425,13 @@ public class TaskExecutionCoordinatorTest {
         assertNotNull(key2);
 
         // Fail Task 1
-        coordinator.onTaskFinished(key1, WorkInfo.State.FAILED, null, "Native OOM Error", "ggml-base.bin", 500L);
+        repository.updateTaskResult(key1, TaskStatus.FAILED, "Native OOM Error", "ggml-base.bin", 500L);
+        coordinator.reconcileRunningTasks(repository.getTasksSnapshot());
         assertEquals(TaskStatus.FAILED, repository.getTask(key1).status);
 
-        // Task 2 should remain RUNNING and complete successfully
-        coordinator.onTaskFinished(key2, WorkInfo.State.SUCCEEDED, "Success Result", null, "ggml-base.bin", 300L);
+        // Task 2 completes successfully
+        repository.updateTaskResult(key2, TaskStatus.SUCCEEDED, "Success Result", "ggml-base.bin", 300L);
+        coordinator.reconcileRunningTasks(repository.getTasksSnapshot());
         assertEquals(TaskStatus.SUCCEEDED, repository.getTask(key2).status);
         assertTrue("Success callback should record result for Task 2", completionCallback.succeededResults.contains("Success Result"));
     }

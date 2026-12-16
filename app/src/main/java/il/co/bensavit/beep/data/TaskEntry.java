@@ -29,28 +29,33 @@ public class TaskEntry {
     public String modelName;
     public long timestamp;
     public String taskLogs;
+    public String progressMsg;
 
     public TaskEntry(File file, String taskKey) {
-        this(file, taskKey, TaskStatus.RUNNING, null, null, 0, true, true, null, System.currentTimeMillis(), null);
+        this(file, taskKey, TaskStatus.RUNNING, null, null, 0, true, true, null, System.currentTimeMillis(), null, null);
     }
 
     public TaskEntry(File file, String taskKey, TaskStatus status, String resultText, String workId, long elapsedTimeMs) {
-        this(file, taskKey, status, resultText, workId, elapsedTimeMs, true, true, null, System.currentTimeMillis(), null);
+        this(file, taskKey, status, resultText, workId, elapsedTimeMs, true, true, null, System.currentTimeMillis(), null, null);
     }
 
     public TaskEntry(File file, String taskKey, TaskStatus status, String resultText, String workId, long elapsedTimeMs, boolean isSummaryExpanded, boolean isTranscriptionExpanded) {
-        this(file, taskKey, status, resultText, workId, elapsedTimeMs, isSummaryExpanded, isTranscriptionExpanded, null, System.currentTimeMillis(), null);
+        this(file, taskKey, status, resultText, workId, elapsedTimeMs, isSummaryExpanded, isTranscriptionExpanded, null, System.currentTimeMillis(), null, null);
     }
 
     public TaskEntry(File file, String taskKey, TaskStatus status, String resultText, String workId, long elapsedTimeMs, boolean isSummaryExpanded, boolean isTranscriptionExpanded, String modelName) {
-        this(file, taskKey, status, resultText, workId, elapsedTimeMs, isSummaryExpanded, isTranscriptionExpanded, modelName, System.currentTimeMillis(), null);
+        this(file, taskKey, status, resultText, workId, elapsedTimeMs, isSummaryExpanded, isTranscriptionExpanded, modelName, System.currentTimeMillis(), null, null);
     }
 
     public TaskEntry(File file, String taskKey, TaskStatus status, String resultText, String workId, long elapsedTimeMs, boolean isSummaryExpanded, boolean isTranscriptionExpanded, String modelName, long timestamp) {
-        this(file, taskKey, status, resultText, workId, elapsedTimeMs, isSummaryExpanded, isTranscriptionExpanded, modelName, timestamp, null);
+        this(file, taskKey, status, resultText, workId, elapsedTimeMs, isSummaryExpanded, isTranscriptionExpanded, modelName, timestamp, null, null);
     }
 
     public TaskEntry(File file, String taskKey, TaskStatus status, String resultText, String workId, long elapsedTimeMs, boolean isSummaryExpanded, boolean isTranscriptionExpanded, String modelName, long timestamp, String taskLogs) {
+        this(file, taskKey, status, resultText, workId, elapsedTimeMs, isSummaryExpanded, isTranscriptionExpanded, modelName, timestamp, taskLogs, null);
+    }
+
+    public TaskEntry(File file, String taskKey, TaskStatus status, String resultText, String workId, long elapsedTimeMs, boolean isSummaryExpanded, boolean isTranscriptionExpanded, String modelName, long timestamp, String taskLogs, String progressMsg) {
         this.file = file;
         this.taskKey = taskKey;
         this.status = status != null ? status : TaskStatus.RUNNING;
@@ -62,10 +67,11 @@ public class TaskEntry {
         this.modelName = modelName;
         this.timestamp = timestamp > 0 ? timestamp : System.currentTimeMillis();
         this.taskLogs = taskLogs;
+        this.progressMsg = progressMsg;
     }
 
     public TaskEntry(TaskEntry other) {
-        this(other.file, other.taskKey, other.status, other.resultText, other.workId, other.elapsedTimeMs, other.isSummaryExpanded, other.isTranscriptionExpanded, other.modelName, other.timestamp, other.taskLogs);
+        this(other.file, other.taskKey, other.status, other.resultText, other.workId, other.elapsedTimeMs, other.isSummaryExpanded, other.isTranscriptionExpanded, other.modelName, other.timestamp, other.taskLogs, other.progressMsg);
     }
 
     @Override
@@ -83,11 +89,12 @@ public class TaskEntry {
                 && java.util.Objects.equals(resultText, entry.resultText)
                 && java.util.Objects.equals(workId, entry.workId)
                 && java.util.Objects.equals(modelName, entry.modelName)
-                && java.util.Objects.equals(taskLogs, entry.taskLogs);
+                && java.util.Objects.equals(taskLogs, entry.taskLogs)
+                && java.util.Objects.equals(progressMsg, entry.progressMsg);
     }
 
     @Override
     public int hashCode() {
-        return java.util.Objects.hash(file, taskKey, status, resultText, workId, elapsedTimeMs, isSummaryExpanded, isTranscriptionExpanded, modelName, timestamp, taskLogs);
+        return java.util.Objects.hash(file, taskKey, status, resultText, workId, elapsedTimeMs, isSummaryExpanded, isTranscriptionExpanded, modelName, timestamp, taskLogs, progressMsg);
     }
 }
