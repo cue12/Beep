@@ -2,6 +2,7 @@ package il.co.bensavit.beep.ui.dialogs;
 
 import android.app.Dialog;
 import android.content.ActivityNotFoundException;
+import android.content.DialogInterface;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
@@ -34,7 +35,20 @@ import il.co.bensavit.beep.utils.Logger;
  */
 public class GeminiConfigDialogFragment extends DialogFragment {
 
+    private static final String ARG_SETUP_RESULT_REQUEST_KEY = "setup_result_request_key";
+    public static final String RESULT_SETUP_CONFIGURED = "setup_configured";
+
     private SettingsViewModel viewModel;
+    private boolean setupResultReported;
+
+    @NonNull
+    public static GeminiConfigDialogFragment newInstance(@NonNull String resultRequestKey) {
+        GeminiConfigDialogFragment fragment = new GeminiConfigDialogFragment();
+        Bundle arguments = new Bundle();
+        arguments.putString(ARG_SETUP_RESULT_REQUEST_KEY, resultRequestKey);
+        fragment.setArguments(arguments);
+        return fragment;
+    }
 
     @NonNull
     @Override
@@ -109,16 +123,39 @@ public class GeminiConfigDialogFragment extends DialogFragment {
                 .setTitle(R.string.dialog_gemini_config_title)
                 .setView(view)
                 .setPositiveButton(R.string.dialog_gemini_config_save, (dialog, which) -> {
+                    boolean configured = false;
                     if (input != null) {
                         String newKey = input.getText().toString().trim();
                         viewModel.setGeminiApiKey(newKey);
                         if (!newKey.isEmpty()) {
                             viewModel.setGeminiSelected(true);
+                            configured = true;
                         }
                     }
+                    reportSetupResult(configured);
                 })
                 .setNegativeButton(R.string.button_cancel, null)
                 .create();
+    }
+
+    @Override
+    public void onDismiss(@NonNull DialogInterface dialog) {
+        reportSetupResult(false);
+        super.onDismiss(dialog);
+    }
+
+    private void reportSetupResult(boolean configured) {
+        if (setupResultReported || getArguments() == null) {
+            return;
+        }
+        String requestKey = getArguments().getString(ARG_SETUP_RESULT_REQUEST_KEY);
+        if (requestKey == null || requestKey.isEmpty()) {
+            return;
+        }
+        setupResultReported = true;
+        Bundle result = new Bundle();
+        result.putBoolean(RESULT_SETUP_CONFIGURED, configured);
+        getParentFragmentManager().setFragmentResult(requestKey, result);
     }
 
     private void openUrl(String url) {

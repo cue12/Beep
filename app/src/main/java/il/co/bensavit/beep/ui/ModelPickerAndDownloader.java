@@ -3,6 +3,7 @@ package il.co.bensavit.beep.ui;
 import android.view.View;
 
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.fragment.app.FragmentManager;
 
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
@@ -10,6 +11,7 @@ import java.io.File;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.UUID;
 
 import il.co.bensavit.beep.MainViewModel;
 import il.co.bensavit.beep.R;
@@ -45,6 +47,10 @@ public final class ModelPickerAndDownloader {
         void onLoadingFinished();
 
         void onError(String message);
+
+        default void onSetupCancelled() {}
+
+        default void onGeminiConfigured() {}
     }
 
     public static void show(
@@ -65,8 +71,9 @@ public final class ModelPickerAndDownloader {
                     String selection = adapter.getItem(which);
                     handleModelSelection(activity, viewModel, settingsViewModel, selection, listener);
                 })
-                .setNeutralButton(R.string.action_configure_gemini, (dialog, which) -> showGeminiConfig(activity))
-                .setNegativeButton(R.string.button_cancel, null)
+                .setNeutralButton(R.string.action_configure_gemini, (dialog, which) -> showGeminiConfig(activity, listener))
+                .setNegativeButton(R.string.button_cancel, (dialog, which) -> notifySetupCancelled(listener))
+                .setOnCancelListener(dialog -> notifySetupCancelled(listener))
                 .show();
     }
 
@@ -112,7 +119,28 @@ public final class ModelPickerAndDownloader {
         return ModelRepository.verifyModel(activity, modelName);
     }
 
-    private static void showGeminiConfig(AppCompatActivity activity) {
-        new GeminiConfigDialogFragment().show(activity.getSupportFragmentManager(), "GeminiConfig");
+    private static void showGeminiConfig(AppCompatActivity activity, OnModelLoadingListener listener) {
+        FragmentManager fragmentManager = activity.getSupportFragmentManager();
+        if (listener == null) {
+            new GeminiConfigDialogFragment().show(fragmentManager, "GeminiConfig");
+            return;
+        }
+
+        String requestKey = "model_picker_gemini_config_" + UUID.randomUUID();
+        fragmentManager.setFragmentResultListener(requestKey, activity, (key, result) -> {
+            fragmentManager.clearFragmentResultListener(requestKey);
+            if (result.getBoolean(GeminiConfigDialogFragment.RESULT_SETUP_CONFIGURED)) {
+                listener.onGeminiConfigured();
+            } else {
+                listener.onSetupCancelled();
+            }
+        });
+        GeminiConfigDialogFragment.newInstance(requestKey).show(fragmentManager, "GeminiConfig");
+    }
+
+    private static void notifySetupCancelled(OnModelLoadingListener listener) {
+        if (listener != null) {
+            listener.onSetupCancelled();
+        }
     }
 }

@@ -44,7 +44,6 @@ public class SettingsViewModel extends AndroidViewModel {
     public final LiveData<String> currentModelName;
     public final LiveData<String> geminiModelName;
     public final LiveData<String> language;
-    public final LiveData<String> uiLanguage;
     public final LiveData<Boolean> isSortTasksNewestFirst;
     public final LiveData<Boolean> isGeminiSummaryEnabled;
     public final LiveData<Boolean> isVibrationEnabledLiveData;
@@ -67,7 +66,6 @@ public class SettingsViewModel extends AndroidViewModel {
         this.currentModelName = settingsManager.modelNameLiveData;
         this.geminiModelName = settingsManager.geminiModelNameLiveData;
         this.language = settingsManager.languageLiveData;
-        this.uiLanguage = settingsManager.uiLanguageLiveData;
         this.isSortTasksNewestFirst = settingsManager.isSortTasksNewestFirstLiveData;
         this.isGeminiSummaryEnabled = settingsManager.isGeminiSummaryEnabledLiveData;
         this.isVibrationEnabledLiveData = settingsManager.isVibrationEnabledLiveData;

@@ -3,6 +3,11 @@ package il.co.bensavit.beep.utils;
 import android.app.Application;
 import android.content.Context;
 
+import androidx.appcompat.app.AppCompatDelegate;
+import androidx.core.os.LocaleListCompat;
+
+import org.junit.After;
+import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
@@ -15,8 +20,18 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(application = Application.class)
+@Config(application = Application.class, sdk = 32)
 public class AppLocaleManagerTest {
+
+    @Before
+    public void clearApplicationLocales() {
+        AppCompatDelegate.setApplicationLocales(LocaleListCompat.getEmptyLocaleList());
+    }
+
+    @After
+    public void resetApplicationLocales() {
+        AppCompatDelegate.setApplicationLocales(LocaleListCompat.getEmptyLocaleList());
+    }
 
     @Test
     public void getSupportedLocales_returnsAllOptions() {
@@ -46,15 +61,14 @@ public class AppLocaleManagerTest {
     }
 
     @Test
-    public void settingsManager_appliesLocaleOnInitialization() {
+    public void settingsManager_readsLocaleChangedOutsideApp() {
         Context context = RuntimeEnvironment.getApplication();
+        AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags("he-IL"));
+
         SettingsManager settingsManager = new SettingsManager(context);
-        settingsManager.setUiLanguage("es");
 
-        // Simulate app restart / new SettingsManager instance
-        SettingsManager newSettingsManager = new SettingsManager(context);
-
-        assertEquals("es", newSettingsManager.getUiLanguage());
+        assertEquals("he", settingsManager.getUiLanguage());
+        assertEquals("he-IL", AppCompatDelegate.getApplicationLocales().get(0).toLanguageTag());
     }
 }
 
