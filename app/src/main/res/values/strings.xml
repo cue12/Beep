@@ -17,6 +17,7 @@
     <string name="action_choose_gemini_model">Choose Gemini Model</string>
     <string name="dialog_choose_gemini_model_title">Choose Gemini Model</string>
     <string name="dialog_choose_gemini_model_current">Current model: %1$s</string>
+    <string name="dialog_choose_gemini_model_unavailable">Current model: %1$s (unavailable; choose an available model)</string>
     <string name="action_gemini_help">Get Gemini API Key (Tutorial)</string>
     <string name="dialog_gemini_config_title">Gemini API Key</string>
     <string name="dialog_gemini_config_hint">Enter your API Key</string>
@@ -95,7 +96,7 @@
     <string name="please_wait_model_loading">Please wait while the model is loading...</string>
     <string name="copying_shared_file">Copying shared file...</string>
     <string name="converting_shared_file">Converting audio format...</string>
-    <string name="transcription_starting">Starting transcription...</string>
+    <string name="transcription_starting">Preparing transcription...</string>
     <string name="transcribing_progress">Transcribing...</string>
     <string name="transcription_cancelled">Transcription cancelled.</string>
     <string name="error_conversion_failed">Error: Failed to convert audio to WAV. Format might not be supported.</string>
@@ -203,6 +204,7 @@
     <string name="dialog_clear_active_title">Cancel Tasks &amp; Clear Resources?</string>
     <string name="dialog_clear_active_message">One or more transcriptions are currently in progress. Clearing will stop all tasks and unload models from memory. Proceed?</string>
     <string name="cannot_clear_running_tasks">Cannot clear while tasks are running.</string>
+    <string name="cannot_resend_running_task">Cannot resend a task that is currently in progress.</string>
     <string name="check_for_updates">Check for Updates</string>
     <string name="update_checking">Checking for updates...</string>
     <string name="update_latest">You are using the latest version of Beep!</string>

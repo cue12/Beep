@@ -20,6 +20,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.List;
 import java.util.concurrent.CancellationException;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicReference;
 
 import il.co.bensavit.beep.R;
 import il.co.bensavit.beep.app.App;
@@ -52,25 +54,44 @@ public class TranscribeWithGeminiUseCase {
 
   private static class ActiveTrackingCallback implements TranscriptionCallback {
     private final TranscriptionCallback delegate;
-    private final String requestId;
+    private final GeminiRequestManager.RequestHandle requestHandle;
+    private final String cancellationMessage;
     private boolean completed = false;
 
-    public ActiveTrackingCallback(TranscriptionCallback delegate, String requestId) {
+    public ActiveTrackingCallback(
+        TranscriptionCallback delegate,
+        GeminiRequestManager.RequestHandle requestHandle,
+        String cancellationMessage
+    ) {
       this.delegate = delegate;
-      this.requestId = requestId;
+      this.requestHandle = requestHandle;
+      this.cancellationMessage = cancellationMessage;
     }
 
     @Override
     public void onProgress(String message) {
-      if (delegate != null) delegate.onProgress(message);
+      synchronized (this) {
+        if (completed || requestHandle.isCancelled()) {
+          return;
+        }
+      }
+      if (delegate != null) {
+        delegate.onProgress(message);
+      }
     }
 
     @Override
     public synchronized void onSuccess(String result) {
       if (!completed) {
         completed = true;
-        GeminiRequestManager.INSTANCE.finishRequest(requestId);
-        if (delegate != null) delegate.onSuccess(result);
+        boolean cancelled = GeminiRequestManager.INSTANCE.finishRequest(requestHandle);
+        if (delegate != null) {
+          if (cancelled) {
+            delegate.onError(cancellationMessage);
+          } else {
+            delegate.onSuccess(result);
+          }
+        }
       }
     }
 
@@ -78,9 +99,15 @@ public class TranscribeWithGeminiUseCase {
     public synchronized void onError(String error) {
       if (!completed) {
         completed = true;
-        GeminiRequestManager.INSTANCE.finishRequest(requestId);
-        if (delegate != null) delegate.onError(error);
+        boolean cancelled = GeminiRequestManager.INSTANCE.finishRequest(requestHandle);
+        if (delegate != null) {
+          delegate.onError(cancelled ? cancellationMessage : error);
+        }
       }
+    }
+
+    private synchronized boolean isCompleted() {
+      return completed;
     }
   }
 
@@ -94,8 +121,20 @@ public class TranscribeWithGeminiUseCase {
     private final TranscriptionCallback callback;
     private final Context context;
     private final String requestId;
+    private final GeminiRequestManager.RequestHandle requestHandle;
 
-    public ModelAvailabilityCallback(File sampleFile, byte[] existingBytes, List<String> priorityList, int index, String modelId, String apiKey, TranscriptionCallback callback, Context context, String requestId) {
+    public ModelAvailabilityCallback(
+        File sampleFile,
+        byte[] existingBytes,
+        List<String> priorityList,
+        int index,
+        String modelId,
+        String apiKey,
+        TranscriptionCallback callback,
+        Context context,
+        String requestId,
+        GeminiRequestManager.RequestHandle requestHandle
+    ) {
       this.sampleFile = sampleFile;
       this.existingBytes = existingBytes;
       this.priorityList = priorityList;
@@ -105,32 +144,38 @@ public class TranscribeWithGeminiUseCase {
       this.callback = callback;
       this.context = context;
       this.requestId = requestId;
+      this.requestHandle = requestHandle;
     }
 
     @Override
     public void onSuccess(String result) {
-      if (GeminiRequestManager.INSTANCE.isCancelled(requestId)) {
+      if (TranscribeWithGeminiUseCase.INSTANCE.isRequestCancelled(requestId, callback)) {
         Logger.i(TAG, "Transcription was cancelled during model resolution");
         HandlerCompat.createAsync(Looper.getMainLooper()).post(() -> callback.onError(context.getString(R.string.transcription_cancelled)));
         return;
       }
-      HandlerCompat.createAsync(Looper.getMainLooper()).post(() -> callback.onProgress("MODEL_SELECTED:" + modelId));
-      Runnable task = () -> TranscribeWithGeminiUseCase.INSTANCE.transcribeWithModel(sampleFile, existingBytes, modelId, apiKey, priorityList, index, callback, context, requestId);
-      try {
-        App.getInstance().getExecutorService().execute(task);
-      } catch (Throwable t) {
-        Logger.e(TAG, "Failed to submit transcription task for model " + modelId, t);
-        HandlerCompat.createAsync(Looper.getMainLooper()).post(() -> {
-          String errStr = GeminiRequestManager.INSTANCE.isCancelled(requestId) ? context.getString(R.string.transcription_cancelled) : context.getString(R.string.error_transcription_failed);
-          callback.onError(errStr);
-        });
-      }
+      HandlerCompat.createAsync(Looper.getMainLooper()).post(() -> {
+        if (!TranscribeWithGeminiUseCase.INSTANCE.isRequestCancelled(requestId, callback)) {
+          callback.onProgress("MODEL_SELECTED:" + modelId);
+        }
+      });
+      TranscribeWithGeminiUseCase.INSTANCE.submitRequestTask(requestId, requestHandle,
+          () -> TranscribeWithGeminiUseCase.INSTANCE.transcribeWithModel(
+              sampleFile, existingBytes, modelId, apiKey, priorityList, index, callback, context, requestId),
+          callback, context, "Failed to submit transcription task for model " + modelId);
     }
 
     @Override
     public void onError(String error) {
-      if (!GeminiRequestManager.INSTANCE.isCancelled(requestId)) {
-        TranscribeWithGeminiUseCase.INSTANCE.checkNextAndTranscribe(sampleFile, existingBytes, priorityList, index + 1, apiKey, callback, context, requestId);
+      if (!TranscribeWithGeminiUseCase.INSTANCE.isRequestCancelled(requestId, callback)) {
+        try {
+          TranscribeWithGeminiUseCase.INSTANCE.checkNextAndTranscribe(
+              sampleFile, existingBytes, priorityList, index + 1, apiKey, callback, context, requestId);
+        } catch (RuntimeException e) {
+          Logger.e(TAG, "Failed to check the next Gemini model", e);
+          HandlerCompat.createAsync(Looper.getMainLooper()).post(
+              () -> callback.onError(context.getString(R.string.error_transcription_failed)));
+        }
       } else {
         HandlerCompat.createAsync(Looper.getMainLooper()).post(() -> callback.onError(context.getString(R.string.transcription_cancelled)));
       }
@@ -138,81 +183,154 @@ public class TranscribeWithGeminiUseCase {
   }
 
   public void execute(File sampleFile, String apiKey, String selectedModel, TranscriptionCallback callback, Context context, String requestId) {
-    String reqId = GeminiRequestManager.INSTANCE.startRequest(requestId);
-    if (GeminiRequestManager.INSTANCE.isCancelled(reqId)) {
-      Logger.i(TAG, "transcribeWithGemini: Request " + reqId + " was cancelled before start");
-      GeminiRequestManager.INSTANCE.finishRequest(reqId);
-      if (callback != null) {
-        getMainHandler().post(() -> callback.onError(context.getString(R.string.transcription_cancelled)));
-      }
-      return;
-    }
+    GeminiRequestManager.RequestHandle requestHandle = GeminiRequestManager.INSTANCE.getOrStartRequest(requestId);
+    String reqId = requestHandle.getRequestId();
+    String cancellationMessage = context.getString(R.string.transcription_cancelled);
+    TranscriptionCallback wrappedCallback = new ActiveTrackingCallback(callback, requestHandle, cancellationMessage);
+    GeminiRequestManager.INSTANCE.addCancellationCallback(requestHandle, () ->
+        getMainHandler().post(() -> wrappedCallback.onError(cancellationMessage)));
 
-    TranscriptionCallback wrappedCallback = new ActiveTrackingCallback(callback, reqId);
-    wrappedCallback.onProgress(context.getString(R.string.transcribing_with_gemini, sampleFile.getName()));
-
-    String cleanKey = apiKey != null ? apiKey.trim() : "";
-    if (cleanKey.isEmpty()) {
-      getMainHandler().post(() -> wrappedCallback.onError(context.getString(R.string.error_gemini_key_not_found)));
-      return;
-    }
-
-    String modelToUse = (selectedModel == null || selectedModel.trim().isEmpty()) ? "auto" : selectedModel.trim();
-
-    if ("auto".equals(modelToUse)) {
-      List<String> modelsToUse = GeminiApiClient.INSTANCE.getCachedModels(cleanKey);
-      if (modelsToUse.isEmpty()) {
-        GeminiApiClient.INSTANCE.fetchGeminiModels(cleanKey, models -> {
-          if (GeminiRequestManager.INSTANCE.isCancelled(reqId)) {
-            wrappedCallback.onError(context.getString(R.string.transcription_cancelled));
-            return;
-          }
-          if (models.isEmpty()) {
-            wrappedCallback.onError(context.getString(R.string.error_fetching_models, "No models found"));
-          } else {
-            resolveAutoAndTranscribe(sampleFile, models, cleanKey, wrappedCallback, context, reqId);
-          }
-        }, error -> {
-          if (GeminiRequestManager.INSTANCE.isCancelled(reqId)) {
-            wrappedCallback.onError(context.getString(R.string.transcription_cancelled));
-            return;
-          }
-          wrappedCallback.onError(context.getString(R.string.error_fetching_models, error));
-        });
+    try {
+      if (isRequestCancelled(reqId, wrappedCallback)) {
+        Logger.i(TAG, "transcribeWithGemini: Request " + reqId + " was cancelled before start");
+        wrappedCallback.onError(cancellationMessage);
         return;
-      } else {
+      }
+
+      wrappedCallback.onProgress(context.getString(R.string.transcribing_with_gemini, sampleFile.getName()));
+
+      String cleanKey = apiKey != null ? apiKey.trim() : "";
+      if (cleanKey.isEmpty()) {
+        getMainHandler().post(() -> wrappedCallback.onError(context.getString(R.string.error_gemini_key_not_found)));
+        return;
+      }
+
+      String modelToUse = (selectedModel == null || selectedModel.trim().isEmpty()) ? "auto" : selectedModel.trim();
+
+      if ("auto".equals(modelToUse)) {
+        List<String> modelsToUse = GeminiApiClient.INSTANCE.getCachedModels(cleanKey);
+        if (modelsToUse.isEmpty()) {
+          GeminiApiClient.INSTANCE.fetchGeminiModels(cleanKey, requestHandle, models -> {
+            if (isRequestCancelled(reqId, wrappedCallback)) {
+              wrappedCallback.onError(cancellationMessage);
+              return;
+            }
+            if (models.isEmpty()) {
+              wrappedCallback.onError(context.getString(R.string.error_fetching_models, "No models found"));
+            } else {
+              resolveAutoAndTranscribe(sampleFile, models, cleanKey, wrappedCallback, context, reqId);
+            }
+          }, error -> {
+            if (isRequestCancelled(reqId, wrappedCallback)) {
+              wrappedCallback.onError(cancellationMessage);
+              return;
+            }
+            wrappedCallback.onError(context.getString(R.string.error_fetching_models, error));
+          });
+          return;
+        }
         resolveAutoAndTranscribe(sampleFile, modelsToUse, cleanKey, wrappedCallback, context, reqId);
         return;
       }
-    }
 
-    wrappedCallback.onProgress("MODEL_SELECTED:" + modelToUse);
-    Runnable task = () -> transcribeWithModel(sampleFile, null, modelToUse, cleanKey, null, -1, wrappedCallback, context, reqId);
-    try {
-      App.getInstance().getExecutorService().execute(task);
-    } catch (Throwable t) {
-      Logger.e(TAG, "Failed to submit transcription task", t);
+      wrappedCallback.onProgress("MODEL_SELECTED:" + modelToUse);
+      submitRequestTask(reqId, requestHandle,
+          () -> transcribeWithModel(sampleFile, null, modelToUse, cleanKey, null, -1, wrappedCallback, context, reqId),
+          wrappedCallback, context, "Failed to submit Gemini transcription task");
+    } catch (RuntimeException e) {
+      Logger.e(TAG, "Failed to start Gemini transcription", e);
       getMainHandler().post(() -> wrappedCallback.onError(context.getString(R.string.error_transcription_failed)));
     }
   }
 
   private void resolveAutoAndTranscribe(File sampleFile, List<String> models, String apiKey, TranscriptionCallback callback, Context context, String requestId) {
-    List<String> priorityList = GeminiModelFallbackPolicy.INSTANCE.getPrioritizedModels(models);
-    checkNextAndTranscribe(sampleFile, null, priorityList, 0, apiKey, callback, context, requestId);
+    try {
+      List<String> selectableModels = GeminiModelCatalog.INSTANCE.getSelectableModelIds(models);
+      List<String> priorityList = GeminiModelFallbackPolicy.INSTANCE.getPrioritizedModels(selectableModels);
+      checkNextAndTranscribe(sampleFile, null, priorityList, 0, apiKey, callback, context, requestId);
+    } catch (RuntimeException e) {
+      Logger.e(TAG, "Failed to resolve available Gemini models", e);
+      getMainHandler().post(() -> callback.onError(context.getString(R.string.error_transcription_failed)));
+    }
   }
 
   private void checkNextAndTranscribe(File sampleFile, byte[] existingBytes, List<String> priorityList, int index, String apiKey, TranscriptionCallback callback, Context context, String requestId) {
+    if (isRequestCancelled(requestId, callback)) {
+      callback.onError(context.getString(R.string.transcription_cancelled));
+      return;
+    }
     if (index >= priorityList.size()) {
       getMainHandler().post(() -> callback.onError(context.getString(R.string.error_no_suitable_model)));
       return;
     }
 
     String modelId = priorityList.get(index);
-    GeminiApiClient.INSTANCE.checkModelAvailability(modelId, apiKey, new ModelAvailabilityCallback(sampleFile, existingBytes, priorityList, index, modelId, apiKey, callback, context, requestId));
+    try {
+      GeminiRequestManager.RequestHandle requestHandle = getRequestHandle(requestId, callback);
+      GeminiApiClient.INSTANCE.checkModelAvailability(modelId, apiKey, requestHandle,
+          new ModelAvailabilityCallback(
+              sampleFile, existingBytes, priorityList, index, modelId, apiKey, callback, context, requestId, requestHandle));
+    } catch (RuntimeException e) {
+      Logger.e(TAG, "Failed to check Gemini model availability", e);
+      getMainHandler().post(() -> callback.onError(context.getString(R.string.error_transcription_failed)));
+    }
+  }
+
+  private void submitRequestTask(
+      String requestId,
+      GeminiRequestManager.RequestHandle requestHandle,
+      Runnable task,
+      TranscriptionCallback callback,
+      Context context,
+      String logMessage
+  ) {
+    AtomicReference<Future<?>> taskReference = new AtomicReference<>();
+    try {
+      Future<?> submittedTask = App.getInstance().getExecutorService().submit(() -> {
+        try {
+          if (isRequestCancelled(requestId, callback)) {
+            callback.onError(context.getString(R.string.transcription_cancelled));
+            return;
+          }
+          task.run();
+        } catch (RuntimeException e) {
+          Logger.e(TAG, logMessage, e);
+          getMainHandler().post(() -> callback.onError(context.getString(R.string.error_transcription_failed)));
+        } finally {
+          Future<?> currentTask = taskReference.get();
+          if (currentTask != null) {
+            GeminiRequestManager.INSTANCE.untrackTask(requestHandle, currentTask);
+          }
+        }
+      });
+      taskReference.set(submittedTask);
+      GeminiRequestManager.INSTANCE.trackTask(requestHandle, submittedTask);
+      if (submittedTask.isDone()) {
+        GeminiRequestManager.INSTANCE.untrackTask(requestHandle, submittedTask);
+      }
+    } catch (RuntimeException e) {
+      Logger.e(TAG, logMessage, e);
+      getMainHandler().post(() -> callback.onError(context.getString(R.string.error_transcription_failed)));
+    }
+  }
+
+  private boolean isRequestCancelled(String requestId, TranscriptionCallback callback) {
+    if (callback instanceof ActiveTrackingCallback) {
+      ActiveTrackingCallback activeCallback = (ActiveTrackingCallback) callback;
+      return activeCallback.requestHandle.isCancelled() || activeCallback.isCompleted();
+    }
+    return GeminiRequestManager.INSTANCE.isCancelled(requestId);
+  }
+
+  private GeminiRequestManager.RequestHandle getRequestHandle(String requestId, TranscriptionCallback callback) {
+    if (callback instanceof ActiveTrackingCallback) {
+      return ((ActiveTrackingCallback) callback).requestHandle;
+    }
+    return GeminiRequestManager.INSTANCE.getOrStartRequest(requestId);
   }
 
   private void transcribeWithModel(File sampleFile, byte[] existingBytes, String modelId, String apiKey, List<String> priorityList, int index, TranscriptionCallback callback, Context context, String requestId) {
-    if (GeminiRequestManager.INSTANCE.isCancelled(requestId)) {
+    if (isRequestCancelled(requestId, callback)) {
       Logger.i(TAG, "transcribeWithModel cancelled before start");
       getMainHandler().post(() -> callback.onError(context.getString(R.string.transcription_cancelled)));
       return;
@@ -234,14 +352,14 @@ public class TranscribeWithGeminiUseCase {
       }
     } catch (OutOfMemoryError e) {
       Logger.e(TAG, "Out of memory reading file for Gemini", e);
-      if (GeminiRequestManager.INSTANCE.isCancelled(requestId)) {
+      if (isRequestCancelled(requestId, callback)) {
         getMainHandler().post(() -> callback.onError(context.getString(R.string.transcription_cancelled)));
         return;
       }
       getMainHandler().post(() -> callback.onError("OUT_OF_MEMORY"));
     } catch (Throwable t) {
       Logger.e(TAG, "Failed to read file or initialize Gemini stream", t);
-      if (GeminiRequestManager.INSTANCE.isCancelled(requestId)) {
+      if (isRequestCancelled(requestId, callback)) {
         getMainHandler().post(() -> callback.onError(context.getString(R.string.transcription_cancelled)));
         return;
       }
@@ -258,9 +376,9 @@ public class TranscribeWithGeminiUseCase {
         .build();
 
     ListenableFuture<GenerateContentResponse> future = chat.sendMessage(content);
-    GeminiRequestManager.INSTANCE.trackFuture(requestId, future);
-    if (GeminiRequestManager.INSTANCE.isCancelled(requestId)) {
-      GeminiRequestManager.INSTANCE.untrackFuture(requestId, future);
+    GeminiRequestManager.INSTANCE.trackFuture(getRequestHandle(requestId, callback), future);
+    if (isRequestCancelled(requestId, callback)) {
+      GeminiRequestManager.INSTANCE.untrackFuture(getRequestHandle(requestId, callback), future);
       future.cancel(true);
       getMainHandler().post(() -> callback.onError(context.getString(R.string.transcription_cancelled)));
       return;
@@ -269,8 +387,8 @@ public class TranscribeWithGeminiUseCase {
     Futures.addCallback(future, new FutureCallback<GenerateContentResponse>() {
       @Override
       public void onSuccess(GenerateContentResponse response) {
-        GeminiRequestManager.INSTANCE.untrackFuture(requestId, future);
-        if (GeminiRequestManager.INSTANCE.isCancelled(requestId)) {
+        GeminiRequestManager.INSTANCE.untrackFuture(getRequestHandle(requestId, callback), future);
+        if (isRequestCancelled(requestId, callback)) {
           getMainHandler().post(() -> callback.onError(context.getString(R.string.transcription_cancelled)));
           return;
         }
@@ -298,9 +416,9 @@ public class TranscribeWithGeminiUseCase {
         .build();
 
     ListenableFuture<GenerateContentResponse> future = chat.sendMessage(content);
-    GeminiRequestManager.INSTANCE.trackFuture(requestId, future);
-    if (GeminiRequestManager.INSTANCE.isCancelled(requestId)) {
-      GeminiRequestManager.INSTANCE.untrackFuture(requestId, future);
+    GeminiRequestManager.INSTANCE.trackFuture(getRequestHandle(requestId, callback), future);
+    if (isRequestCancelled(requestId, callback)) {
+      GeminiRequestManager.INSTANCE.untrackFuture(getRequestHandle(requestId, callback), future);
       future.cancel(true);
       getMainHandler().post(() -> callback.onError(context.getString(R.string.transcription_cancelled)));
       return;
@@ -309,8 +427,8 @@ public class TranscribeWithGeminiUseCase {
     Futures.addCallback(future, new FutureCallback<GenerateContentResponse>() {
       @Override
       public void onSuccess(GenerateContentResponse response) {
-        GeminiRequestManager.INSTANCE.untrackFuture(requestId, future);
-        if (GeminiRequestManager.INSTANCE.isCancelled(requestId)) {
+        GeminiRequestManager.INSTANCE.untrackFuture(getRequestHandle(requestId, callback), future);
+        if (isRequestCancelled(requestId, callback)) {
           getMainHandler().post(() -> callback.onError(context.getString(R.string.transcription_cancelled)));
           return;
         }
@@ -338,9 +456,9 @@ public class TranscribeWithGeminiUseCase {
         .build();
 
     ListenableFuture<GenerateContentResponse> future1 = chat.sendMessage(content1);
-    GeminiRequestManager.INSTANCE.trackFuture(requestId, future1);
-    if (GeminiRequestManager.INSTANCE.isCancelled(requestId)) {
-      GeminiRequestManager.INSTANCE.untrackFuture(requestId, future1);
+    GeminiRequestManager.INSTANCE.trackFuture(getRequestHandle(requestId, callback), future1);
+    if (isRequestCancelled(requestId, callback)) {
+      GeminiRequestManager.INSTANCE.untrackFuture(getRequestHandle(requestId, callback), future1);
       future1.cancel(true);
       getMainHandler().post(() -> callback.onError(context.getString(R.string.transcription_cancelled)));
       return;
@@ -349,7 +467,7 @@ public class TranscribeWithGeminiUseCase {
     Futures.addCallback(future1, new FutureCallback<GenerateContentResponse>() {
       @Override
       public void onSuccess(GenerateContentResponse response1) {
-        GeminiRequestManager.INSTANCE.untrackFuture(requestId, future1);
+        GeminiRequestManager.INSTANCE.untrackFuture(getRequestHandle(requestId, callback), future1);
         String transcriptionText;
         try {
           transcriptionText = response1.getText() != null ? response1.getText() : "";
@@ -358,7 +476,7 @@ public class TranscribeWithGeminiUseCase {
           return;
         }
 
-        if (GeminiRequestManager.INSTANCE.isCancelled(requestId)) {
+        if (isRequestCancelled(requestId, callback)) {
           getMainHandler().post(() -> callback.onError(context.getString(R.string.transcription_cancelled)));
           return;
         }
@@ -374,7 +492,7 @@ public class TranscribeWithGeminiUseCase {
           executeSummaryPhase(chat, transcriptionText, modelId, callback, context, requestId);
         } catch (Throwable t) {
           Logger.e(TAG, "Error executing summary phase", t);
-          if (GeminiRequestManager.INSTANCE.isCancelled(requestId)) {
+          if (isRequestCancelled(requestId, callback)) {
             getMainHandler().post(() -> callback.onError(context.getString(R.string.transcription_cancelled)));
           } else {
             deliverResult(transcriptionText, null, callback);
@@ -399,9 +517,9 @@ public class TranscribeWithGeminiUseCase {
         .build();
 
     ListenableFuture<GenerateContentResponse> future2 = chat.sendMessage(content2);
-    GeminiRequestManager.INSTANCE.trackFuture(requestId, future2);
-    if (GeminiRequestManager.INSTANCE.isCancelled(requestId)) {
-      GeminiRequestManager.INSTANCE.untrackFuture(requestId, future2);
+    GeminiRequestManager.INSTANCE.trackFuture(getRequestHandle(requestId, callback), future2);
+    if (isRequestCancelled(requestId, callback)) {
+      GeminiRequestManager.INSTANCE.untrackFuture(getRequestHandle(requestId, callback), future2);
       future2.cancel(true);
       getMainHandler().post(() -> callback.onError(context.getString(R.string.transcription_cancelled)));
       return;
@@ -410,8 +528,8 @@ public class TranscribeWithGeminiUseCase {
     Futures.addCallback(future2, new FutureCallback<GenerateContentResponse>() {
       @Override
       public void onSuccess(GenerateContentResponse response2) {
-        GeminiRequestManager.INSTANCE.untrackFuture(requestId, future2);
-        if (GeminiRequestManager.INSTANCE.isCancelled(requestId)) {
+        GeminiRequestManager.INSTANCE.untrackFuture(getRequestHandle(requestId, callback), future2);
+        if (isRequestCancelled(requestId, callback)) {
           getMainHandler().post(() -> callback.onError(context.getString(R.string.transcription_cancelled)));
           return;
         }
@@ -426,8 +544,8 @@ public class TranscribeWithGeminiUseCase {
 
       @Override
       public void onFailure(Throwable t) {
-        GeminiRequestManager.INSTANCE.untrackFuture(requestId, future2);
-        if (GeminiRequestManager.INSTANCE.isCancelled(requestId) || t instanceof CancellationException || (t != null && t.getCause() instanceof CancellationException)) {
+        GeminiRequestManager.INSTANCE.untrackFuture(getRequestHandle(requestId, callback), future2);
+        if (isRequestCancelled(requestId, callback) || t instanceof CancellationException || (t != null && t.getCause() instanceof CancellationException)) {
           Logger.i(TAG, "Gemini summary generation was cancelled");
           getMainHandler().post(() -> callback.onError(context.getString(R.string.transcription_cancelled)));
           return;
@@ -441,16 +559,16 @@ public class TranscribeWithGeminiUseCase {
   private void handleGeminiFailure(ListenableFuture<?> future, String modelId, Throwable t, String phase,
                                    List<String> priorityList, int index, File sampleFile, byte[] fileBytes, String apiKey,
                                    TranscriptionCallback callback, Context context, String requestId) {
-    GeminiRequestManager.INSTANCE.untrackFuture(requestId, future);
+    GeminiRequestManager.INSTANCE.untrackFuture(getRequestHandle(requestId, callback), future);
     Logger.e(TAG, "Gemini " + phase + " failed for model " + modelId, t);
 
-    if (GeminiRequestManager.INSTANCE.isCancelled(requestId) || t instanceof CancellationException || (t != null && t.getCause() instanceof CancellationException)) {
+    if (isRequestCancelled(requestId, callback) || t instanceof CancellationException || (t != null && t.getCause() instanceof CancellationException)) {
       Logger.i(TAG, "Gemini " + phase + " was cancelled for model " + modelId);
       getMainHandler().post(() -> callback.onError(context.getString(R.string.transcription_cancelled)));
       return;
     }
 
-    if (!GeminiRequestManager.INSTANCE.isCancelled(requestId) && priorityList != null && index >= 0 && (index + 1) < priorityList.size() && GeminiModelFallbackPolicy.INSTANCE.isQuotaOrRateLimitError(t)) {
+    if (!isRequestCancelled(requestId, callback) && priorityList != null && index >= 0 && (index + 1) < priorityList.size() && GeminiModelFallbackPolicy.INSTANCE.isQuotaOrRateLimitError(t)) {
       Logger.w(TAG, "Gemini model " + modelId + " failed due to quota/rate-limit/503 error. Trying next model in priority list...");
       checkNextAndTranscribe(sampleFile, fileBytes, priorityList, index + 1, apiKey, callback, context, requestId);
       return;

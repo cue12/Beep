@@ -17,7 +17,6 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
-import java.util.regex.Pattern;
 
 import il.co.bensavit.beep.R;
 import il.co.bensavit.beep.SettingsViewModel;
@@ -67,15 +66,14 @@ public class ChooseGeminiModelDialogFragment extends DialogFragment {
         View progressBar = view.findViewById(R.id.progress_fetching);
         ListView listView = view.findViewById(R.id.list_gemini_models);
 
-        currentModelView.setText(getString(R.string.dialog_choose_gemini_model_current, currentModel));
-
         listView.setChoiceMode(ListView.CHOICE_MODE_SINGLE);
         adapter = new ArrayAdapter<>(requireContext(), android.R.layout.simple_list_item_single_choice, modelList);
         listView.setAdapter(adapter);
 
         // Populate model list initially
         List<String> cachedModels = viewModel.geminiModels.getValue();
-        updateModelList(currentModel, cachedModels);
+        updateCurrentModelLabel(currentModelView, currentModel, cachedModels);
+        updateModelList(cachedModels);
         adapter.notifyDataSetChanged();
 
         int selectedIndex = getSelectedIndex(selectedModel);
@@ -100,8 +98,8 @@ public class ChooseGeminiModelDialogFragment extends DialogFragment {
         viewModel.geminiModels.removeObservers(this);
         viewModel.geminiModels.observe(this, models -> {
             String updatedCurrentModel = viewModel.getGeminiModelName();
-            currentModelView.setText(getString(R.string.dialog_choose_gemini_model_current, updatedCurrentModel));
-            updateModelList(updatedCurrentModel, models);
+            updateCurrentModelLabel(currentModelView, updatedCurrentModel, models);
+            updateModelList(models);
             adapter.notifyDataSetChanged();
 
             int index = getSelectedIndex(selectedModel);
@@ -143,25 +141,29 @@ public class ChooseGeminiModelDialogFragment extends DialogFragment {
         outState.putString(KEY_SELECTED_MODEL, selectedModel);
     }
 
-    static final Pattern FLASH_MODEL_PATTERN = Pattern.compile("gemini-([0-9]|f).*(latest|flash|lite)", Pattern.CASE_INSENSITIVE);
-
-    private void updateModelList(String currentModel, List<String> fetchedModels) {
+    private void updateModelList(List<String> fetchedModels) {
         modelList.clear();
         modelList.add("auto");
-        String normalizedCurrent = (currentModel != null && currentModel.startsWith("models/"))
-                ? currentModel.substring("models/".length()) : currentModel;
         if (fetchedModels != null) {
             for (String m : fetchedModels) {
-                if (m == null || "auto".equalsIgnoreCase(m)) continue;
-                String cleanName = m.startsWith("models/") ? m.substring("models/".length()) : m;
-                if (FLASH_MODEL_PATTERN.matcher(cleanName).matches() && !modelList.contains(cleanName)) {
-                    modelList.add(cleanName);
+                if (m != null && !"auto".equalsIgnoreCase(m) && !modelList.contains(m)) {
+                    modelList.add(m);
                 }
             }
         }
-        if (normalizedCurrent != null && !normalizedCurrent.isEmpty() && !modelList.contains(normalizedCurrent)) {
-            modelList.add(normalizedCurrent);
-        }
+    }
+
+    private void updateCurrentModelLabel(TextView label, String currentModel, List<String> availableModels) {
+        String normalizedCurrent = currentModel != null && currentModel.startsWith("models/")
+                ? currentModel.substring("models/".length()) : currentModel;
+        boolean available = normalizedCurrent == null
+                || normalizedCurrent.isEmpty()
+                || "auto".equalsIgnoreCase(normalizedCurrent)
+                || (availableModels != null && availableModels.contains(normalizedCurrent));
+        int messageRes = available
+                ? R.string.dialog_choose_gemini_model_current
+                : R.string.dialog_choose_gemini_model_unavailable;
+        label.setText(getString(messageRes, currentModel));
     }
 
     private int getSelectedIndex(String modelName) {

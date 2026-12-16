@@ -95,7 +95,7 @@
     <string name="please_wait_model_loading">Por favor, espere a que se cargue el modelo</string>
     <string name="copying_shared_file">Copiando archivo compartido...</string>
     <string name="converting_shared_file">Convirtiendo formato de audio...</string>
-    <string name="transcription_starting">Iniciando transcripción...</string>
+    <string name="transcription_starting">Preparando transcripción...</string>
     <string name="transcription_cancelled">Transcripción cancelada.</string>
     <string name="error_conversion_failed">Error: No se pudo convertir el audio a WAV. El formato podría no ser compatible.</string>
     <string name="error_copy_failed">Error: No se pudo copiar el archivo compartido. Ver registros para más detalles.</string>
@@ -191,6 +191,7 @@
     <string name="dialog_clear_active_title">¿Cancelar tareas y limpiar recursos?</string>
     <string name="dialog_clear_active_message">Una o más transcripciones están en curso. Limpiar detendrá todas las tareas y descargará los modelos de la memoria. ¿Continuar?</string>
     <string name="cannot_clear_running_tasks">No se puede limpiar mientras hay tareas en ejecución.</string>
+    <string name="cannot_resend_running_task">No se puede reenviar una tarea en ejecución.</string>
     <string name="check_for_updates">Buscar actualizaciones</string>
     <string name="update_checking">Buscando actualizaciones...</string>
     <string name="update_latest">¡Está utilizando la última versión de Beep!</string>

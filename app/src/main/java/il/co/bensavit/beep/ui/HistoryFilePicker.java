@@ -40,6 +40,7 @@ import il.co.bensavit.beep.R;
 import il.co.bensavit.beep.TranscriptionTaskViewModel;
 import il.co.bensavit.beep.data.HistoryItem;
 import il.co.bensavit.beep.data.SharedHistoryStorage;
+import il.co.bensavit.beep.data.TaskRepository;
 import il.co.bensavit.beep.utils.FileUtils;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -103,7 +104,7 @@ public class HistoryFilePicker extends BottomSheetDialogFragment {
         mAdapter = new FileAdapter();
         mRecyclerView.setAdapter(mAdapter);
 
-        TranscriptionTaskViewModel.isTranscriptionRunning.observe(getViewLifecycleOwner(), running -> {
+        il.co.bensavit.beep.data.TaskRepository.getInstance(requireContext()).isAnyTaskRunningLiveData.observe(getViewLifecycleOwner(), running -> {
             if (mAdapter != null) {
                 mAdapter.notifyDataSetChanged();
             }
@@ -179,7 +180,7 @@ public class HistoryFilePicker extends BottomSheetDialogFragment {
     }
 
     private void showRenameDialog(File file) {
-        if (TranscriptionTaskViewModel.isAnyTranscriptionRunning() || SharedHistoryStorage.isReadOnlyFile(file)) {
+        if (TaskRepository.getInstance(requireContext()).hasRunningTask() || SharedHistoryStorage.isReadOnlyFile(file)) {
             return;
         }
         FileUtils.showRenameDialog(requireContext(), file, newFile -> loadFiles());
@@ -234,7 +235,7 @@ public class HistoryFilePicker extends BottomSheetDialogFragment {
             String info = getString(R.string.file_info_format, date, item.getDuration());
             fileInfo.setText(info);
 
-            boolean isTaskRunning = TranscriptionTaskViewModel.isAnyTranscriptionRunning();
+            boolean isTaskRunning = TaskRepository.getInstance(itemView.getContext()).hasRunningTask();
             boolean canRename = !isTaskRunning && !item.isReadOnly();
             renameButton.setEnabled(canRename);
             renameButton.setAlpha(canRename ? 1.0f : 0.3f);
@@ -307,7 +308,7 @@ public class HistoryFilePicker extends BottomSheetDialogFragment {
 
         @Override
         public void onClick(View v) {
-            if (TranscriptionTaskViewModel.isAnyTranscriptionRunning() || historyItem.isReadOnly()) {
+            if (TaskRepository.getInstance(v.getContext()).hasRunningTask() || historyItem.isReadOnly()) {
                 return;
             }
             showRenameDialog(historyItem.getFile());

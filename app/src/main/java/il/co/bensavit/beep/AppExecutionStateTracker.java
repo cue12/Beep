@@ -165,6 +165,18 @@ public class AppExecutionStateTracker {
         return false;
     }
 
+    public static int getActiveTaskCount(@Nullable List<TaskEntry> tasks) {
+        int count = 0;
+        if (tasks != null) {
+            for (TaskEntry entry : tasks) {
+                if (entry != null && entry.status == TaskStatus.RUNNING) {
+                    count++;
+                }
+            }
+        }
+        return count;
+    }
+
     public static boolean hasActiveTranscriptionWork(
             boolean hasRunningTask,
             int activeSharedUriPreparations

@@ -15,6 +15,7 @@ import java.util.function.Consumer;
 import il.co.bensavit.beep.app.App;
 import il.co.bensavit.beep.data.SettingsManager;
 import il.co.bensavit.beep.services.GeminiService;
+import il.co.bensavit.beep.services.gemini.GeminiModelCatalog;
 import il.co.bensavit.beep.utils.AppLocaleManager;
 import il.co.bensavit.beep.utils.Logger;
 
@@ -116,7 +117,7 @@ public class SettingsViewModel extends AndroidViewModel {
 
         _isFetchingGeminiModels.setValue(true);
         GeminiService.INSTANCE.fetchGeminiModels(apiKey, models -> {
-            _geminiModels.postValue(models);
+            _geminiModels.postValue(GeminiModelCatalog.INSTANCE.getSelectableModelIds(models));
             _isFetchingGeminiModels.postValue(false);
         }, error -> {
             Logger.e(TAG, "Failed to fetch Gemini models: " + error);

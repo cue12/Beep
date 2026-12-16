@@ -48,6 +48,7 @@ public class TaskRepository {
     private final Context appContext;
     private final ExecutorService executorService = Executors.newSingleThreadExecutor();
     private final MutableLiveData<List<TaskEntry>> _tasksLiveData = new MutableLiveData<>(new ArrayList<>());
+    public final LiveData<Boolean> isAnyTaskRunningLiveData;
 
     private final List<TaskEntry> taskEntries = new ArrayList<>();
     private final Map<String, String> lastPersistedTaskLogs = new HashMap<>();
@@ -55,6 +56,16 @@ public class TaskRepository {
 
     private TaskRepository(@NonNull Context context) {
         this.appContext = context.getApplicationContext();
+        this.isAnyTaskRunningLiveData = androidx.lifecycle.Transformations.map(_tasksLiveData, tasks -> {
+            if (tasks != null) {
+                for (TaskEntry entry : tasks) {
+                    if (entry != null && entry.status == TaskStatus.RUNNING) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        });
         loadTaskEntriesFromDisk();
         Logger.addTaskLogListener((taskKey, logLine) -> appendTaskLog(taskKey, logLine));
     }
@@ -64,6 +75,25 @@ public class TaskRepository {
             instance = new TaskRepository(context);
         }
         return instance;
+    }
+
+    public synchronized boolean hasRunningTask() {
+        for (TaskEntry entry : taskEntries) {
+            if (entry != null && entry.status == TaskStatus.RUNNING) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public synchronized int getActiveTaskCount() {
+        int count = 0;
+        for (TaskEntry entry : taskEntries) {
+            if (entry != null && entry.status == TaskStatus.RUNNING) {
+                count++;
+            }
+        }
+        return count;
     }
 
     @SuppressWarnings("deprecation")
@@ -113,6 +143,7 @@ public class TaskRepository {
         try {
             JSONArray array = new JSONArray(jsonStr);
             List<TaskEntry> snapshot;
+            boolean wasAnyReconciled = false;
             synchronized (this) {
                 taskEntries.clear();
                 lastPersistedTaskLogs.clear();
@@ -147,6 +178,16 @@ public class TaskRepository {
                         if (timestamp == 0 && file.exists()) {
                             timestamp = file.lastModified();
                         }
+                        if (status == TaskStatus.RUNNING) {
+                            wasAnyReconciled = true;
+                            Logger.w(TAG, "Reconciling orphaned RUNNING task loaded from disk: " + taskKey);
+                            status = TaskStatus.FAILED;
+                            if (resultText == null || resultText.isEmpty()) {
+                                resultText = "Process interrupted";
+                            }
+                            progressMsg = null;
+                        }
+
                         TaskEntry entry = new TaskEntry(file, taskKey, status, resultText, workId, elapsedTimeMs, isSummaryExpanded, isTranscriptionExpanded, modelName, timestamp, taskLogs, progressMsg);
                         taskEntries.add(entry);
                         lastPersistedTaskLogs.put(taskKey, taskLogs);
@@ -155,6 +196,9 @@ public class TaskRepository {
                     }
                 }
                 snapshot = getTasksSnapshot();
+                if (wasAnyReconciled) {
+                    saveTaskEntriesToDisk(snapshot);
+                }
             }
             dispatchLiveDataSnapshot(snapshot);
         } catch (Exception e) {

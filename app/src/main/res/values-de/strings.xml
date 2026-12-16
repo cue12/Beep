@@ -99,7 +99,7 @@ WICHTIG: Bei Verwendung des Online-Modus kann der Datenschutz nicht garantiert w
     <string name="please_wait_model_loading">Bitte warte, während das Modell geladen wird…</string>
     <string name="copying_shared_file">Freigegebene Datei wird kopiert…</string>
     <string name="converting_shared_file">Audioformat wird konvertiert…</string>
-    <string name="transcription_starting">Transkription wird gestartet…</string>
+    <string name="transcription_starting">Transkription wird vorbereitet…</string>
     <string name="transcribing_progress">Transkription läuft…</string>
     <string name="transcription_cancelled">Transkription abgebrochen.</string>
     <string name="error_conversion_failed">Fehler: Audio konnte nicht in WAV konvertiert werden. Das Format wird möglicherweise nicht unterstützt.</string>
@@ -215,6 +215,7 @@ Du kannst dieses Tutorial jederzeit über „Tutorial starten“ im Hauptmenü e
     <string name="dialog_clear_active_title">Aufgaben abbrechen und Ressourcen löschen?</string>
     <string name="dialog_clear_active_message">Mindestens eine Transkription läuft gerade. Beim Löschen werden alle Aufgaben gestoppt und die Modelle aus dem Speicher entladen. Möchtest du fortfahren?</string>
     <string name="cannot_clear_running_tasks">Aufgaben können während der Verarbeitung nicht gelöscht werden.</string>
+    <string name="cannot_resend_running_task">Eine aktuell verarbeitete Aufgabe kann nicht erneut gesendet werden.</string>
     <string name="check_for_updates">Nach Updates suchen</string>
     <string name="update_checking">Suche nach Updates…</string>
     <string name="update_latest">Du verwendest die neueste Version von Beep!</string>

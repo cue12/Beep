@@ -16,6 +16,7 @@ import il.co.bensavit.beep.TranscriptionTaskViewModel;
 import il.co.bensavit.beep.data.ModelRepository;
 import il.co.bensavit.beep.data.SettingsManager;
 import il.co.bensavit.beep.data.SharedHistoryStorage;
+import il.co.bensavit.beep.data.TaskRepository;
 import il.co.bensavit.beep.services.GeminiService;
 import il.co.bensavit.beep.services.WhisperService;
 import android.os.Process;
@@ -75,7 +76,7 @@ public class App extends Application {
   public void onTrimMemory(int level) {
     super.onTrimMemory(level);
     if (level == TRIM_MEMORY_RUNNING_CRITICAL || level == TRIM_MEMORY_COMPLETE) {
-      if (TranscriptionTaskViewModel.isAnyTranscriptionRunning()) {
+      if (TaskRepository.getInstance(this).hasRunningTask()) {
         Logger.w("App", "Critical system memory level: " + level + " while transcription tasks are active!");
       }
     }

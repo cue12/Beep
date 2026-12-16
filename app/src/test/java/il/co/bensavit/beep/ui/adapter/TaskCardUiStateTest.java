@@ -58,6 +58,56 @@ public class TaskCardUiStateTest {
     }
 
     @Test
+    public void runningStatusText_usesPreparationFallbackAndPreservesLiveMessages() {
+        @SuppressWarnings("deprecation")
+        Resources fakeResources = new Resources(null, null, null) {
+            @NonNull
+            @Override
+            public String getString(int id) {
+                if (id == R.string.transcription_starting) return "Preparing transcription...";
+                if (id == R.string.transcribing_progress) return "Transcribing...";
+                return "";
+            }
+
+            @NonNull
+            @Override
+            public String getString(int id, Object... formatArgs) {
+                if (id == R.string.model_subtitle) return "Using " + formatArgs[0];
+                return getString(id);
+            }
+        };
+        Context fakeContext = new ContextWrapper(null) {
+            @Override
+            public Resources getResources() {
+                return fakeResources;
+            }
+        };
+
+        TaskEntry entry = new TaskEntry(
+                new File("/tmp/running.wav"), "k1", TaskStatus.RUNNING, null, null, 0,
+                true, true, "gemini-2.5-flash", 1000L
+        );
+
+        TaskCardUiState fallback = TaskCardUiStateMapper.mapSingle(
+                entry, Collections.emptyMap(), "gemini-2.5-flash"
+        );
+        assertEquals(
+                "Preparing transcription...",
+                TranscriptionTaskViewHolder.formatRunningStatusText(fakeContext, fallback)
+        );
+
+        TaskCardUiState liveMessage = TaskCardUiStateMapper.mapSingle(
+                entry,
+                Collections.singletonMap("k1", new TaskProgress("Generating summary...", -1, null, false)),
+                "gemini-2.5-flash"
+        );
+        assertEquals(
+                "Generating summary...",
+                TranscriptionTaskViewHolder.formatRunningStatusText(fakeContext, liveMessage)
+        );
+    }
+
+    @Test
     public void resultParser_parsesStructuredJsonWithEscapesAndExtraFields() {
         String json = "{\"meta\":{\"v\":1},\"Summary\":\"Line 1\\n\\\"Quoted\\\" \\u05E9\\u05DC\\u05D5\\u05DD\",\"Transcription\":\"Full text here\"}";
         TaskResultParser.ParsedTaskResult parsed = TaskResultParser.parse(json);

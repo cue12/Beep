@@ -1,6 +1,5 @@
 package il.co.bensavit.beep.ui;
 
-import android.app.Application;
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.SharedPreferences;
@@ -164,12 +163,12 @@ public class TaskUiStateCoordinatorTest {
         TaskRepository repository = TaskRepository.getInstance(testContext);
         FakeSettingsManager settings = new FakeSettingsManager(testContext);
         TaskExecutionCoordinator coordinator = new TaskExecutionCoordinator(
-                new Application(),
+                testContext,
                 repository,
                 new StubCompletionCallback()
         );
 
-        TaskUiStateCoordinator taskUiCoordinator = new TaskUiStateCoordinator(repository, settings, coordinator);
+        TaskUiStateCoordinator taskUiCoordinator = new TaskUiStateCoordinator(testContext, repository, settings, coordinator);
         assertNull(taskUiCoordinator.newlyAddedTaskKey.getValue());
 
         taskUiCoordinator.notifyNewlyAddedTask("task_123");
@@ -186,12 +185,12 @@ public class TaskUiStateCoordinatorTest {
         FakeSettingsManager settings = new FakeSettingsManager(testContext);
         settings.autoCopyEnabled = true;
         TaskExecutionCoordinator coordinator = new TaskExecutionCoordinator(
-                new Application(),
+                testContext,
                 repository,
                 new StubCompletionCallback()
         );
 
-        TaskUiStateCoordinator taskUiCoordinator = new TaskUiStateCoordinator(repository, settings, coordinator);
+        TaskUiStateCoordinator taskUiCoordinator = new TaskUiStateCoordinator(testContext, repository, settings, coordinator);
         assertNull(taskUiCoordinator.autoCopyTextEvent.getValue());
 
         taskUiCoordinator.checkAndAutoCopy("Hello World");
@@ -208,12 +207,12 @@ public class TaskUiStateCoordinatorTest {
         FakeSettingsManager settings = new FakeSettingsManager(testContext);
         settings.autoCopyEnabled = false;
         TaskExecutionCoordinator coordinator = new TaskExecutionCoordinator(
-                new Application(),
+                testContext,
                 repository,
                 new StubCompletionCallback()
         );
 
-        TaskUiStateCoordinator taskUiCoordinator = new TaskUiStateCoordinator(repository, settings, coordinator);
+        TaskUiStateCoordinator taskUiCoordinator = new TaskUiStateCoordinator(testContext, repository, settings, coordinator);
         assertNull(taskUiCoordinator.autoCopyTextEvent.getValue());
 
         taskUiCoordinator.checkAndAutoCopy("Hello World");

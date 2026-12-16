@@ -29,12 +29,13 @@ import il.co.bensavit.beep.app.App;
 import il.co.bensavit.beep.data.SettingsManager;
 import il.co.bensavit.beep.data.TaskRepository;
 import il.co.bensavit.beep.data.TaskStatus;
-import il.co.bensavit.beep.single.LocalWhisper;
+import il.co.bensavit.beep.services.engine.GeminiApiEngine;
+import il.co.bensavit.beep.services.engine.LocalWhisperEngine;
+import il.co.bensavit.beep.services.engine.TranscriptionEngine;
 import il.co.bensavit.beep.utils.Logger;
 import il.co.bensavit.beep.utils.ModelUtils;
 import il.co.bensavit.beep.utils.StorageUtils;
 import il.co.bensavit.beep.utils.TaskTimeoutScheduler;
-import il.co.bensavit.beep.utils.VibrationUtils;
 
 /**
  * WorkManager background worker managing persistent execution of offline Whisper or online Gemini transcription tasks.
@@ -256,24 +257,11 @@ public class TranscriptionWorker extends Worker {
             String reqId = UUID.randomUUID().toString();
             activeRequestId = reqId;
 
-            if (useGemini) {
-                String apiKey = settingsManager.getGeminiApiKey();
-                String modelName = settingsManager.getGeminiModelName();
-                WhisperService.INSTANCE.transcribeWithGemini(file, apiKey, modelName, callback, app, reqId);
-            } else {
-                if (!LocalWhisper.INSTANCE.isInitialized()) {
-                    try {
-                        callback.onProgress(getApplicationContext().getString(R.string.please_wait_model_loading));
-                        String modelName = settingsManager.getModelName();
-                        LocalWhisper.INSTANCE.setModelPath(StorageUtils.MODELS_DIR + "/" + modelName);
-                        LocalWhisper.INSTANCE.init(app);
-                    } catch (Throwable e) {
-                        Logger.e(TAG, "Initialization failed", e);
-                        cancelActiveRequest();
-                        return finalizeWork(taskKey, startTime, new TaskOutcome(TaskStatus.FAILED, "Initialization failed: " + e.getMessage(), true), actualModelSelected.get());
-                    }
-                }
-                WhisperService.INSTANCE.transcribeSample(file, language, callback, app, reqId, false);
+            TranscriptionEngine engine = useGemini ? new GeminiApiEngine() : new LocalWhisperEngine();
+            engine.executeTranscription(getApplicationContext(), settingsManager, file, language, reqId, callback);
+
+            if (isCancelledRequested()) {
+                cancelActiveRequest();
             }
 
             try (TaskTimeoutScheduler.TimeoutRegistration timeoutReg = TaskTimeoutScheduler.getInstance().scheduleTimeout(
@@ -361,11 +349,9 @@ public class TranscriptionWorker extends Worker {
         }
 
         if (!outcome.isError) {
-            VibrationUtils.vibrateCompletion(getApplicationContext());
             if (finalOutputText != null && finalOutputText.getBytes(StandardCharsets.UTF_8).length <= 8000) {
                 outputBuilder.putString(KEY_RESULT, finalOutputText);
             }
-            return Result.success(outputBuilder.build());
         } else {
             if (finalOutputText != null && finalOutputText.getBytes(StandardCharsets.UTF_8).length > 8000) {
                 int limit = Math.min(finalOutputText.length(), 2000);
@@ -377,8 +363,8 @@ public class TranscriptionWorker extends Worker {
             if (finalOutputText != null) {
                 outputBuilder.putString(KEY_ERROR, finalOutputText);
             }
-            return Result.failure(outputBuilder.build());
         }
+        return Result.success(outputBuilder.build());
     }
 
     private boolean isCancelledRequested() {

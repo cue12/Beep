@@ -214,6 +214,7 @@ public class MainViewModel extends AndroidViewModel {
         );
 
         this.taskUiStateCoordinator = new TaskUiStateCoordinator(
+                application,
                 taskRepository,
                 settingsManager,
                 taskExecutionCoordinator
@@ -251,7 +252,7 @@ public class MainViewModel extends AndroidViewModel {
     }
 
     private boolean hasRunningTranscriptionTask() {
-        return AppExecutionStateTracker.hasRunningTask(taskRepository.getTasksSnapshot());
+        return taskRepository.hasRunningTask();
     }
 
     public void finishRecording() {
@@ -522,7 +523,7 @@ public class MainViewModel extends AndroidViewModel {
     }
 
     public void clearAllResources(boolean unloadNativeModel) {
-        if (TranscriptionTaskViewModel.isAnyTranscriptionRunning()) {
+        if (hasRunningTranscriptionTask()) {
             showUserMessage(getApplication().getString(R.string.cannot_clear_running_tasks));
             return;
         }

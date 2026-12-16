@@ -1,24 +1,25 @@
 package il.co.bensavit.beep;
 
-import android.app.Application;
-
 import androidx.annotation.NonNull;
 import androidx.arch.core.executor.ArchTaskExecutor;
 import androidx.arch.core.executor.TaskExecutor;
+import androidx.work.OneTimeWorkRequest;
 
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
+import java.io.File;
+
+import il.co.bensavit.beep.services.TranscriptionWorker;
+
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.assertNotNull;
 
 public class TranscriptionTaskViewModelTest {
 
     @Before
     public void setUp() {
-        TranscriptionTaskViewModel.setActiveTaskCount(0);
         ArchTaskExecutor.getInstance().setDelegate(new TaskExecutor() {
             @Override
             public void executeOnDiskIO(@NonNull Runnable runnable) {
@@ -39,28 +40,16 @@ public class TranscriptionTaskViewModelTest {
 
     @After
     public void tearDown() {
-        TranscriptionTaskViewModel.setActiveTaskCount(0);
         ArchTaskExecutor.getInstance().setDelegate(null);
     }
 
     @Test
-    public void testUpdateTranscriptionRunning_incrementsAndDecrementsCorrectly() {
-        assertFalse("Initial running state should be false", TranscriptionTaskViewModel.isAnyTranscriptionRunning());
-
-        TranscriptionTaskViewModel.updateTranscriptionRunning(true);
-        assertTrue("Running state should be true when count > 0", TranscriptionTaskViewModel.isAnyTranscriptionRunning());
-        assertEquals("Active task count should be 1", 1, TranscriptionTaskViewModel.getActiveTaskCount());
-
-        TranscriptionTaskViewModel.updateTranscriptionRunning(false);
-        assertFalse("Running state should be false when count is 0", TranscriptionTaskViewModel.isAnyTranscriptionRunning());
-        assertEquals("Active task count should be 0", 0, TranscriptionTaskViewModel.getActiveTaskCount());
-    }
-
-    @Test
-    public void testInitTask_acceptsTaskKey() {
-        TranscriptionTaskViewModel viewModel = new TranscriptionTaskViewModel(new Application());
-        String taskKey = "task_test_key_123";
-
-        viewModel.initTask(taskKey, null);
+    public void testCreateWorkRequest_createsValidRequestData() {
+        File file = new File("/storage/test.wav");
+        OneTimeWorkRequest request = TranscriptionTaskViewModel.createWorkRequest(file, "en", false, "task_123");
+        assertNotNull(request);
+        assertEquals(file.getAbsolutePath(), request.getWorkSpec().input.getString(TranscriptionWorker.KEY_FILE_PATH));
+        assertEquals("en", request.getWorkSpec().input.getString(TranscriptionWorker.KEY_LANGUAGE));
+        assertEquals("task_123", request.getWorkSpec().input.getString(TranscriptionWorker.KEY_TASK_KEY));
     }
 }

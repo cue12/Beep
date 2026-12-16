@@ -38,6 +38,7 @@ import java.util.regex.Pattern;
 
 import il.co.bensavit.beep.data.AppExecutionState;
 import il.co.bensavit.beep.data.ModelRepository;
+import il.co.bensavit.beep.data.TaskRepository;
 import il.co.bensavit.beep.databinding.ActivityMainBinding;
 import il.co.bensavit.beep.single.LocalWhisper;
 import il.co.bensavit.beep.ui.HistoryFilePicker;
@@ -123,7 +124,7 @@ public class MainActivity extends AppCompatActivity {
 
         binding.toolbar.setOnMenuItemClickListener(item -> {
             if (item.getItemId() == R.id.action_mode_toggle) {
-                if (TranscriptionTaskViewModel.isAnyTranscriptionRunning() || Boolean.TRUE.equals(TranscriptionTaskViewModel.isTranscriptionRunning.getValue())) {
+                if (TaskRepository.getInstance(this).hasRunningTask()) {
                     showSnackbar(getString(R.string.cannot_clear_running_tasks));
                     return true;
                 }
@@ -171,7 +172,7 @@ public class MainActivity extends AppCompatActivity {
                     new GeminiConfigDialogFragment().show(getSupportFragmentManager(), "GeminiConfig");
                 }
             } else {
-                if (!Boolean.TRUE.equals(TranscriptionTaskViewModel.isTranscriptionRunning.getValue())) {
+                if (!Boolean.TRUE.equals(il.co.bensavit.beep.data.TaskRepository.getInstance(this).isAnyTaskRunningLiveData.getValue())) {
                     onDownloadModelClick(null);
                 }
             }
@@ -420,7 +421,7 @@ public class MainActivity extends AppCompatActivity {
             @Override
             public boolean onFling(MotionEvent e1, @NonNull MotionEvent e2, float velocityX, float velocityY) {
                 if (e1 == null) return false;
-                if (Boolean.TRUE.equals(TranscriptionTaskViewModel.isTranscriptionRunning.getValue())) {
+                if (Boolean.TRUE.equals(il.co.bensavit.beep.data.TaskRepository.getInstance(MainActivity.this).isAnyTaskRunningLiveData.getValue())) {
                     return false;
                 }
                 float diffX = e2.getX() - e1.getX();
@@ -530,7 +531,7 @@ public class MainActivity extends AppCompatActivity {
             }
         });
 
-        TranscriptionTaskViewModel.isTranscriptionRunning.observe(this, isRunning -> {
+        il.co.bensavit.beep.data.TaskRepository.getInstance(this).isAnyTaskRunningLiveData.observe(this, isRunning -> {
             boolean running = Boolean.TRUE.equals(isRunning);
             MenuItem modelItem = binding.toolbar.getMenu().findItem(R.id.action_download_model);
             if (modelItem != null) {
@@ -545,11 +546,10 @@ public class MainActivity extends AppCompatActivity {
             }
             updateRecordMenuItemState();
             updateBackgroundAnimatorState();
+            updateModelSubtitle();
         });
 
         viewModel.appExecutionState.observe(this, state -> updateRecordMenuItemState());
-
-        TranscriptionTaskViewModel.activeTaskCount.observe(this, count -> updateModelSubtitle());
 
         viewModel.userMessage.observe(this, userMessage -> {
             if (userMessage != null && userMessage.message != null && !userMessage.message.isEmpty() && binding != null) {
@@ -706,7 +706,7 @@ public class MainActivity extends AppCompatActivity {
     private void updateRecordMenuItemState() {
         if (binding == null) return;
         boolean busy = (viewModel != null && viewModel.getExecutionState() != AppExecutionState.IDLE)
-                || TranscriptionTaskViewModel.isAnyTranscriptionRunning();
+                || TaskRepository.getInstance(this).hasRunningTask();
         MenuItem recordItem = binding.toolbar.getMenu().findItem(R.id.action_record_audio);
         if (recordItem != null) {
             recordItem.setEnabled(!busy);
@@ -719,7 +719,7 @@ public class MainActivity extends AppCompatActivity {
     private void onRecordAudioClick() {
         AppExecutionState state = viewModel.getExecutionState();
         if (state != AppExecutionState.IDLE
-                || TranscriptionTaskViewModel.isAnyTranscriptionRunning()) {
+                || TaskRepository.getInstance(this).hasRunningTask()) {
             int messageRes = state == AppExecutionState.RECORDING
                     ? R.string.system_busy_recording
                     : R.string.cannot_record_while_transcribing;
@@ -794,7 +794,7 @@ public class MainActivity extends AppCompatActivity {
 
         String subtitleText = ModelUtils.formatModelSubtitle(this, displayName, isOnline, isReady);
 
-        int activeTasks = TranscriptionTaskViewModel.getActiveTaskCount();
+        int activeTasks = TaskRepository.getInstance(this).getActiveTaskCount();
         if (activeTasks > 0) {
             binding.toolbar.setSubtitle(subtitleText + " • " + getString(R.string.background_tasks_running, activeTasks));
         } else {
@@ -825,7 +825,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void performClear(boolean unloadNativeModel) {
-        if (TranscriptionTaskViewModel.isAnyTranscriptionRunning() || (viewModel != null && viewModel.getExecutionState() != AppExecutionState.IDLE)) {
+        if (TaskRepository.getInstance(this).hasRunningTask() || (viewModel != null && viewModel.getExecutionState() != AppExecutionState.IDLE)) {
             showSnackbar(getString(R.string.cannot_clear_running_tasks));
             return;
         }
@@ -837,7 +837,7 @@ public class MainActivity extends AppCompatActivity {
                 .setTitle(titleRes)
                 .setMessage(messageRes)
                 .setPositiveButton(R.string.button_clear, (dialog, which) -> {
-                    if (TranscriptionTaskViewModel.isAnyTranscriptionRunning() || (viewModel != null && viewModel.getExecutionState() != AppExecutionState.IDLE)) {
+                    if (TaskRepository.getInstance(this).hasRunningTask() || (viewModel != null && viewModel.getExecutionState() != AppExecutionState.IDLE)) {
                         showSnackbar(getString(R.string.cannot_clear_running_tasks));
                         return;
                     }
@@ -1105,6 +1105,14 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void showResendTaskDialog(@NonNull TaskCardUiState item) {
+        // Disallow resending tasks while actively RUNNING to protect in-progress
+        // native Whisper C++ or Gemini API inference from being prematurely aborted
+        // and to prevent scheduling duplicate background WorkManager jobs.
+        if (item.isRunning()) {
+            showSnackbar(getString(R.string.cannot_resend_running_task));
+            return;
+        }
+
         new MaterialAlertDialogBuilder(this)
                 .setTitle(R.string.dialog_resend_title)
                 .setMessage(getString(R.string.dialog_resend_message, item.fileName))
@@ -1179,7 +1187,7 @@ public class MainActivity extends AppCompatActivity {
 
     private void updateBackgroundAnimatorState() {
         if (backgroundAnimator != null && binding != null && viewModel != null) {
-            if (Boolean.TRUE.equals(TranscriptionTaskViewModel.isAnyTranscriptionRunning())) {
+            if (Boolean.TRUE.equals(il.co.bensavit.beep.data.TaskRepository.getInstance(this).isAnyTaskRunningLiveData.getValue())) {
                 backgroundAnimator.pause(binding.getRoot());
             } else {
                 backgroundAnimator.start(binding.getRoot());

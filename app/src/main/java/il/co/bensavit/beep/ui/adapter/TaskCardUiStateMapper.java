@@ -15,8 +15,8 @@ import il.co.bensavit.beep.data.TaskStatus;
 
 /**
  * Pure functional mapper transforming persistent {@link TaskEntry} lists, sort preferences,
- * and transient {@link TaskProgress} state into sorted immutable {@link TaskCardUiState}
- * snapshots, plus granular DiffUtil payload classification.
+ * and progress state into sorted immutable {@link TaskCardUiState} snapshots, plus granular
+ * DiffUtil payload classification.
  *
  * <p><b>Architecture Metadata:</b></p>
  * <ul>
@@ -38,10 +38,29 @@ public final class TaskCardUiStateMapper {
     public static List<TaskCardUiState> mapSortedList(
             @Nullable List<TaskEntry> entries,
             boolean newestFirst,
+            @Nullable String defaultModelName
+    ) {
+        return mapSortedList(entries, newestFirst, null, defaultModelName, null);
+    }
+
+    @NonNull
+    public static List<TaskCardUiState> mapSortedList(
+            @Nullable List<TaskEntry> entries,
+            boolean newestFirst,
             @Nullable Map<String, TaskProgress> progressMap,
             @Nullable String defaultModelName
     ) {
         return mapSortedList(entries, newestFirst, progressMap, defaultModelName, null);
+    }
+
+    @NonNull
+    public static List<TaskCardUiState> mapSortedList(
+            @Nullable List<TaskEntry> entries,
+            boolean newestFirst,
+            @Nullable String defaultModelName,
+            @Nullable List<TaskCardUiState> previousItems
+    ) {
+        return mapSortedList(entries, newestFirst, null, defaultModelName, previousItems);
     }
 
     @NonNull
@@ -95,10 +114,27 @@ public final class TaskCardUiStateMapper {
     @NonNull
     public static TaskCardUiState mapSingle(
             @NonNull TaskEntry entry,
+            @Nullable String defaultModelName
+    ) {
+        return mapSingle(entry, null, defaultModelName, null);
+    }
+
+    @NonNull
+    public static TaskCardUiState mapSingle(
+            @NonNull TaskEntry entry,
             @Nullable Map<String, TaskProgress> progressMap,
             @Nullable String defaultModelName
     ) {
         return mapSingle(entry, progressMap, defaultModelName, null);
+    }
+
+    @NonNull
+    public static TaskCardUiState mapSingle(
+            @NonNull TaskEntry entry,
+            @Nullable String defaultModelName,
+            @Nullable TaskCardUiState previousItem
+    ) {
+        return mapSingle(entry, null, defaultModelName, previousItem);
     }
 
     @NonNull
@@ -112,8 +148,9 @@ public final class TaskCardUiStateMapper {
         TaskProgress liveProgress = isRunning && progressMap != null
                 ? progressMap.get(entry.taskKey)
                 : null;
+        TaskProgress previousProgress = previousItem != null ? previousItem.progress : null;
         TaskProgress effectiveProgress = isRunning
-                ? (liveProgress != null ? liveProgress : TaskProgress.starting())
+                ? (liveProgress != null ? liveProgress : TaskProgressParser.parse(previousProgress, entry.progressMsg, entry.modelName))
                 : TaskProgress.starting();
 
         String resolvedModel = resolveModelName(

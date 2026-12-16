@@ -233,12 +233,24 @@ public class TranscriptionTaskViewHolder extends RecyclerView.ViewHolder {
             if (!progressBar.isIndeterminate()) {
                 progressBar.setIndeterminate(true);
             }
-            if (progress.message != null && !progress.message.isEmpty()) {
-                statusTv.setText(progress.message);
-            } else {
-                statusTv.setText(R.string.transcription_starting);
-            }
+            statusTv.setText(formatRunningStatusText(context, item));
         }
+    }
+
+    @NonNull
+    static String formatRunningStatusText(@NonNull Context context, @NonNull TaskCardUiState item) {
+        TaskProgress progress = item.progress;
+        if (progress.isModelSelectedStatus) {
+            String displayName = ModelUtils.formatModelDisplayName(context, item.resolvedModelName);
+            return context.getResources().getString(R.string.model_subtitle, displayName);
+        }
+        if (!progress.isIndeterminate()) {
+            return context.getResources().getString(R.string.transcribing_progress);
+        }
+        if (progress.message != null && !progress.message.isEmpty()) {
+            return progress.message;
+        }
+        return context.getResources().getString(R.string.transcription_starting);
     }
 
     public void bindExpansion(@NonNull TaskCardUiState item, boolean animate) {

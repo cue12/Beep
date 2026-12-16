@@ -99,7 +99,7 @@ BELANGRIJK: Privacy kan niet worden gegarandeerd wanneer je de onlinemodus gebru
     <string name="please_wait_model_loading">Wacht terwijl het model wordt geladen…</string>
     <string name="copying_shared_file">Gedeeld bestand kopiëren…</string>
     <string name="converting_shared_file">Audioformaat converteren…</string>
-    <string name="transcription_starting">Transcriptie starten…</string>
+    <string name="transcription_starting">Transcriptie voorbereiden…</string>
     <string name="transcribing_progress">Bezig met transcriberen…</string>
     <string name="transcription_cancelled">Transcriptie geannuleerd.</string>
     <string name="error_conversion_failed">Fout: Audio converteren naar WAV mislukt. Het formaat wordt mogelijk niet ondersteund.</string>
@@ -215,6 +215,7 @@ Je kunt deze zelfstudie later opnieuw starten via \'Zelfstudie starten\' in het 
     <string name="dialog_clear_active_title">Taken annuleren en resources wissen?</string>
     <string name="dialog_clear_active_message">Er worden momenteel een of meer transcripties uitgevoerd. Als je wist, worden alle taken gestopt en modellen uit het geheugen verwijderd. Doorgaan?</string>
     <string name="cannot_clear_running_tasks">Wissen is niet mogelijk zolang er taken actief zijn.</string>
+    <string name="cannot_resend_running_task">Een actieve taak kan niet opnieuw worden verzonden.</string>
     <string name="check_for_updates">Controleren op updates</string>
     <string name="update_checking">Controleren op updates…</string>
     <string name="update_latest">Je gebruikt de nieuwste versie van Beep!</string>

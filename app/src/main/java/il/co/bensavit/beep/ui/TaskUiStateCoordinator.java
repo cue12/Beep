@@ -1,11 +1,14 @@
 package il.co.bensavit.beep.ui;
 
+import android.content.Context;
+
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.lifecycle.LiveData;
 import androidx.lifecycle.MediatorLiveData;
 import androidx.lifecycle.MutableLiveData;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -15,10 +18,11 @@ import il.co.bensavit.beep.TaskExecutionCoordinator;
 import il.co.bensavit.beep.data.SettingsManager;
 import il.co.bensavit.beep.data.TaskEntry;
 import il.co.bensavit.beep.data.TaskRepository;
+import il.co.bensavit.beep.data.TaskStatus;
 import il.co.bensavit.beep.ui.adapter.TaskCardUiState;
 import il.co.bensavit.beep.ui.adapter.TaskCardUiStateMapper;
-import il.co.bensavit.beep.ui.adapter.TaskProgress;
 import il.co.bensavit.beep.ui.adapter.TaskResultParser;
+import il.co.bensavit.beep.utils.VibrationUtils;
 
 /**
  * Single-responsibility coordinator acting as a reactive pipeline for task UI state mapping,
@@ -38,6 +42,7 @@ import il.co.bensavit.beep.ui.adapter.TaskResultParser;
  */
 public class TaskUiStateCoordinator {
 
+    private final Context appContext;
     private final TaskRepository taskRepository;
     private final SettingsManager settingsManager;
     private final TaskExecutionCoordinator taskExecutionCoordinator;
@@ -51,11 +56,15 @@ public class TaskUiStateCoordinator {
     private final MediatorLiveData<List<TaskCardUiState>> _taskUiItems = new MediatorLiveData<>();
     public final LiveData<List<TaskCardUiState>> taskUiItems = _taskUiItems;
 
+    private final Map<String, TaskStatus> previousStatusMap = new HashMap<>();
+
     public TaskUiStateCoordinator(
+            @Nullable Context context,
             @NonNull TaskRepository taskRepository,
             @NonNull SettingsManager settingsManager,
             @NonNull TaskExecutionCoordinator taskExecutionCoordinator
     ) {
+        this.appContext = context != null ? context.getApplicationContext() : null;
         this.taskRepository = taskRepository;
         this.settingsManager = settingsManager;
         this.taskExecutionCoordinator = taskExecutionCoordinator;
@@ -63,10 +72,17 @@ public class TaskUiStateCoordinator {
         setupTaskUiItemsMediator();
     }
 
+    public TaskUiStateCoordinator(
+            @NonNull TaskRepository taskRepository,
+            @NonNull SettingsManager settingsManager,
+            @NonNull TaskExecutionCoordinator taskExecutionCoordinator
+    ) {
+        this(null, taskRepository, settingsManager, taskExecutionCoordinator);
+    }
+
     private void setupTaskUiItemsMediator() {
         _taskUiItems.addSource(taskRepository.getTasksLiveData(), tasks -> rebuildTaskUiItems());
         _taskUiItems.addSource(settingsManager.isSortTasksNewestFirstLiveData, newestFirst -> rebuildTaskUiItems());
-        _taskUiItems.addSource(taskExecutionCoordinator.taskProgressMap, progressMap -> rebuildTaskUiItems());
         _taskUiItems.addSource(settingsManager.isGeminiSelectedLiveData, selected -> rebuildTaskUiItems());
         _taskUiItems.addSource(settingsManager.modelNameLiveData, model -> rebuildTaskUiItems());
         _taskUiItems.addSource(settingsManager.geminiModelNameLiveData, model -> rebuildTaskUiItems());
@@ -75,16 +91,28 @@ public class TaskUiStateCoordinator {
     public void rebuildTaskUiItems() {
         List<TaskEntry> tasks = taskRepository.getTasksLiveData().getValue();
         boolean newestFirst = settingsManager.isSortTasksNewestFirst();
-        Map<String, TaskProgress> progressMap = taskExecutionCoordinator.taskProgressMap.getValue();
         String defaultModelName = settingsManager.isGeminiSelected()
                 ? settingsManager.getGeminiModelName()
                 : settingsManager.getModelName();
+
+        if (tasks != null) {
+            for (TaskEntry entry : tasks) {
+                if (entry != null) {
+                    TaskStatus previous = previousStatusMap.get(entry.taskKey);
+                    if (previous == TaskStatus.RUNNING && entry.status == TaskStatus.SUCCEEDED) {
+                        if (appContext != null) {
+                            VibrationUtils.vibrateCompletion(appContext);
+                        }
+                    }
+                    previousStatusMap.put(entry.taskKey, entry.status);
+                }
+            }
+        }
 
         List<TaskCardUiState> previous = _taskUiItems.getValue();
         List<TaskCardUiState> next = TaskCardUiStateMapper.mapSortedList(
                 tasks,
                 newestFirst,
-                progressMap,
                 defaultModelName,
                 previous
         );
@@ -135,9 +163,9 @@ public class TaskUiStateCoordinator {
     public void dispose() {
         _taskUiItems.removeSource(taskRepository.getTasksLiveData());
         _taskUiItems.removeSource(settingsManager.isSortTasksNewestFirstLiveData);
-        _taskUiItems.removeSource(taskExecutionCoordinator.taskProgressMap);
         _taskUiItems.removeSource(settingsManager.isGeminiSelectedLiveData);
         _taskUiItems.removeSource(settingsManager.modelNameLiveData);
         _taskUiItems.removeSource(settingsManager.geminiModelNameLiveData);
+        previousStatusMap.clear();
     }
 }
