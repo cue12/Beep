@@ -43,6 +43,7 @@ import il.co.bensavit.beep.single.LocalWhisper;
 import il.co.bensavit.beep.ui.HistoryFilePicker;
 import il.co.bensavit.beep.ui.ModelPickerAndDownloader;
 import il.co.bensavit.beep.ui.TutorialManager;
+import il.co.bensavit.beep.ui.dialogs.UiLanguagePickerDialogFragment;
 import il.co.bensavit.beep.ui.adapter.TaskActionListener;
 import il.co.bensavit.beep.ui.adapter.TaskCardUiState;
 import il.co.bensavit.beep.ui.adapter.TranscriptionTaskAdapter;
@@ -130,6 +131,9 @@ public class MainActivity extends AppCompatActivity {
                 return true;
             } else if (item.getItemId() == R.id.action_select_language) {
                 showLanguagePickerDialog();
+                return true;
+            } else if (item.getItemId() == R.id.action_select_ui_language) {
+                new UiLanguagePickerDialogFragment().show(getSupportFragmentManager(), UiLanguagePickerDialogFragment.TAG);
                 return true;
             } else if (item.getItemId() == R.id.action_download_model) {
                 onDownloadModelClick(null);

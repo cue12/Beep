@@ -337,7 +337,7 @@ public class AudioRecordControlStateEvaluatorTest {
     }
 
     @Test
-    public void evaluate_bareState_true_returnsSaveTaskStringResAndEnablesPositiveButton() {
+    public void evaluate_bareState_true_returnsSetupAndTranscribeStringRes_andShowsNotice() {
         ControlState state = AudioRecordControlStateEvaluator.evaluate(
                 AudioState.PAUSED, false, true, 5000, 10000, false, AppExecutionState.IDLE, true
         );
@@ -345,11 +345,12 @@ public class AudioRecordControlStateEvaluatorTest {
         assertTrue(state.isPlayEnabled);
         assertTrue(state.isRecordEnabled);
         assertTrue(state.isTranscribeEnabled);
-        assertEquals(R.string.button_save_task, state.positiveButtonTextRes);
+        assertEquals(R.string.button_setup_and_transcribe, state.positiveButtonTextRes);
+        assertTrue(state.isBareStateNoticeVisible);
     }
 
     @Test
-    public void evaluate_bareState_false_returnsTranscribeStringRes() {
+    public void evaluate_bareState_false_returnsTranscribeStringRes_andHidesNotice() {
         ControlState state = AudioRecordControlStateEvaluator.evaluate(
                 AudioState.PAUSED, false, true, 5000, 10000, false, AppExecutionState.IDLE, false
         );
@@ -358,5 +359,6 @@ public class AudioRecordControlStateEvaluatorTest {
         assertTrue(state.isRecordEnabled);
         assertTrue(state.isTranscribeEnabled);
         assertEquals(R.string.button_transcribe, state.positiveButtonTextRes);
+        assertFalse(state.isBareStateNoticeVisible);
     }
 }

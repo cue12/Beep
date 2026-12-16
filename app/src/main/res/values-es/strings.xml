@@ -6,6 +6,7 @@
     <string name="button_clear">Limpiar</string>
     <string name="button_transcribe">Transcribir</string>
     <string name="button_save_task">Guardar tarea</string>
+    <string name="button_setup_and_transcribe">Configurar motor y transcribir</string>
     <string name="mode_offline">⚡ Offline (Whisper)</string>
     <string name="mode_online">☁️ Online (Gemini)</string>
     <string name="model_none_loaded">Ningún modelo cargado</string>
@@ -39,6 +40,9 @@
     <string name="request_feature">Solicitar funciones / Dejar comentarios</string>
     <string name="language_selector_hint">Seleccione el idioma del audio</string>
     <string name="language_selector_title_format">Seleccione el idioma del audio (%1$s)</string>
+    <string name="action_select_ui_language">Idioma de la app</string>
+    <string name="dialog_ui_language_title">Seleccionar idioma de la app</string>
+    <string name="ui_language_system_default">Predeterminado del sistema</string>
     <string name="default_language">Automático</string>
     <string name="button_ok">Aceptar</string>
     <string name="button_close">Cerrar</string>
@@ -132,6 +136,7 @@
     <string name="audio_dialog_playing">Reproduciendo...</string>
     <string name="audio_dialog_recording">Grabando...</string>
     <string name="audio_dialog_transcribing_notice">Hay una transcripción en curso.</string>
+    <string name="audio_dialog_bare_state_notice">Se requiere un modelo Whisper local (~75MB–140MB) o clave de API de Gemini para transcribir audio.</string>
     <string name="cannot_record_while_transcribing">No se puede grabar mientras hay una transcripción en curso.</string>
     <string name="system_busy_recording">El sistema está ocupado grabando audio. Por favor, espere.</string>
     <string name="permission_record_audio_required">Se requiere permiso de micrófono para grabar audio.</string>

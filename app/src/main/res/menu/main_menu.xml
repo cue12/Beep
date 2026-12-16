@@ -5,8 +5,8 @@
         android:title="@string/mode_selector_title"
         app:showAsAction="never" />
     <item
-        android:id="@+id/action_select_language"
-        android:title="@string/language_selector_hint"
+        android:id="@+id/action_select_ui_language"
+        android:title="@string/action_select_ui_language"
         app:showAsAction="never" />
     <item
         android:id="@+id/action_record_audio"
@@ -27,6 +27,10 @@
     <item
         android:id="@+id/action_transcription_options"
         android:title="@string/action_transcription_options"
+        app:showAsAction="never" />
+    <item
+        android:id="@+id/action_select_language"
+        android:title="@string/language_selector_hint"
         app:showAsAction="never" />
     <item
         android:id="@+id/action_gemini_help"

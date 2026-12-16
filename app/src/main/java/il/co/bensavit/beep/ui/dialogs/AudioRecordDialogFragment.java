@@ -22,6 +22,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AlertDialog;
 import androidx.core.content.ContextCompat;
+import androidx.appcompat.app.AppCompatActivity;
 import androidx.fragment.app.DialogFragment;
 import androidx.lifecycle.ViewModelProvider;
 
@@ -33,8 +34,10 @@ import java.util.Locale;
 
 import il.co.bensavit.beep.MainViewModel;
 import il.co.bensavit.beep.R;
+import il.co.bensavit.beep.SettingsViewModel;
 import il.co.bensavit.beep.audio.PcmWavRecorder;
 import il.co.bensavit.beep.data.AppExecutionState;
+import il.co.bensavit.beep.ui.ModelPickerAndDownloader;
 import il.co.bensavit.beep.utils.Logger;
 
 /**
@@ -52,6 +55,7 @@ public class AudioRecordDialogFragment extends DialogFragment {
     private static final String ARG_FILE_PATH = "arg_file_path";
     private static final String KEY_RECORDED_WAV_PATH = "key_recorded_wav_path";
     private static final String KEY_SAVED_PLAYBACK_POS_MS = "key_saved_playback_pos_ms";
+    private static final String KEY_ENGINE_SETUP_PENDING = "key_engine_setup_pending";
 
     public enum AudioState {
         PAUSED,
@@ -71,12 +75,14 @@ public class AudioRecordDialogFragment extends DialogFragment {
 
     private int savedPlaybackPosMs = 0;
     private boolean isSeekPending = false;
+    private boolean isEngineSetupPending = false;
     private AudioState currentState = AudioState.PAUSED;
 
     private TextView fileNameTextView;
     private TextView statusTextView;
     private TextView timerTextView;
     private TextView noticeTextView;
+    private TextView bareStateNoticeTextView;
 
     private MaterialButton rewindButton;
     private MaterialButton playButton;
@@ -240,6 +246,7 @@ public class AudioRecordDialogFragment extends DialogFragment {
                 }
             }
             savedPlaybackPosMs = Math.max(0, savedInstanceState.getInt(KEY_SAVED_PLAYBACK_POS_MS, 0));
+            isEngineSetupPending = savedInstanceState.getBoolean(KEY_ENGINE_SETUP_PENDING, false);
         } else if (!isReadOnlyPlayback() && viewModel.getExecutionState() == AppExecutionState.RECORDING) {
             viewModel.finishRecording();
         }
@@ -249,6 +256,7 @@ public class AudioRecordDialogFragment extends DialogFragment {
         statusTextView = view.findViewById(R.id.text_recording_status);
         timerTextView = view.findViewById(R.id.text_timer);
         noticeTextView = view.findViewById(R.id.text_transcribing_notice);
+        bareStateNoticeTextView = view.findViewById(R.id.text_bare_state_notice);
 
         rewindButton = view.findViewById(R.id.button_rewind);
         playButton = view.findViewById(R.id.button_play);
@@ -261,7 +269,16 @@ public class AudioRecordDialogFragment extends DialogFragment {
 
         viewModel.taskUiItems.observe(this, items -> syncPlaybackWithTranscriptionState());
         viewModel.appExecutionState.observe(this, state -> syncPlaybackWithTranscriptionState());
-        viewModel.isBareState.observe(this, isBare -> updateUiControlsState());
+        viewModel.isBareState.observe(this, isBare -> {
+            updateUiControlsState();
+            if (Boolean.FALSE.equals(isBare) && isEngineSetupPending) {
+                isEngineSetupPending = false;
+                File targetFile = resolveValidAudioFile();
+                if (targetFile != null && currentState == AudioState.PAUSED && viewModel != null && viewModel.getExecutionState() == AppExecutionState.IDLE) {
+                    executeTranscription(targetFile);
+                }
+            }
+        });
 
         int dialogTitleRes = isReadOnlyPlayback()
                 ? R.string.audio_player_dialog_title
@@ -367,6 +384,49 @@ public class AudioRecordDialogFragment extends DialogFragment {
             updateUiControlsState();
             return;
         }
+
+        if (viewModel.isBareState()) {
+            isEngineSetupPending = true;
+            if (getActivity() instanceof AppCompatActivity activity) {
+                SettingsViewModel settingsViewModel = new ViewModelProvider(activity).get(SettingsViewModel.class);
+                ModelPickerAndDownloader.show(activity, viewModel, settingsViewModel, null, new ModelPickerAndDownloader.OnModelLoadingListener() {
+                    @Override
+                    public void onLoadingStarted() {}
+
+                    @Override
+                    public void onLoadingFinished() {
+                        if (isAdded() && viewModel != null) {
+                            if (!viewModel.isBareState()) {
+                                isEngineSetupPending = false;
+                                File fileToTranscribe = resolveValidAudioFile();
+                                if (fileToTranscribe != null) {
+                                    executeTranscription(fileToTranscribe);
+                                } else {
+                                    handleMissingAudioFile();
+                                }
+                            } else {
+                                viewModel.showUserMessage(getString(R.string.model_not_loaded_message));
+                            }
+                        }
+                    }
+
+                    @Override
+                    public void onError(String message) {
+                        if (viewModel != null) {
+                            viewModel.showUserMessage(message);
+                        }
+                    }
+                });
+            } else if (viewModel != null && isAdded()) {
+                viewModel.showUserMessage(getString(R.string.model_not_loaded_message));
+            }
+            return;
+        }
+
+        executeTranscription(targetFile);
+    }
+
+    private void executeTranscription(@NonNull File targetFile) {
         final File tempFileToCleanup;
         if (!isReadOnlyPlayback() && targetFile.equals(recordedWavFile)) {
             tempFileToCleanup = recordedWavFile;
@@ -375,13 +435,13 @@ public class AudioRecordDialogFragment extends DialogFragment {
         } else {
             tempFileToCleanup = null;
         }
+
         releaseMediaPlayer();
         if (viewModel != null) {
-            boolean isBareState = viewModel.isBareState();
             viewModel.handleSharedUri(
                     Uri.fromFile(targetFile),
                     targetFile.getName(),
-                    !isBareState,
+                    true,
                     tempFileToCleanup
             );
         }
@@ -482,6 +542,10 @@ public class AudioRecordDialogFragment extends DialogFragment {
 
         if (noticeTextView != null) {
             noticeTextView.setVisibility(controlState.isTranscribingNoticeVisible ? View.VISIBLE : View.GONE);
+        }
+
+        if (bareStateNoticeTextView != null) {
+            bareStateNoticeTextView.setVisibility(controlState.isBareStateNoticeVisible ? View.VISIBLE : View.GONE);
         }
     }
 
@@ -918,6 +982,7 @@ public class AudioRecordDialogFragment extends DialogFragment {
     }
 
     private void cleanupOnCancelOrDismiss() {
+        isEngineSetupPending = false;
         timerHandler.removeCallbacksAndMessages(null);
         if (currentState == AudioState.RECORDING || wavRecorder.isRecording()) {
             wavRecorder.stop();
@@ -1014,6 +1079,7 @@ public class AudioRecordDialogFragment extends DialogFragment {
             outState.putString(KEY_RECORDED_WAV_PATH, recordedWavFile.getAbsolutePath());
         }
         outState.putInt(KEY_SAVED_PLAYBACK_POS_MS, savedPlaybackPosMs);
+        outState.putBoolean(KEY_ENGINE_SETUP_PENDING, isEngineSetupPending);
     }
 
     @Override

@@ -6,6 +6,7 @@
     <string name="button_clear">Clear</string>
     <string name="button_transcribe">Transcribe</string>
     <string name="button_save_task">Save Task</string>
+    <string name="button_setup_and_transcribe">Set Up Engine &amp; Transcribe</string>
     <string name="mode_offline">⚡ Offline (Whisper)</string>
     <string name="mode_online">☁️ Online (Gemini)</string>
     <string name="model_none_loaded">No Model Loaded</string>
@@ -39,6 +40,9 @@
     <string name="request_feature">Request Features / Leave Feedback</string>
     <string name="language_selector_hint">Select Audio Language</string>
     <string name="language_selector_title_format">Select Audio Language (%1$s)</string>
+    <string name="action_select_ui_language">App UI Language</string>
+    <string name="dialog_ui_language_title">Select App Language</string>
+    <string name="ui_language_system_default">System Default</string>
     <string name="default_language">Auto</string>
     <string name="button_ok">OK</string>
     <string name="button_close">Close</string>
@@ -133,6 +137,7 @@
     <string name="audio_dialog_playing">Playing...</string>
     <string name="audio_dialog_recording">Recording...</string>
     <string name="audio_dialog_transcribing_notice">Transcription is currently in progress.</string>
+    <string name="audio_dialog_bare_state_notice">A local Whisper model (~75MB–140MB) or Gemini API key is required to transcribe audio.</string>
     <string name="cannot_record_while_transcribing">Cannot record while transcription is running.</string>
     <string name="system_busy_recording">System busy processing audio recording. Please wait.</string>
     <string name="permission_record_audio_required">Microphone permission is required to record audio.</string>

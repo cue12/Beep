@@ -15,6 +15,7 @@ import java.util.function.Consumer;
 import il.co.bensavit.beep.app.App;
 import il.co.bensavit.beep.data.SettingsManager;
 import il.co.bensavit.beep.services.GeminiService;
+import il.co.bensavit.beep.utils.AppLocaleManager;
 import il.co.bensavit.beep.utils.Logger;
 
 /**
@@ -23,7 +24,7 @@ import il.co.bensavit.beep.utils.Logger;
  *
  * <p>Consumes and mutates persistent settings via the reactive {@link SettingsManager} SSOT
  * so all screens and ViewModels remain automatically synchronized without duplicate state.</p>
- *
+
  * <p><b>Architecture Metadata:</b></p>
  * <ul>
  *   <li><b>Threading Model:</b> Main Thread (UI Thread / State Owner) - Dispatches Gemini API requests asynchronously</li>
@@ -43,6 +44,7 @@ public class SettingsViewModel extends AndroidViewModel {
     public final LiveData<String> currentModelName;
     public final LiveData<String> geminiModelName;
     public final LiveData<String> language;
+    public final LiveData<String> uiLanguage;
     public final LiveData<Boolean> isSortTasksNewestFirst;
     public final LiveData<Boolean> isGeminiSummaryEnabled;
     public final LiveData<Boolean> isVibrationEnabledLiveData;
@@ -65,6 +67,7 @@ public class SettingsViewModel extends AndroidViewModel {
         this.currentModelName = settingsManager.modelNameLiveData;
         this.geminiModelName = settingsManager.geminiModelNameLiveData;
         this.language = settingsManager.languageLiveData;
+        this.uiLanguage = settingsManager.uiLanguageLiveData;
         this.isSortTasksNewestFirst = settingsManager.isSortTasksNewestFirstLiveData;
         this.isGeminiSummaryEnabled = settingsManager.isGeminiSummaryEnabledLiveData;
         this.isVibrationEnabledLiveData = settingsManager.isVibrationEnabledLiveData;
@@ -149,6 +152,18 @@ public class SettingsViewModel extends AndroidViewModel {
 
     public void setLanguage(String languageCode) {
         settingsManager.setLanguage(languageCode);
+    }
+
+    public String getUiLanguage() {
+        return settingsManager.getUiLanguage();
+    }
+
+    public void setUiLanguage(String languageTag) {
+        settingsManager.setUiLanguage(languageTag);
+    }
+
+    public List<AppLocaleManager.AppLocale> getSupportedUiLocales(@NonNull android.content.Context context) {
+        return AppLocaleManager.getSupportedLocales(context);
     }
 
     public boolean isSortTasksNewestFirst() {

@@ -112,6 +112,9 @@ public class GeminiConfigDialogFragment extends DialogFragment {
                     if (input != null) {
                         String newKey = input.getText().toString().trim();
                         viewModel.setGeminiApiKey(newKey);
+                        if (!newKey.isEmpty()) {
+                            viewModel.setGeminiSelected(true);
+                        }
                     }
                 })
                 .setNegativeButton(R.string.button_cancel, null)

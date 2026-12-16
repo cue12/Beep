@@ -12,6 +12,7 @@ import androidx.security.crypto.EncryptedSharedPreferences;
 import androidx.security.crypto.MasterKey;
 
 import il.co.bensavit.beep.single.LocalWhisper;
+import il.co.bensavit.beep.utils.AppLocaleManager;
 
 /**
  * Single Source of Truth (SSOT) for application preferences and secure key configuration.
@@ -39,6 +40,7 @@ public class SettingsManager {
     private static final String KEY_GEMINI_API_KEY = "gemini_api_key";
     private static final String KEY_TUTORIAL_SHOWN = "tutorial_shown";
     private static final String KEY_LANGUAGE = "language";
+    private static final String KEY_UI_LANGUAGE = "ui_language";
     private static final String KEY_SORT_TASKS_NEWEST_FIRST = "sort_tasks_newest_first";
     private static final String KEY_GEMINI_SUMMARY_ENABLED = "gemini_summary_enabled";
     private static final String KEY_VIBRATION_ENABLED = "vibration_enabled";
@@ -61,6 +63,9 @@ public class SettingsManager {
 
     private final MutableLiveData<String> _language;
     public final LiveData<String> languageLiveData;
+
+    private final MutableLiveData<String> _uiLanguage;
+    public final LiveData<String> uiLanguageLiveData;
 
     private final MutableLiveData<Boolean> _isSortTasksNewestFirst;
     public final LiveData<Boolean> isSortTasksNewestFirstLiveData;
@@ -97,6 +102,9 @@ public class SettingsManager {
         this._language = new MutableLiveData<>(getLanguage());
         this.languageLiveData = this._language;
 
+        this._uiLanguage = new MutableLiveData<>(getUiLanguage());
+        this.uiLanguageLiveData = this._uiLanguage;
+
         this._isSortTasksNewestFirst = new MutableLiveData<>(isSortTasksNewestFirst());
         this.isSortTasksNewestFirstLiveData = this._isSortTasksNewestFirst;
 
@@ -114,6 +122,9 @@ public class SettingsManager {
 
         this._isBareState = new MutableLiveData<>(isBareState());
         this.isBareStateLiveData = this._isBareState;
+
+        // Apply initial UI locale on manager startup
+        AppLocaleManager.applyLocale(getUiLanguage());
     }
 
     private <T> void publish(@NonNull MutableLiveData<T> liveData, T value) {
@@ -273,6 +284,17 @@ public class SettingsManager {
     public void setLanguage(String language) {
         prefs.edit().putString(KEY_LANGUAGE, language).apply();
         publish(_language, language);
+    }
+
+    public String getUiLanguage() {
+        return prefs.getString(KEY_UI_LANGUAGE, AppLocaleManager.TAG_SYSTEM_DEFAULT);
+    }
+
+    public void setUiLanguage(String languageTag) {
+        String tagToSet = (languageTag != null && !languageTag.trim().isEmpty()) ? languageTag : AppLocaleManager.TAG_SYSTEM_DEFAULT;
+        prefs.edit().putString(KEY_UI_LANGUAGE, tagToSet).apply();
+        AppLocaleManager.applyLocale(tagToSet);
+        publish(_uiLanguage, tagToSet);
     }
 
     public boolean isSortTasksNewestFirst() {

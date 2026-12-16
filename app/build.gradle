@@ -43,7 +43,7 @@ android {
   buildTypes {
     debug {
       androidResources {
-        localeFilters += ["en"] // Optimize build speed by only including English resources in debug
+        localeFilters += ["en", "es", "he", "iw"] // Include Hebrew's legacy resource qualifier (iw).
       }
       ndk {
         // Build only common ABIs for development to save time.

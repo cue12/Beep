@@ -6,6 +6,7 @@
     <string name="button_clear">נקה</string>
     <string name="button_transcribe">תמלל</string>
     <string name="button_save_task">שמור משימה</string>
+    <string name="button_setup_and_transcribe">הגדר מנוע ותמלל</string>
     <string name="mode_offline">⚡ אופליין (Whisper)</string>
     <string name="mode_online">☁️ אונליין (Gemini)</string>
     <string name="model_none_loaded">לא נטען מודל</string>
@@ -39,6 +40,9 @@
     <string name="request_feature">בקש תכונות חדשות / שלח משוב</string>
     <string name="language_selector_hint">בחר שפת אודיו</string>
     <string name="language_selector_title_format">בחר שפת אודיו (%1$s)</string>
+    <string name="action_select_ui_language">שפת האפליקציה</string>
+    <string name="dialog_ui_language_title">בחר שפת אפליקציה</string>
+    <string name="ui_language_system_default">ברירת מחדל של המערכת</string>
     <string name="default_language">אוטומטי</string>
     <string name="button_ok">אישור</string>
     <string name="button_close">סגור</string>
@@ -132,6 +136,7 @@
     <string name="audio_dialog_playing">מנגן...</string>
     <string name="audio_dialog_recording">מקליט...</string>
     <string name="audio_dialog_transcribing_notice">תהליך תמלול מתבצע כעת.</string>
+    <string name="audio_dialog_bare_state_notice">נדרש מודל Whisper מקומי (~75MB–140MB) או מפתח API של Gemini כדי לתמלל אודיו.</string>
     <string name="cannot_record_while_transcribing">לא ניתן להקליט בזמן שתמלול פעיל.</string>
     <string name="system_busy_recording">המערכת עסוקה בהקלטת אודיו. אנא המתן.</string>
     <string name="permission_record_audio_required">נדרשת הרשאת מיקרופון כדי להקליט אודיו.</string>

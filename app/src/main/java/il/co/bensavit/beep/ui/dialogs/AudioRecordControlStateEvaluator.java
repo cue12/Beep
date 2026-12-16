@@ -28,6 +28,7 @@ public final class AudioRecordControlStateEvaluator {
         public final boolean isTranscribeEnabled;
         public final boolean isTranscribingNoticeVisible;
         public final int positiveButtonTextRes;
+        public final boolean isBareStateNoticeVisible;
 
         public ControlState(
                 boolean isRecordVisible,
@@ -52,7 +53,8 @@ public final class AudioRecordControlStateEvaluator {
                     isPlayIconPause,
                     isTranscribeEnabled,
                     isTranscribingNoticeVisible,
-                    R.string.button_transcribe
+                    R.string.button_transcribe,
+                    false
             );
         }
 
@@ -69,6 +71,36 @@ public final class AudioRecordControlStateEvaluator {
                 boolean isTranscribingNoticeVisible,
                 int positiveButtonTextRes
         ) {
+            this(
+                    isRecordVisible,
+                    isResetVisible,
+                    isRecordEnabled,
+                    isResetEnabled,
+                    isPlayEnabled,
+                    isRewindBackEnabled,
+                    isRewindForwardEnabled,
+                    isPlayIconPause,
+                    isTranscribeEnabled,
+                    isTranscribingNoticeVisible,
+                    positiveButtonTextRes,
+                    false
+            );
+        }
+
+        public ControlState(
+                boolean isRecordVisible,
+                boolean isResetVisible,
+                boolean isRecordEnabled,
+                boolean isResetEnabled,
+                boolean isPlayEnabled,
+                boolean isRewindBackEnabled,
+                boolean isRewindForwardEnabled,
+                boolean isPlayIconPause,
+                boolean isTranscribeEnabled,
+                boolean isTranscribingNoticeVisible,
+                int positiveButtonTextRes,
+                boolean isBareStateNoticeVisible
+        ) {
             this.isRecordVisible = isRecordVisible;
             this.isResetVisible = isResetVisible;
             this.isRecordEnabled = isRecordEnabled;
@@ -80,6 +112,7 @@ public final class AudioRecordControlStateEvaluator {
             this.isTranscribeEnabled = isTranscribeEnabled;
             this.isTranscribingNoticeVisible = isTranscribingNoticeVisible;
             this.positiveButtonTextRes = positiveButtonTextRes;
+            this.isBareStateNoticeVisible = isBareStateNoticeVisible;
         }
     }
 
@@ -119,7 +152,8 @@ public final class AudioRecordControlStateEvaluator {
         boolean showRecorderControls = !isReadOnlyPlayback;
         boolean isTranscribing = isFileBeingTranscribed || executionState == AppExecutionState.TRANSCRIBING;
         boolean isExecutionIdle = executionState == AppExecutionState.IDLE;
-        int positiveTextRes = isBareState ? R.string.button_save_task : R.string.button_transcribe;
+        int positiveTextRes = isBareState ? R.string.button_setup_and_transcribe : R.string.button_transcribe;
+        boolean isBareStateNoticeVisible = isBareState && hasAudioFile && !isTranscribing;
 
         if (state == null) {
             return new ControlState(
@@ -133,7 +167,8 @@ public final class AudioRecordControlStateEvaluator {
                     false,
                     false,
                     isTranscribing,
-                    positiveTextRes
+                    positiveTextRes,
+                    isBareStateNoticeVisible
             );
         }
 
@@ -150,7 +185,8 @@ public final class AudioRecordControlStateEvaluator {
                         true,
                         false,
                         true,
-                        positiveTextRes
+                        positiveTextRes,
+                        false
                 );
             }
             return new ControlState(
@@ -164,7 +200,8 @@ public final class AudioRecordControlStateEvaluator {
                     false,
                     false,
                     true,
-                    positiveTextRes
+                    positiveTextRes,
+                    false
             );
         }
 
@@ -184,12 +221,13 @@ public final class AudioRecordControlStateEvaluator {
                         true,
                         false,
                         false,
-                        positiveTextRes
+                        positiveTextRes,
+                        isBareStateNoticeVisible
                 );
 
             case RECORDING:
                 if (!showRecorderControls) {
-                    return new ControlState(false, false, false, false, false, false, false, false, false, false, positiveTextRes);
+                    return new ControlState(false, false, false, false, false, false, false, false, false, false, positiveTextRes, isBareStateNoticeVisible);
                 }
                 return new ControlState(
                         true,
@@ -202,7 +240,8 @@ public final class AudioRecordControlStateEvaluator {
                         true,
                         false,
                         false,
-                        positiveTextRes
+                        positiveTextRes,
+                        isBareStateNoticeVisible
                 );
 
             case PAUSED:
@@ -217,7 +256,8 @@ public final class AudioRecordControlStateEvaluator {
                         false,
                         hasAudioFile && isExecutionIdle,
                         false,
-                        positiveTextRes
+                        positiveTextRes,
+                        isBareStateNoticeVisible
                 );
 
             default:
@@ -232,7 +272,8 @@ public final class AudioRecordControlStateEvaluator {
                         false,
                         false,
                         false,
-                        positiveTextRes
+                        positiveTextRes,
+                        isBareStateNoticeVisible
                 );
         }
     }
