@@ -20,7 +20,7 @@ import il.co.bensavit.beep.utils.AppLocaleManager;
  * Modal DialogFragment allowing selection of application UI display language (App Locale).
  *
  * <p>Single Responsibility (SRP): Renders the single-choice dialog listing available UI languages
- * (System Default, English, Spanish, Hebrew) and updates the {@link SettingsViewModel} on user selection.</p>
+ * (System Default, English, Spanish, Hebrew, German, Dutch) and updates the {@link SettingsViewModel} on user selection.</p>
  */
 public class UiLanguagePickerDialogFragment extends DialogFragment {
 

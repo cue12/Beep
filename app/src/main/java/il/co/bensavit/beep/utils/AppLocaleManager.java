@@ -25,6 +25,8 @@ public final class AppLocaleManager {
     public static final String TAG_ENGLISH = "en";
     public static final String TAG_SPANISH = "es";
     public static final String TAG_HEBREW = "he";
+    public static final String TAG_GERMAN = "de";
+    public static final String TAG_DUTCH = "nl";
 
     private AppLocaleManager() {
         // Utility class
@@ -92,6 +94,12 @@ public final class AppLocaleManager {
         // Option 4: Hebrew
         locales.add(new AppLocale(TAG_HEBREW, getLocaleDisplayName("he"), false));
 
+        // Option 5: German
+        locales.add(new AppLocale(TAG_GERMAN, getLocaleDisplayName(TAG_GERMAN), false));
+
+        // Option 6: Dutch
+        locales.add(new AppLocale(TAG_DUTCH, getLocaleDisplayName(TAG_DUTCH), false));
+
         return locales;
     }
 
@@ -112,7 +120,7 @@ public final class AppLocaleManager {
     /**
      * Applies the selected UI language tag to the application using AppCompatDelegate.
      *
-     * @param languageTag Language tag ("system", "en", "es", "he").
+     * @param languageTag Language tag ("system", "en", "es", "he", "de", "nl").
      */
     public static void applyLocale(@Nullable String languageTag) {
         if (languageTag == null || TAG_SYSTEM_DEFAULT.equalsIgnoreCase(languageTag) || languageTag.trim().isEmpty()) {

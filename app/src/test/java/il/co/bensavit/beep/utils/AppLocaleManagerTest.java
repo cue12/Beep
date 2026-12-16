@@ -38,12 +38,14 @@ public class AppLocaleManagerTest {
         Context context = RuntimeEnvironment.getApplication();
         var locales = AppLocaleManager.getSupportedLocales(context);
 
-        assertEquals(4, locales.size());
+        assertEquals(6, locales.size());
         assertEquals(AppLocaleManager.TAG_SYSTEM_DEFAULT, locales.get(0).getTag());
         assertTrue(locales.get(0).isSystemDefault());
         assertEquals(AppLocaleManager.TAG_ENGLISH, locales.get(1).getTag());
         assertEquals(AppLocaleManager.TAG_SPANISH, locales.get(2).getTag());
         assertEquals(AppLocaleManager.TAG_HEBREW, locales.get(3).getTag());
+        assertEquals(AppLocaleManager.TAG_GERMAN, locales.get(4).getTag());
+        assertEquals(AppLocaleManager.TAG_DUTCH, locales.get(5).getTag());
     }
 
     @Test
@@ -55,6 +57,12 @@ public class AppLocaleManagerTest {
 
         settingsManager.setUiLanguage("es");
         assertEquals("es", settingsManager.getUiLanguage());
+
+        settingsManager.setUiLanguage(AppLocaleManager.TAG_GERMAN);
+        assertEquals(AppLocaleManager.TAG_GERMAN, settingsManager.getUiLanguage());
+
+        settingsManager.setUiLanguage(AppLocaleManager.TAG_DUTCH);
+        assertEquals(AppLocaleManager.TAG_DUTCH, settingsManager.getUiLanguage());
 
         settingsManager.setUiLanguage("system");
         assertEquals("system", settingsManager.getUiLanguage());
