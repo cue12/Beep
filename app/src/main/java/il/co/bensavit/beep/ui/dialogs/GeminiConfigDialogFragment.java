@@ -36,6 +36,7 @@ import il.co.bensavit.beep.utils.Logger;
 public class GeminiConfigDialogFragment extends DialogFragment {
 
     private static final String ARG_SETUP_RESULT_REQUEST_KEY = "setup_result_request_key";
+    public static final String ARG_SWITCH_TO_GEMINI_MODE = "switch_to_gemini_mode";
     public static final String RESULT_SETUP_CONFIGURED = "setup_configured";
 
     private SettingsViewModel viewModel;
@@ -43,9 +44,15 @@ public class GeminiConfigDialogFragment extends DialogFragment {
 
     @NonNull
     public static GeminiConfigDialogFragment newInstance(@NonNull String resultRequestKey) {
+        return newInstance(resultRequestKey, true);
+    }
+
+    @NonNull
+    public static GeminiConfigDialogFragment newInstance(@NonNull String resultRequestKey, boolean switchToGeminiMode) {
         GeminiConfigDialogFragment fragment = new GeminiConfigDialogFragment();
         Bundle arguments = new Bundle();
         arguments.putString(ARG_SETUP_RESULT_REQUEST_KEY, resultRequestKey);
+        arguments.putBoolean(ARG_SWITCH_TO_GEMINI_MODE, switchToGeminiMode);
         fragment.setArguments(arguments);
         return fragment;
     }
@@ -55,6 +62,8 @@ public class GeminiConfigDialogFragment extends DialogFragment {
     public Dialog onCreateDialog(@Nullable Bundle savedInstanceState) {
         viewModel = new ViewModelProvider(requireActivity()).get(SettingsViewModel.class);
         String currentKey = viewModel.getGeminiApiKey();
+        boolean switchToGeminiMode = (getArguments() == null)
+                || getArguments().getBoolean(ARG_SWITCH_TO_GEMINI_MODE, true);
 
         View view = getLayoutInflater().inflate(R.layout.dialog_gemini_config, null);
         EditText input = view.findViewById(R.id.edit_text_api_key);
@@ -128,7 +137,9 @@ public class GeminiConfigDialogFragment extends DialogFragment {
                         String newKey = input.getText().toString().trim();
                         viewModel.setGeminiApiKey(newKey);
                         if (!newKey.isEmpty()) {
-                            viewModel.setGeminiSelected(true);
+                            if (switchToGeminiMode) {
+                                viewModel.setGeminiSelected(true);
+                            }
                             configured = true;
                         }
                     }

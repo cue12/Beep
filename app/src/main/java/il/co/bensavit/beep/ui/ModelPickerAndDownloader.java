@@ -2,6 +2,8 @@ package il.co.bensavit.beep.ui;
 
 import android.view.View;
 
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.fragment.app.FragmentManager;
 
@@ -48,17 +50,30 @@ public final class ModelPickerAndDownloader {
 
         void onError(String message);
 
+        default void onModelReady(@NonNull String selectedModelName) {}
+
         default void onSetupCancelled() {}
 
         default void onGeminiConfigured() {}
     }
 
     public static void show(
-            AppCompatActivity activity,
-            MainViewModel viewModel,
-            SettingsViewModel settingsViewModel,
-            View anchorView,
-            OnModelLoadingListener listener
+            @NonNull AppCompatActivity activity,
+            @NonNull MainViewModel viewModel,
+            @NonNull SettingsViewModel settingsViewModel,
+            @Nullable View anchorView,
+            @Nullable OnModelLoadingListener listener
+    ) {
+        show(activity, viewModel, settingsViewModel, anchorView, true, listener);
+    }
+
+    public static void show(
+            @NonNull AppCompatActivity activity,
+            @NonNull MainViewModel viewModel,
+            @NonNull SettingsViewModel settingsViewModel,
+            @Nullable View anchorView,
+            boolean applyToGlobalSettings,
+            @Nullable OnModelLoadingListener listener
     ) {
         List<String> downloadedModels = getDownloadedModels(activity);
 
@@ -69,9 +84,9 @@ public final class ModelPickerAndDownloader {
                 .setTitle(R.string.dialog_download_model_title)
                 .setAdapter(adapter, (dialog, which) -> {
                     String selection = adapter.getItem(which);
-                    handleModelSelection(activity, viewModel, settingsViewModel, selection, listener);
+                    handleModelSelection(activity, viewModel, settingsViewModel, selection, applyToGlobalSettings, listener);
                 })
-                .setNeutralButton(R.string.action_configure_gemini, (dialog, which) -> showGeminiConfig(activity, listener))
+                .setNeutralButton(R.string.action_configure_gemini, (dialog, which) -> showGeminiConfig(activity, applyToGlobalSettings, listener))
                 .setNegativeButton(R.string.button_cancel, (dialog, which) -> notifySetupCancelled(listener))
                 .setOnCancelListener(dialog -> notifySetupCancelled(listener))
                 .show();
@@ -87,11 +102,12 @@ public final class ModelPickerAndDownloader {
     }
 
     private static void handleModelSelection(
-            AppCompatActivity activity,
-            MainViewModel viewModel,
-            SettingsViewModel settingsViewModel,
+            @NonNull AppCompatActivity activity,
+            @NonNull MainViewModel viewModel,
+            @NonNull SettingsViewModel settingsViewModel,
             String selection,
-            OnModelLoadingListener listener
+            boolean applyToGlobalSettings,
+            @Nullable OnModelLoadingListener listener
     ) {
         String currentLang = settingsViewModel.getLanguage();
         if (ModelUtils.isLanguageConflicting(activity, selection, currentLang)) {
@@ -100,7 +116,9 @@ public final class ModelPickerAndDownloader {
             viewModel.showUserMessage(errorMessage);
         }
 
-        settingsViewModel.setGeminiSelected(false);
+        if (applyToGlobalSettings) {
+            settingsViewModel.setGeminiSelected(false);
+        }
 
         boolean isDownloaded = isModelDownloaded(activity, selection);
 
@@ -108,8 +126,11 @@ public final class ModelPickerAndDownloader {
             listener.onLoadingStarted();
         }
 
-        viewModel.loadLocalModel(selection, () -> {
+        viewModel.loadLocalModel(selection, applyToGlobalSettings, () -> {
             if (listener != null) {
+                if (selection != null) {
+                    listener.onModelReady(selection);
+                }
                 listener.onLoadingFinished();
             }
         });
@@ -119,10 +140,19 @@ public final class ModelPickerAndDownloader {
         return ModelRepository.verifyModel(activity, modelName);
     }
 
-    private static void showGeminiConfig(AppCompatActivity activity, OnModelLoadingListener listener) {
+    private static void showGeminiConfig(
+            @NonNull AppCompatActivity activity,
+            boolean applyToGlobalSettings,
+            @Nullable OnModelLoadingListener listener
+    ) {
         FragmentManager fragmentManager = activity.getSupportFragmentManager();
         if (listener == null) {
-            new GeminiConfigDialogFragment().show(fragmentManager, "GeminiConfig");
+            if (applyToGlobalSettings) {
+                new GeminiConfigDialogFragment().show(fragmentManager, "GeminiConfig");
+            } else {
+                GeminiConfigDialogFragment.newInstance("model_picker_gemini_config_" + UUID.randomUUID(), false)
+                        .show(fragmentManager, "GeminiConfig");
+            }
             return;
         }
 
@@ -135,7 +165,7 @@ public final class ModelPickerAndDownloader {
                 listener.onSetupCancelled();
             }
         });
-        GeminiConfigDialogFragment.newInstance(requestKey).show(fragmentManager, "GeminiConfig");
+        GeminiConfigDialogFragment.newInstance(requestKey, applyToGlobalSettings).show(fragmentManager, "GeminiConfig");
     }
 
     private static void notifySetupCancelled(OnModelLoadingListener listener) {

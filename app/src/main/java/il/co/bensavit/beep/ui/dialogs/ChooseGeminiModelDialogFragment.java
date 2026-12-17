@@ -35,13 +35,19 @@ import il.co.bensavit.beep.SettingsViewModel;
 public class ChooseGeminiModelDialogFragment extends DialogFragment {
 
     public static final String KEY_REQUEST_KEY = "request_key";
+    public static final String ARG_APPLY_TO_GLOBAL_SETTINGS = "apply_to_global_settings";
     private static final String DEFAULT_REQUEST_KEY = "ChooseGeminiModelResult";
     private static final String KEY_SELECTED_MODEL = "selected_model";
 
     public static ChooseGeminiModelDialogFragment newInstance(String requestKey) {
+        return newInstance(requestKey, true);
+    }
+
+    public static ChooseGeminiModelDialogFragment newInstance(String requestKey, boolean applyToGlobalSettings) {
         ChooseGeminiModelDialogFragment fragment = new ChooseGeminiModelDialogFragment();
         Bundle args = new Bundle();
         args.putString(KEY_REQUEST_KEY, requestKey);
+        args.putBoolean(ARG_APPLY_TO_GLOBAL_SETTINGS, applyToGlobalSettings);
         fragment.setArguments(args);
         return fragment;
     }
@@ -116,16 +122,20 @@ public class ChooseGeminiModelDialogFragment extends DialogFragment {
             viewModel.fetchGeminiModels();
         }
 
-        String requestKey = (getArguments() != null) 
-                ? getArguments().getString(KEY_REQUEST_KEY, DEFAULT_REQUEST_KEY) 
+        String requestKey = (getArguments() != null)
+                ? getArguments().getString(KEY_REQUEST_KEY, DEFAULT_REQUEST_KEY)
                 : DEFAULT_REQUEST_KEY;
+        boolean applyToGlobalSettings = (getArguments() == null)
+                || getArguments().getBoolean(ARG_APPLY_TO_GLOBAL_SETTINGS, true);
 
         return new MaterialAlertDialogBuilder(requireContext())
                 .setTitle(R.string.dialog_choose_gemini_model_title)
                 .setView(view)
                 .setPositiveButton(R.string.dialog_gemini_config_save, (dialog, which) -> {
                     if (selectedModel != null && !selectedModel.isEmpty()) {
-                        viewModel.setGeminiModel(selectedModel);
+                        if (applyToGlobalSettings) {
+                            viewModel.setGeminiModel(selectedModel);
+                        }
                         Bundle result = new Bundle();
                         result.putString("selected_model", selectedModel);
                         getParentFragmentManager().setFragmentResult(requestKey, result);

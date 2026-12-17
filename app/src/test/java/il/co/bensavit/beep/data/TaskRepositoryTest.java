@@ -1,5 +1,6 @@
 package il.co.bensavit.beep.data;
 
+import android.app.Application;
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.SharedPreferences;
@@ -12,6 +13,9 @@ import androidx.lifecycle.Observer;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
 
 import java.io.File;
 import java.util.HashMap;
@@ -25,6 +29,8 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.Assert.*;
 
+@RunWith(RobolectricTestRunner.class)
+@Config(application = Application.class)
 public class TaskRepositoryTest {
 
     private TaskRepository repository;
@@ -230,7 +236,7 @@ public class TaskRepositoryTest {
     @Test
     public void reconcileTerminalStateIfRunning_updatesOnlyWhenRunningAndPreventsDuplicateEmissions() {
         File file = new File("/storage/reconcile.wav");
-        repository.addTask(file, "key_rec", "work-1", null, 1000L);
+        repository.addTask(file, "key_rec", "work-1", (String) null, 1000L);
 
         AtomicInteger emissionCount = new AtomicInteger(0);
         Observer<List<TaskEntry>> observer = list -> emissionCount.incrementAndGet();
@@ -249,7 +255,7 @@ public class TaskRepositoryTest {
             assertEquals(3100L, repository.getTask("key_rec").elapsedTimeMs);
 
             // Running task that terminated externally is reconciled once
-            repository.addTask(file, "key_ext_cancel", "work-2", null, 2000L);
+            repository.addTask(file, "key_ext_cancel", "work-2", (String) null, 2000L);
             emissionCount.set(0);
             boolean cancelled = repository.reconcileTerminalStateIfRunning(
                     "key_ext_cancel", TaskStatus.CANCELLED, null, null, 500L
@@ -492,5 +498,126 @@ public class TaskRepositoryTest {
         boolean updated = repository.updateTaskStatusAndWorkId("non_existent_key", TaskStatus.RUNNING, "work_123", "ggml-base.bin");
 
         assertFalse("updateTaskStatusAndWorkId should return false when task key does not exist", updated);
+    }
+
+    @Test
+    public void executionConfig_roundTripsThroughJson_andRedactsSecretInToString() throws Exception {
+        TaskExecutionConfig config = new TaskExecutionConfig(
+                true,
+                "gemini-2.5-flash",
+                "he",
+                "AIzaSySuperSecretKey",
+                false,
+                25,
+                false,
+                true
+        );
+
+        assertFalse("toString must never leak API key", config.toString().contains("AIzaSySuperSecretKey"));
+        assertTrue("toString must show redacted placeholder", config.toString().contains("[REDACTED]"));
+
+        org.json.JSONObject jsonWithKey = config.toJson(true);
+        TaskExecutionConfig restoredWithKey = TaskExecutionConfig.fromJson(jsonWithKey, "fallback");
+        assertNotNull(restoredWithKey);
+        assertEquals(config, restoredWithKey);
+        assertEquals("AIzaSySuperSecretKey", restoredWithKey.geminiApiKey);
+
+        org.json.JSONObject jsonWithoutKey = config.toJson(false);
+        assertFalse(jsonWithoutKey.has("geminiApiKey"));
+        TaskExecutionConfig restoredWithoutKey = TaskExecutionConfig.fromJson(jsonWithoutKey, "fallback");
+        assertNotNull(restoredWithoutKey);
+        assertEquals(config.withoutApiKey(), restoredWithoutKey);
+        assertNull(restoredWithoutKey.geminiApiKey);
+    }
+
+    @Test
+    public void legacyEntriesWithoutExecutionConfig_loadSafelyFromDisk() {
+        Context testContext = createTestContext();
+        SharedPreferences prefs = testContext.getSharedPreferences("beep_tasks_secure", Context.MODE_PRIVATE);
+        String legacyJson = "[{\"filePath\":\"/storage/legacy.wav\",\"taskKey\":\"legacy_1\",\"status\":\"SUCCEEDED\",\"timestamp\":1000,\"resultText\":\"Hello\",\"modelName\":\"ggml-base.bin\",\"isSummaryExpanded\":true,\"isTranscriptionExpanded\":true}]";
+        prefs.edit().putString("saved_transcription_tasks", legacyJson).apply();
+
+        TaskRepository repo = new TaskRepository(testContext, prefs, true, false);
+        TaskEntry loaded = repo.getTask("legacy_1");
+        assertNotNull(loaded);
+        assertEquals(TaskStatus.SUCCEEDED, loaded.status);
+        assertEquals("ggml-base.bin", loaded.modelName);
+        assertNull("Legacy entries without executionConfig should load safely with null config", loaded.executionConfig);
+    }
+
+    @Test
+    public void apiKey_isPersistedOnlyWhenEncryptedAndRunning_andScrubbedOnTerminalStates() {
+        // 1. Encrypted prefs: key persisted while RUNNING, scrubbed on SUCCEEDED/FAILED/CANCELLED
+        Context encryptedCtx = createTestContext();
+        SharedPreferences encryptedPrefs = encryptedCtx.getSharedPreferences("beep_tasks_secure", Context.MODE_PRIVATE);
+        TaskRepository encryptedRepo = new TaskRepository(encryptedCtx, encryptedPrefs, true, false);
+
+        TaskExecutionConfig onlineCfg = new TaskExecutionConfig(
+                true, "gemini-2.5-flash", "auto", "AIzaSyLiveSecret", true, 10, true, true
+        );
+        encryptedRepo.addTask(new File("/storage/s1.wav"), "k_succ", "w1", onlineCfg, 1000L);
+        encryptedRepo.addTask(new File("/storage/s2.wav"), "k_fail", "w2", onlineCfg, 2000L);
+        encryptedRepo.addTask(new File("/storage/s3.wav"), "k_canc", "w3", onlineCfg, 3000L);
+        encryptedRepo.awaitPersistenceForTesting();
+
+        String runningJson = encryptedPrefs.getString("saved_transcription_tasks", "");
+        assertTrue("Encrypted prefs should persist API key for active RUNNING task", runningJson.contains("AIzaSyLiveSecret"));
+
+        encryptedRepo.updateTaskResult("k_succ", TaskStatus.SUCCEEDED, "Done", "gemini-2.5-flash", 500L);
+        encryptedRepo.updateTaskResult("k_fail", TaskStatus.FAILED, "Error", "gemini-2.5-flash", 600L);
+        encryptedRepo.reconcileTerminalStateIfRunning("k_canc", TaskStatus.CANCELLED, null, "gemini-2.5-flash", 700L);
+        encryptedRepo.awaitPersistenceForTesting();
+
+        TaskEntry succEntry = encryptedRepo.getTask("k_succ");
+        TaskEntry failEntry = encryptedRepo.getTask("k_fail");
+        TaskEntry cancEntry = encryptedRepo.getTask("k_canc");
+        assertNotNull(succEntry);
+        assertNotNull(succEntry.executionConfig);
+        assertNotNull(failEntry);
+        assertNotNull(failEntry.executionConfig);
+        assertNotNull(cancEntry);
+        assertNotNull(cancEntry.executionConfig);
+        assertNull("SUCCEEDED task must scrub API key in memory", succEntry.executionConfig.geminiApiKey);
+        assertNull("FAILED task must scrub API key in memory", failEntry.executionConfig.geminiApiKey);
+        assertNull("CANCELLED task must scrub API key in memory", cancEntry.executionConfig.geminiApiKey);
+
+        String terminalJson = encryptedPrefs.getString("saved_transcription_tasks", "");
+        assertFalse("Persisted JSON must not retain API key after terminal states", terminalJson.contains("AIzaSyLiveSecret"));
+
+        // 2. Unencrypted fallback prefs: API key is NEVER written to disk even while RUNNING
+        Context fallbackCtx = createTestContext();
+        SharedPreferences fallbackPrefs = fallbackCtx.getSharedPreferences("beep_tasks", Context.MODE_PRIVATE);
+        TaskRepository fallbackRepo = new TaskRepository(fallbackCtx, fallbackPrefs, false, false);
+
+        fallbackRepo.addTask(new File("/storage/f1.wav"), "k_fallback", "wf1", onlineCfg, 1000L);
+        fallbackRepo.awaitPersistenceForTesting();
+
+        String fallbackJson = fallbackPrefs.getString("saved_transcription_tasks", "");
+        assertFalse("Unencrypted fallback prefs must NEVER persist API key to disk", fallbackJson.contains("AIzaSyLiveSecret"));
+        TaskEntry fallbackEntry = fallbackRepo.getTask("k_fallback");
+        assertNotNull(fallbackEntry);
+        assertNotNull(fallbackEntry.executionConfig);
+        assertEquals("In-memory executionConfig still retains API key for current session", "AIzaSyLiveSecret", fallbackEntry.executionConfig.geminiApiKey);
+    }
+
+    @Test
+    public void isOfflineModelInUse_tracksOnlyRunningOfflineTasks() {
+        TaskExecutionConfig offlineBase = new TaskExecutionConfig(
+                false, "models/ggml-base.bin", "en", null, false, 10, true, false
+        );
+        TaskExecutionConfig onlineGemini = new TaskExecutionConfig(
+                true, "gemini-2.5-flash", "auto", "AIzaKey", true, 10, true, false
+        );
+
+        repository.addTask(new File("/storage/a.wav"), "k_off", "w1", offlineBase, 1000L);
+        repository.addTask(new File("/storage/b.wav"), "k_on", "w2", onlineGemini, 2000L);
+
+        assertTrue("Active offline model must be detected by basename", repository.isOfflineModelInUse("ggml-base.bin"));
+        assertTrue("Active offline model must be detected by path", repository.isOfflineModelInUse("models/ggml-base.bin"));
+        assertFalse("Unused offline model must not be reported in use", repository.isOfflineModelInUse("ggml-small.bin"));
+        assertFalse("Online Gemini model must not be reported as offline model in use", repository.isOfflineModelInUse("gemini-2.5-flash"));
+
+        repository.updateTaskResult("k_off", TaskStatus.SUCCEEDED, "Done", "ggml-base.bin", 500L);
+        assertFalse("Completed offline task must no longer mark model as in use", repository.isOfflineModelInUse("ggml-base.bin"));
     }
 }

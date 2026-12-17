@@ -127,12 +127,24 @@ public class ModelDownloadListAdapter extends ArrayAdapter<String> {
 
 
         if (deleteBtn.getVisibility() == View.VISIBLE) {
+            boolean isInUse = viewModel != null && viewModel.isOfflineModelInUse(item);
+            deleteBtn.setAlpha(isInUse ? 0.4f : 1.0f);
             deleteBtn.setOnClickListener(v -> {
+                if (viewModel != null && viewModel.isOfflineModelInUse(item)) {
+                    viewModel.showUserMessage(getContext().getString(R.string.cannot_delete_model_in_use, item));
+                    return;
+                }
                 new MaterialAlertDialogBuilder(activity)
                         .setTitle(R.string.delete_file_title)
                         .setMessage(getContext().getString(R.string.delete_file_message, item))
                         .setPositiveButton(R.string.button_ok, (d, w) -> {
-                            viewModel.deleteDownloadedModel(item);
+                            if (viewModel != null && viewModel.isOfflineModelInUse(item)) {
+                                viewModel.showUserMessage(getContext().getString(R.string.cannot_delete_model_in_use, item));
+                                return;
+                            }
+                            if (viewModel != null) {
+                                viewModel.deleteDownloadedModel(item);
+                            }
                             downloadedModels.remove(item);
                             downloadedModels.remove(item + il.co.bensavit.beep.data.ModelRepository.SUFFIX_CORRUPTED);
                             updateDisplayItems();

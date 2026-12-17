@@ -12,6 +12,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
 import java.util.List;
 
+import il.co.bensavit.beep.MainViewModel;
 import il.co.bensavit.beep.R;
 import il.co.bensavit.beep.SettingsViewModel;
 import il.co.bensavit.beep.utils.AppLocaleManager;
@@ -30,6 +31,7 @@ public class UiLanguagePickerDialogFragment extends DialogFragment {
     @Override
     public Dialog onCreateDialog(@Nullable Bundle savedInstanceState) {
         SettingsViewModel viewModel = new ViewModelProvider(requireActivity()).get(SettingsViewModel.class);
+        MainViewModel mainViewModel = new ViewModelProvider(requireActivity()).get(MainViewModel.class);
         List<AppLocaleManager.AppLocale> supportedLocales = viewModel.getSupportedUiLocales(requireContext());
 
         String currentTag = viewModel.getUiLanguage();
@@ -48,6 +50,11 @@ public class UiLanguagePickerDialogFragment extends DialogFragment {
         return new MaterialAlertDialogBuilder(requireContext())
                 .setTitle(R.string.dialog_ui_language_title)
                 .setSingleChoiceItems(items, selectedIndex, (dialog, which) -> {
+                    if (mainViewModel.isExecutionBusy() || viewModel.isConfigurationLocked()) {
+                        mainViewModel.showUserMessage(getString(R.string.cannot_change_settings_while_transcribing));
+                        dismiss();
+                        return;
+                    }
                     if (isAdded() && which >= 0 && which < supportedLocales.size()) {
                         AppLocaleManager.AppLocale selectedLocale = supportedLocales.get(which);
                         if (!selectedLocale.getTag().equalsIgnoreCase(currentTag)) {

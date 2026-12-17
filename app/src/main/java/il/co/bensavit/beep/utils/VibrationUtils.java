@@ -33,7 +33,19 @@ public class VibrationUtils {
             if (!settingsManager.isVibrationEnabled()) {
                 return;
             }
+            vibratePulse(context);
+        } catch (Exception e) {
+            Logger.e(TAG, "Failed to execute vibration", e);
+        }
+    }
 
+    /**
+     * Triggers a completion vibration pulse unconditionally (caller already checked task or
+     * preference settings) without allocating {@link SettingsManager}.
+     */
+    public static void vibratePulse(Context context) {
+        if (context == null) return;
+        try {
             Vibrator vibrator = getVibrator(context);
             if (vibrator == null || !vibrator.hasVibrator()) {
                 return;

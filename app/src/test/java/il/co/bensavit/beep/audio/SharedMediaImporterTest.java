@@ -21,9 +21,15 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import com.google.common.util.concurrent.MoreExecutors;
+
 import java.util.Objects;
+import java.util.UUID;
+import java.util.concurrent.AbstractExecutorService;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -651,5 +657,144 @@ public class SharedMediaImporterTest {
         assertNotEquals(target1.getName(), target2.getName());
         assertTrue(target1.getName().endsWith(".wav"));
         assertTrue(target2.getName().endsWith(".wav"));
+    }
+
+    @Test
+    public void importUri_tracksNonTempFilesInFlightAndExcludesTempSourceToDeleteAfterCopy() throws Exception {
+        File filesDir = tempFolder.newFolder("files_inflight");
+        Context testContext = createTestContext(filesDir);
+        ArrayBlockingQueue<Runnable> pendingTasks = new ArrayBlockingQueue<>(8);
+        ExecutorService manualExecutor = new AbstractExecutorService() {
+            private volatile boolean shutdown = false;
+
+            @Override
+            public void shutdown() {
+                shutdown = true;
+            }
+
+            @NonNull
+            @Override
+            public List<Runnable> shutdownNow() {
+                shutdown = true;
+                List<Runnable> drained = new ArrayList<>();
+                pendingTasks.drainTo(drained);
+                return drained;
+            }
+
+            @Override
+            public boolean isShutdown() {
+                return shutdown;
+            }
+
+            @Override
+            public boolean isTerminated() {
+                return shutdown && pendingTasks.isEmpty();
+            }
+
+            @Override
+            public boolean awaitTermination(long timeout, @NonNull TimeUnit unit) {
+                return isTerminated();
+            }
+
+            @Override
+            public void execute(@NonNull Runnable command) {
+                if (shutdown) {
+                    throw new RejectedExecutionException("Executor shut down");
+                }
+                pendingTasks.add(command);
+            }
+        };
+
+        SharedHistoryStorage storage = new SharedHistoryStorage(testContext, MoreExecutors.newDirectExecutorService());
+        AtomicReference<SharedMediaImporter> importerRef = new AtomicReference<>();
+        SharedMediaImporter importer = new SharedMediaImporter(
+                testContext,
+                storage,
+                manualExecutor,
+                file -> importerRef.get() != null && importerRef.get().isFileInFlight(file)
+        ) {
+            @Override
+            File copyUriToSharedDir(@NonNull Uri uri, @Nullable String originalFileName) {
+                String baseName = (originalFileName != null) ? originalFileName : "shared_audio";
+                File target = new File(storage.getSharedDir(), UUID.randomUUID().toString().substring(0, 8) + "_" + baseName);
+                try {
+                    assertTrue(Objects.requireNonNull(target.getParentFile()).mkdirs() || target.getParentFile().exists());
+                    assertTrue(target.createNewFile());
+                } catch (IOException e) {
+                    return null;
+                }
+                return target;
+            }
+        };
+        importerRef.set(importer);
+
+        // 1. Existing history file is marked in-flight synchronously before worker executes
+        File historyWav = new File(storage.getSharedDir(), "history_inflight.wav");
+        assertTrue(Objects.requireNonNull(historyWav.getParentFile()).mkdirs() || historyWav.getParentFile().exists());
+        assertTrue(historyWav.createNewFile());
+
+        AtomicReference<File> preparedHistoryRef = new AtomicReference<>();
+        importer.importUri(Uri.fromFile(historyWav), historyWav.getName(), true, null, new SharedMediaImporter.ImportCallback() {
+            @Override public void onImportStarting() {}
+            @Override public void onImportRollback() {}
+            @Override public void onStageChanged(@NonNull SharedMediaImporter.ImportStage stage) {}
+            @Override
+            public void onPrepared(@NonNull File preparedFile, boolean autoTranscribe) {
+                preparedHistoryRef.set(preparedFile);
+            }
+            @Override public void onFailed(@NonNull SharedMediaImporter.ImportError error, @Nullable Throwable cause) {}
+            @Override public void onPreparationFinished() {}
+            @Override public void onWorkerFinished() {}
+        });
+
+        assertTrue("History file must be marked in-flight immediately on importUri()", importer.isFileInFlight(historyWav));
+        Runnable worker1 = pendingTasks.poll();
+        assertNotNull(worker1);
+        worker1.run();
+        assertNotNull(preparedHistoryRef.get());
+        assertTrue("Prepared file must remain in-flight until main-thread registration clears it", importer.isFileInFlight(historyWav));
+        importer.clearFileInFlight(historyWav);
+        importer.clearFileInFlight(preparedHistoryRef.get());
+        assertFalse(importer.isFileInFlight(historyWav));
+
+        // 2. Temporary recorder WAV file passed as tempSourceToDeleteAfterCopy is NOT marked in-flight and is deleted after copy
+        File tempRecordedWav = tempFolder.newFile("record_temp_inflight.wav");
+        AtomicReference<File> preparedRecordedRef = new AtomicReference<>();
+        importer.importUri(Uri.fromFile(tempRecordedWav), tempRecordedWav.getName(), true, tempRecordedWav, new SharedMediaImporter.ImportCallback() {
+            @Override public void onImportStarting() {}
+            @Override public void onImportRollback() {}
+            @Override public void onStageChanged(@NonNull SharedMediaImporter.ImportStage stage) {}
+            @Override
+            public void onPrepared(@NonNull File preparedFile, boolean autoTranscribe) {
+                preparedRecordedRef.set(preparedFile);
+            }
+            @Override public void onFailed(@NonNull SharedMediaImporter.ImportError error, @Nullable Throwable cause) {}
+            @Override public void onPreparationFinished() {}
+            @Override public void onWorkerFinished() {}
+        });
+
+        assertFalse("Temp source must not be marked in-flight so post-copy cleanup can delete it", importer.isFileInFlight(tempRecordedWav));
+        Runnable worker2 = pendingTasks.poll();
+        assertNotNull(worker2);
+        worker2.run();
+
+        assertFalse("Temp recorded WAV must be deleted after copy", tempRecordedWav.exists());
+        assertNotNull(preparedRecordedRef.get());
+        assertTrue("Copied destination WAV must be marked in-flight until cleared", importer.isFileInFlight(preparedRecordedRef.get()));
+        importer.clearFileInFlight(preparedRecordedRef.get());
+        assertFalse(importer.isFileInFlight(preparedRecordedRef.get()));
+
+        // 3. Rejected submission rolls back in-flight tracking immediately
+        manualExecutor.shutdown();
+        importer.importUri(Uri.fromFile(historyWav), historyWav.getName(), true, null, new SharedMediaImporter.ImportCallback() {
+            @Override public void onImportStarting() {}
+            @Override public void onImportRollback() {}
+            @Override public void onStageChanged(@NonNull SharedMediaImporter.ImportStage stage) {}
+            @Override public void onPrepared(@NonNull File preparedFile, boolean autoTranscribe) {}
+            @Override public void onFailed(@NonNull SharedMediaImporter.ImportError error, @Nullable Throwable cause) {}
+            @Override public void onPreparationFinished() {}
+            @Override public void onWorkerFinished() {}
+        });
+        assertFalse("In-flight tracking must roll back on executor rejection", importer.isFileInFlight(historyWav));
     }
 }

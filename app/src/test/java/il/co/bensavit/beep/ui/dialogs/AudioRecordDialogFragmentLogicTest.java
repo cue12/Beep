@@ -146,4 +146,16 @@ public class AudioRecordDialogFragmentLogicTest {
         assertTrue(AudioRecordDialogFragment.resolveBareState(false, false, true));
         assertFalse(AudioRecordDialogFragment.resolveBareState(false, false, false));
     }
+
+    @Test
+    public void requiresGeminiEngine_returnsTrueOnlyForImageAndTextFiles() {
+        assertFalse(AudioRecordDialogFragment.requiresGeminiEngine(null));
+        assertFalse(AudioRecordDialogFragment.requiresGeminiEngine(new File("clip.wav")));
+        assertFalse(AudioRecordDialogFragment.requiresGeminiEngine(new File("video.mp4")));
+        assertTrue(AudioRecordDialogFragment.requiresGeminiEngine(new File("scan.png")));
+        assertTrue(AudioRecordDialogFragment.requiresGeminiEngine(new File("photo.JPG")));
+        assertTrue(AudioRecordDialogFragment.requiresGeminiEngine(new File("notes.txt")));
+        assertTrue(AudioRecordDialogFragment.requiresGeminiEngine(new File("README.MD")));
+        assertTrue(AudioRecordDialogFragment.requiresGeminiEngine(new File("report.json")));
+    }
 }

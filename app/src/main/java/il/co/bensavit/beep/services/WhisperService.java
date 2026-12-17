@@ -117,6 +117,13 @@ public class WhisperService {
     return finalRequestId;
   }
 
+  public String transcribeWithGemini(File sampleFile, String apiKey, String selectedModel, boolean includeSummary, TranscriptionCallback callback, Context context, String requestId) {
+    final String finalRequestId = requestTracker.startRequest(requestId);
+    TranscriptionCallback wrappedCallback = requestTracker.wrapCallback(callback, finalRequestId);
+    GeminiService.INSTANCE.transcribeWithGemini(sampleFile, apiKey, selectedModel, includeSummary, wrappedCallback, context, finalRequestId);
+    return finalRequestId;
+  }
+
   /**
    * @deprecated Execution is now strictly asynchronous. Use {@link #transcribeWithGemini(File, String, String, TranscriptionCallback, Context, String)} instead.
    */

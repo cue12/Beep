@@ -38,6 +38,7 @@ import java.util.regex.Pattern;
 
 import il.co.bensavit.beep.data.AppExecutionState;
 import il.co.bensavit.beep.data.ModelRepository;
+import il.co.bensavit.beep.data.TaskEntry;
 import il.co.bensavit.beep.data.TaskRepository;
 import il.co.bensavit.beep.databinding.ActivityMainBinding;
 import il.co.bensavit.beep.single.LocalWhisper;
@@ -90,6 +91,11 @@ public class MainActivity extends AppCompatActivity {
 
     private static final String TAG = "MainActivity";
     private static final Pattern HTML_TAG_PATTERN = Pattern.compile("<[a-zA-Z/][^>]*>");
+    private static final int[] BUSY_LOCKED_MENU_IDS = new int[]{
+            R.id.action_select_ui_language,
+            R.id.action_record_audio,
+            R.id.action_start_tutorial
+    };
 
     private final ActivityResultLauncher<IntentSenderRequest> updateActivityResultLauncher =
             registerForActivityResult(new ActivityResultContracts.StartIntentSenderForResult(), result -> {
@@ -113,6 +119,7 @@ public class MainActivity extends AppCompatActivity {
 
         viewModel = new ViewModelProvider(this).get(MainViewModel.class);
         settingsViewModel = new ViewModelProvider(this).get(SettingsViewModel.class);
+        settingsViewModel.setAdditionalLockChecker(viewModel::isExecutionBusy);
 
         inAppUpdateManager = new InAppUpdateManager(this, updateActivityResultLauncher);
         inAppUpdateManager.checkForUpdates(false);
@@ -123,42 +130,44 @@ public class MainActivity extends AppCompatActivity {
         setupFragmentResultListeners();
 
         binding.toolbar.setOnMenuItemClickListener(item -> {
-            if (item.getItemId() == R.id.action_mode_toggle) {
-                if (TaskRepository.getInstance(this).hasRunningTask()) {
-                    showSnackbar(getString(R.string.cannot_clear_running_tasks));
-                    return true;
-                }
-                toggleMode();
-                return true;
-            } else if (item.getItemId() == R.id.action_select_language) {
-                showLanguagePickerDialog();
-                return true;
-            } else if (item.getItemId() == R.id.action_select_ui_language) {
-                new UiLanguagePickerDialogFragment().show(getSupportFragmentManager(), UiLanguagePickerDialogFragment.TAG);
-                return true;
-            } else if (item.getItemId() == R.id.action_download_model) {
-                onDownloadModelClick(null);
-                return true;
-            } else if (item.getItemId() == R.id.action_about) {
-                new AboutDialogFragment().show(getSupportFragmentManager(), "About");
-                return true;
-            } else if (item.getItemId() == R.id.action_configure_gemini) {
-                new GeminiConfigDialogFragment().show(getSupportFragmentManager(), "GeminiConfig");
-                return true;
-            } else if (item.getItemId() == R.id.action_choose_gemini_model) {
-                new ChooseGeminiModelDialogFragment().show(getSupportFragmentManager(), "ChooseGeminiModel");
-                return true;
-            } else if (item.getItemId() == R.id.action_transcription_options) {
-                new TranscriptionOptionsDialogFragment().show(getSupportFragmentManager(), "TranscriptionOptions");
-                return true;
-            } else if (item.getItemId() == R.id.action_record_audio) {
+            int itemId = item.getItemId();
+            if (itemId == R.id.action_record_audio) {
                 onRecordAudioClick();
                 return true;
-            } else if (item.getItemId() == R.id.action_gemini_help) {
+            }
+            if (isBusyGuardedMenuItem(itemId) && viewModel.isExecutionBusy()) {
+                showSnackbar(getString(R.string.cannot_change_settings_while_transcribing));
+                return true;
+            }
+            if (itemId == R.id.action_mode_toggle) {
+                toggleMode();
+                return true;
+            } else if (itemId == R.id.action_select_language) {
+                showLanguagePickerDialog();
+                return true;
+            } else if (itemId == R.id.action_select_ui_language) {
+                new UiLanguagePickerDialogFragment().show(getSupportFragmentManager(), UiLanguagePickerDialogFragment.TAG);
+                return true;
+            } else if (itemId == R.id.action_download_model) {
+                onDownloadModelClick(null);
+                return true;
+            } else if (itemId == R.id.action_about) {
+                new AboutDialogFragment().show(getSupportFragmentManager(), "About");
+                return true;
+            } else if (itemId == R.id.action_configure_gemini) {
+                new GeminiConfigDialogFragment().show(getSupportFragmentManager(), "GeminiConfig");
+                return true;
+            } else if (itemId == R.id.action_choose_gemini_model) {
+                new ChooseGeminiModelDialogFragment().show(getSupportFragmentManager(), "ChooseGeminiModel");
+                return true;
+            } else if (itemId == R.id.action_transcription_options) {
+                new TranscriptionOptionsDialogFragment().show(getSupportFragmentManager(), "TranscriptionOptions");
+                return true;
+            } else if (itemId == R.id.action_gemini_help) {
                 Intent intent = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://youtu.be/6BRyynZkvf0?si=IWlTsfdl0J0GzbKP"));
                 startActivity(intent);
                 return true;
-            } else if (item.getItemId() == R.id.action_start_tutorial) {
+            } else if (itemId == R.id.action_start_tutorial) {
                 settingsViewModel.setTutorialShown(false);
                 showTutorialPrompt();
                 return true;
@@ -172,9 +181,7 @@ public class MainActivity extends AppCompatActivity {
                     new GeminiConfigDialogFragment().show(getSupportFragmentManager(), "GeminiConfig");
                 }
             } else {
-                if (!Boolean.TRUE.equals(il.co.bensavit.beep.data.TaskRepository.getInstance(this).isAnyTaskRunningLiveData.getValue())) {
-                    onDownloadModelClick(null);
-                }
+                onDownloadModelClick(null);
             }
         });
 
@@ -201,12 +208,17 @@ public class MainActivity extends AppCompatActivity {
         updateToggleAllButtonState();
 
         binding.toolbar.setOnLongClickListener(v -> {
+            if (viewModel.isExecutionBusy()) {
+                showSnackbar(getString(R.string.cannot_change_settings_while_transcribing));
+                return true;
+            }
             settingsViewModel.setTutorialShown(false);
             showSnackbar("Tutorial state reset!");
             showTutorialPrompt();
             return true;
         });
         updateModeMenuTitle(settingsViewModel.isGeminiSelectedValue());
+        updateExecutionBusyMenuState(viewModel.isExecutionBusy());
 
         setupToolbarSwipeGestures();
 
@@ -366,11 +378,13 @@ public class MainActivity extends AppCompatActivity {
                 showSnackbar(getString(R.string.switched_to_online_mode));
             }
         } else {
-            if (!il.co.bensavit.beep.single.LocalWhisper.INSTANCE.isInitialized()) {
+            String currentModel = settingsViewModel.getCurrentModelName();
+            boolean modelReady = il.co.bensavit.beep.single.LocalWhisper.INSTANCE.isInitialized()
+                    || (currentModel != null && !currentModel.trim().isEmpty() && ModelRepository.verifyModel(this, currentModel));
+            if (!modelReady) {
                 showSnackbar(getString(R.string.model_not_loaded_message), getString(R.string.button_load_model),
                         v -> onDownloadModelClick(null));
             } else {
-                String currentModel = settingsViewModel.getCurrentModelName();
                 if (ModelUtils.isTinyModel(currentModel)) {
                     showSnackbar(getString(R.string.warning_tiny_model_testing_only));
                 } else {
@@ -421,9 +435,6 @@ public class MainActivity extends AppCompatActivity {
             @Override
             public boolean onFling(MotionEvent e1, @NonNull MotionEvent e2, float velocityX, float velocityY) {
                 if (e1 == null) return false;
-                if (Boolean.TRUE.equals(il.co.bensavit.beep.data.TaskRepository.getInstance(MainActivity.this).isAnyTaskRunningLiveData.getValue())) {
-                    return false;
-                }
                 float diffX = e2.getX() - e1.getX();
                 float diffY = e2.getY() - e1.getY();
                 if (Math.abs(diffX) > Math.abs(diffY)) {
@@ -451,12 +462,23 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 
+    private void updateCardShimmerAccent() {
+        if (cardShimmer == null || settingsViewModel == null) {
+            return;
+        }
+        TaskEntry runningTask = viewModel != null
+                ? viewModel.getFirstRunningTask()
+                : TaskRepository.getInstance(this).getFirstRunningTask();
+        boolean useGeminiAccent = (runningTask != null && runningTask.executionConfig != null)
+                ? runningTask.executionConfig.useGemini
+                : settingsViewModel.isGeminiSelectedValue();
+        cardShimmer.setHighlightColor(BackgroundAnimator.getModeAccentColor(useGeminiAccent));
+    }
+
     private void setupObservers() {
         settingsViewModel.isGeminiSelected.observe(this, selected -> {
             updateBackgroundAnimatorState();
-            if (cardShimmer != null) {
-                cardShimmer.setHighlightColor(BackgroundAnimator.getModeAccentColor(selected));
-            }
+            updateCardShimmerAccent();
             updateModeMenuTitle(selected);
             updateModelSubtitle();
         });
@@ -467,6 +489,8 @@ public class MainActivity extends AppCompatActivity {
         viewModel.taskUiItems.observe(this, items -> {
             List<TaskCardUiState> safeItems = items != null ? items : Collections.emptyList();
             hasLoadedTasks = true;
+            updateCardShimmerAccent();
+            updateModelSubtitle();
             taskAdapter.submitList(safeItems, () -> {
                 if (binding == null) return;
                 checkEmptyState();
@@ -532,24 +556,12 @@ public class MainActivity extends AppCompatActivity {
         });
 
         il.co.bensavit.beep.data.TaskRepository.getInstance(this).isAnyTaskRunningLiveData.observe(this, isRunning -> {
-            boolean running = Boolean.TRUE.equals(isRunning);
-            MenuItem modelItem = binding.toolbar.getMenu().findItem(R.id.action_download_model);
-            if (modelItem != null) {
-                modelItem.setEnabled(!running);
-                if (modelItem.getIcon() != null) {
-                    modelItem.getIcon().setAlpha(running ? 128 : 255);
-                }
-            }
-            MenuItem modeItem = binding.toolbar.getMenu().findItem(R.id.action_mode_toggle);
-            if (modeItem != null) {
-                modeItem.setEnabled(!running);
-            }
-            updateRecordMenuItemState();
             updateBackgroundAnimatorState();
+            updateCardShimmerAccent();
             updateModelSubtitle();
         });
 
-        viewModel.appExecutionState.observe(this, state -> updateRecordMenuItemState());
+        viewModel.isExecutionBusy.observe(this, busy -> updateExecutionBusyMenuState(Boolean.TRUE.equals(busy)));
 
         viewModel.userMessage.observe(this, userMessage -> {
             if (userMessage != null && userMessage.message != null && !userMessage.message.isEmpty() && binding != null) {
@@ -703,23 +715,31 @@ public class MainActivity extends AppCompatActivity {
         viewModel.handleSharedUri(uri, FileUtils.getFileName(this, uri));
     }
 
-    private void updateRecordMenuItemState() {
+    private static boolean isBusyGuardedMenuItem(int itemId) {
+        for (int lockedId : BUSY_LOCKED_MENU_IDS) {
+            if (lockedId == itemId) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void updateExecutionBusyMenuState(boolean busy) {
         if (binding == null) return;
-        boolean busy = (viewModel != null && viewModel.getExecutionState() != AppExecutionState.IDLE)
-                || TaskRepository.getInstance(this).hasRunningTask();
-        MenuItem recordItem = binding.toolbar.getMenu().findItem(R.id.action_record_audio);
-        if (recordItem != null) {
-            recordItem.setEnabled(!busy);
-            if (recordItem.getIcon() != null) {
-                recordItem.getIcon().setAlpha(busy ? 128 : 255);
+        for (int menuId : BUSY_LOCKED_MENU_IDS) {
+            MenuItem menuItem = binding.toolbar.getMenu().findItem(menuId);
+            if (menuItem != null) {
+                menuItem.setEnabled(!busy);
+                if (menuItem.getIcon() != null) {
+                    menuItem.getIcon().setAlpha(busy ? 128 : 255);
+                }
             }
         }
     }
 
     private void onRecordAudioClick() {
-        AppExecutionState state = viewModel.getExecutionState();
-        if (state != AppExecutionState.IDLE
-                || TaskRepository.getInstance(this).hasRunningTask()) {
+        if (viewModel.isExecutionBusy()) {
+            AppExecutionState state = viewModel.getExecutionState();
             int messageRes = state == AppExecutionState.RECORDING
                     ? R.string.system_busy_recording
                     : R.string.cannot_record_while_transcribing;
@@ -747,11 +767,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void onDownloadModelClick(View view) {
-        onDownloadModelClick(view, null);
-    }
-
-    private void onDownloadModelClick(View view, Runnable onModelLoaded) {
-        ModelPickerAndDownloader.show(this, viewModel, settingsViewModel, view, new ModelPickerAndDownloader.OnModelLoadingListener() {
+        ModelPickerAndDownloader.show(this, viewModel, settingsViewModel, view, true, new ModelPickerAndDownloader.OnModelLoadingListener() {
             @Override
             public void onLoadingStarted() {
                 if (view != null) view.setEnabled(false);
@@ -761,9 +777,6 @@ public class MainActivity extends AppCompatActivity {
             public void onLoadingFinished() {
                 if (view != null) view.setEnabled(true);
                 updateModelSubtitle();
-                if (onModelLoaded != null) {
-                    onModelLoaded.run();
-                }
             }
 
             @Override
@@ -789,7 +802,12 @@ public class MainActivity extends AppCompatActivity {
             isReady = !settingsViewModel.getGeminiApiKey().trim().isEmpty();
         } else {
             displayName = ModelUtils.formatModelDisplayName(this, rawModelName);
-            isReady = il.co.bensavit.beep.single.LocalWhisper.INSTANCE.isInitialized();
+            boolean verifiedOnDisk = rawModelName != null
+                    && !rawModelName.trim().isEmpty()
+                    && ModelRepository.verifyModel(this, rawModelName);
+            boolean loadedInNative = il.co.bensavit.beep.single.LocalWhisper.INSTANCE.isInitialized()
+                    && (rawModelName == null || (il.co.bensavit.beep.single.LocalWhisper.INSTANCE.getCurrentModelName() != null && il.co.bensavit.beep.single.LocalWhisper.INSTANCE.getCurrentModelName().endsWith(rawModelName)));
+            isReady = verifiedOnDisk || loadedInNative;
         }
 
         String subtitleText = ModelUtils.formatModelSubtitle(this, displayName, isOnline, isReady);
@@ -1027,10 +1045,23 @@ public class MainActivity extends AppCompatActivity {
                     } else if (which == 3) {
                         showTaskLogDialog(item);
                     } else if (which == 4) {
+                        if (item.isRunning() || (item.file != null && viewModel.isFileBeingTranscribed(item.file))) {
+                            showSnackbar(getString(R.string.cannot_change_settings_while_transcribing));
+                            return;
+                        }
                         if (item.file != null) {
-                            FileUtils.showRenameDialog(MainActivity.this, item.file, newFile -> {
-                                viewModel.updateTaskEntryFile(item.taskKey, newFile);
-                            });
+                            FileUtils.showRenameDialog(
+                                    MainActivity.this,
+                                    item.file,
+                                    (oldFile, targetFile) -> {
+                                        if (item.isRunning() || viewModel.isFileBeingTranscribed(oldFile)) {
+                                            showSnackbar(getString(R.string.cannot_change_settings_while_transcribing));
+                                            return false;
+                                        }
+                                        return true;
+                                    },
+                                    newFile -> viewModel.updateTaskEntryFile(item.taskKey, newFile)
+                            );
                         }
                     } else if (which == 5) {
                         if (item.isRunning()) {
@@ -1113,16 +1144,31 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
 
-        new MaterialAlertDialogBuilder(this)
+        MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(this)
                 .setTitle(R.string.dialog_resend_title)
                 .setMessage(getString(R.string.dialog_resend_message, item.fileName))
                 .setPositiveButton(R.string.button_resend_current, (dialog, which) -> {
                     boolean isNonAudio = item.file != null && (FileUtils.isImageFile(item.file.getName()) || FileUtils.isTextFile(item.file.getName()));
                     boolean isGemini = isNonAudio || settingsViewModel.isGeminiSelectedValue();
-                    String currentModel = isGemini ? settingsViewModel.getGeminiModelName() : settingsViewModel.getCurrentModelName();
-                    if (!isGemini && isModelMissing()) {
+                    if (isGemini) {
+                        if (settingsViewModel.getGeminiApiKey().trim().isEmpty()) {
+                            String keyRequestKey = "GeminiConfig_resend_current_" + item.taskKey;
+                            getSupportFragmentManager().setFragmentResultListener(keyRequestKey, MainActivity.this, (requestKey, bundle) -> {
+                                getSupportFragmentManager().clearFragmentResultListener(keyRequestKey);
+                                if (bundle.getBoolean(GeminiConfigDialogFragment.RESULT_SETUP_CONFIGURED)
+                                        && !settingsViewModel.getGeminiApiKey().trim().isEmpty()) {
+                                    viewModel.resendTask(item.taskKey, item.file, settingsViewModel.getGeminiModelName(), true);
+                                }
+                            });
+                            showSnackbar(getString(R.string.gemini_key_required), getString(R.string.action_configure_gemini),
+                                    v -> GeminiConfigDialogFragment.newInstance(keyRequestKey, false).show(getSupportFragmentManager(), "GeminiConfig"));
+                            GeminiConfigDialogFragment.newInstance(keyRequestKey, false).show(getSupportFragmentManager(), "GeminiConfig");
+                            return;
+                        }
+                    } else if (isModelMissing()) {
                         return;
                     }
+                    String currentModel = isGemini ? settingsViewModel.getGeminiModelName() : settingsViewModel.getCurrentModelName();
                     viewModel.resendTask(item.taskKey, item.file, currentModel, isGemini);
                 })
                 .setNeutralButton(R.string.button_choose_model, (dialog, which) -> {
@@ -1135,17 +1181,51 @@ public class MainActivity extends AppCompatActivity {
                             String selectedModel = bundle.getString("selected_model", settingsViewModel.getGeminiModelName());
                             viewModel.resendTask(item.taskKey, item.file, selectedModel, true);
                         });
-                        ChooseGeminiModelDialogFragment.newInstance(resendRequestKey).show(getSupportFragmentManager(), "ChooseGeminiModel");
+                        ChooseGeminiModelDialogFragment.newInstance(resendRequestKey, false)
+                                .show(getSupportFragmentManager(), "ChooseGeminiModel");
                         showSnackbar(getString(R.string.action_choose_gemini_model));
                     } else {
-                        onDownloadModelClick(null, () -> {
-                            String selectedModel = settingsViewModel.getCurrentModelName();
-                            viewModel.resendTask(item.taskKey, item.file, selectedModel, false);
-                        });
+                        ModelPickerAndDownloader.show(
+                                MainActivity.this,
+                                viewModel,
+                                settingsViewModel,
+                                null,
+                                false,
+                                new ModelPickerAndDownloader.OnModelLoadingListener() {
+                                    @Override
+                                    public void onLoadingStarted() {}
+
+                                    @Override
+                                    public void onLoadingFinished() {}
+
+                                    @Override
+                                    public void onModelReady(@NonNull String selectedModelName) {
+                                        if (ModelRepository.verifyModel(getApplicationContext(), selectedModelName)
+                                                || (LocalWhisper.INSTANCE.isInitialized()
+                                                    && LocalWhisper.INSTANCE.getCurrentModelName() != null
+                                                    && LocalWhisper.INSTANCE.getCurrentModelName().endsWith(selectedModelName))) {
+                                            viewModel.resendTask(item.taskKey, item.file, selectedModelName, false);
+                                        }
+                                    }
+
+                                    @Override
+                                    public void onGeminiConfigured() {
+                                        if (!settingsViewModel.getGeminiApiKey().trim().isEmpty()) {
+                                            viewModel.resendTask(item.taskKey, item.file, settingsViewModel.getGeminiModelName(), true);
+                                        }
+                                    }
+
+                                    @Override
+                                    public void onError(String message) {
+                                        outputMsg(message);
+                                    }
+                                }
+                        );
                     }
                 })
-                .setNegativeButton(R.string.button_cancel, null)
-                .show();
+                .setNegativeButton(R.string.button_cancel, null);
+
+        builder.show();
     }
 
     private void setupTaskContainerGesture() {
@@ -1212,6 +1292,9 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        if (settingsViewModel != null) {
+            settingsViewModel.setAdditionalLockChecker(null);
+        }
         dismissActiveSnackbar();
         if (activeTutorialSequence != null) {
             activeTutorialSequence.dismiss();

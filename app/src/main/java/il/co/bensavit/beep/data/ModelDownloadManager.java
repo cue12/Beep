@@ -11,6 +11,7 @@ import androidx.lifecycle.LiveData;
 import androidx.lifecycle.MutableLiveData;
 
 import java.util.function.BooleanSupplier;
+import java.util.function.Predicate;
 
 import il.co.bensavit.beep.R;
 import il.co.bensavit.beep.utils.Logger;
@@ -53,6 +54,7 @@ public class ModelDownloadManager {
     private final SettingsManager settingsManager;
     private final DownloadEventListener eventListener;
     private final BooleanSupplier isTranscriptionRunningSupplier;
+    private final Predicate<String> isModelInUsePredicate;
     private final Handler mainHandler;
 
     private final MutableLiveData<Integer> _downloadProgress = new MutableLiveData<>(-1);
@@ -74,7 +76,15 @@ public class ModelDownloadManager {
             @NonNull DownloadEventListener eventListener,
             @NonNull BooleanSupplier isTranscriptionRunningSupplier
     ) {
-        this(context, modelRepository, settingsManager, eventListener, isTranscriptionRunningSupplier, HandlerCompat.createAsync(Looper.getMainLooper()));
+        this(
+                context,
+                modelRepository,
+                settingsManager,
+                eventListener,
+                isTranscriptionRunningSupplier,
+                modelName -> isTranscriptionRunningSupplier.getAsBoolean(),
+                HandlerCompat.createAsync(Looper.getMainLooper())
+        );
     }
 
     public ModelDownloadManager(
@@ -85,23 +95,76 @@ public class ModelDownloadManager {
             @NonNull BooleanSupplier isTranscriptionRunningSupplier,
             @NonNull Handler mainHandler
     ) {
-        this.context = context.getApplicationContext();
+        this(
+                context,
+                modelRepository,
+                settingsManager,
+                eventListener,
+                isTranscriptionRunningSupplier,
+                modelName -> isTranscriptionRunningSupplier.getAsBoolean(),
+                mainHandler
+        );
+    }
+
+    public ModelDownloadManager(
+            @NonNull Context context,
+            @NonNull ModelRepository modelRepository,
+            @NonNull SettingsManager settingsManager,
+            @NonNull DownloadEventListener eventListener,
+            @NonNull BooleanSupplier isTranscriptionRunningSupplier,
+            @NonNull Predicate<String> isModelInUsePredicate,
+            @NonNull Handler mainHandler
+    ) {
+        this.context = context.getApplicationContext() != null ? context.getApplicationContext() : context;
         this.modelRepository = modelRepository;
         this.settingsManager = settingsManager;
         this.eventListener = eventListener;
         this.isTranscriptionRunningSupplier = isTranscriptionRunningSupplier;
+        this.isModelInUsePredicate = isModelInUsePredicate;
         this.mainHandler = mainHandler;
     }
 
+    private String getStringSafely(int resId, @NonNull String fallback, Object... formatArgs) {
+        if (context != null && context.getResources() != null) {
+            try {
+                String localized = formatArgs.length > 0
+                        ? context.getResources().getString(resId, formatArgs)
+                        : context.getResources().getString(resId);
+                if (!localized.isEmpty()) {
+                    return localized;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return formatArgs.length > 0 ? String.format(fallback, formatArgs) : fallback;
+    }
+
     public void loadLocalModel(@NonNull String modelName, @Nullable Runnable onComplete) {
-        if (isTranscriptionRunningSupplier.getAsBoolean()) {
-            eventListener.showUserMessage("Cannot change model while transcription is running");
-            if (onComplete != null) onComplete.run();
+        loadLocalModel(modelName, true, onComplete);
+    }
+
+    public void loadLocalModel(
+            @NonNull String modelName,
+            boolean persistAsGlobalDefault,
+            @Nullable Runnable onComplete
+    ) {
+        String activeDownload = _downloadingModelName.getValue();
+        if (activeDownload != null) {
+            eventListener.showUserMessage(getStringSafely(
+                    R.string.downloading_model,
+                    "Downloading model %s...",
+                    activeDownload
+            ));
+            if (onComplete != null) {
+                onComplete.run();
+            }
             return;
         }
+
+        final boolean initializeNativeNow = persistAsGlobalDefault && !isTranscriptionRunningSupplier.getAsBoolean();
         _loadingModelName.postValue(modelName);
         eventListener.incrementProgress();
-        modelRepository.loadLocalModel(modelName, new ModelRepository.ModelLoadCallback() {
+        modelRepository.loadLocalModel(modelName, initializeNativeNow, new ModelRepository.ModelLoadCallback() {
             @Override
             public void onProgress(int progress) {
                 _downloadProgress.postValue(progress);
@@ -132,22 +195,45 @@ public class ModelDownloadManager {
             public void onError(String modelName, boolean isDownloadError, boolean alreadyExists) {
                 _loadingModelName.postValue(null);
                 if (alreadyExists) {
-                    Logger.e(TAG, context.getString(R.string.model_already_exists, modelName));
+                    Logger.e(TAG, getStringSafely(R.string.model_already_exists, "Model already exists: %s", modelName));
                 } else if (isDownloadError) {
-                    Logger.e(TAG, context.getString(R.string.error_download_failed));
+                    Logger.e(TAG, getStringSafely(R.string.error_download_failed, "Download failed"));
                 } else {
-                    Logger.e(TAG, context.getString(R.string.error_loading_model, modelName));
+                    Logger.e(TAG, getStringSafely(R.string.error_loading_model, "Error loading model %s", modelName));
                 }
-                eventListener.showUserMessage(context.getString(R.string.error_loading_model, modelName));
+                eventListener.showUserMessage(getStringSafely(R.string.error_loading_model, "Error loading model %s", modelName));
             }
 
             @Override
             public void onSuccess(String modelName) {
-                settingsManager.setModelName(modelName);
-                if (ModelUtils.isTinyModel(modelName)) {
-                    eventListener.showUserMessage(context.getString(R.string.warning_tiny_model_testing_only));
+                if (persistAsGlobalDefault && settingsManager != null) {
+                    settingsManager.setModelName(modelName);
+                }
+                if (!initializeNativeNow) {
+                    if (persistAsGlobalDefault) {
+                        eventListener.showUserMessage(getStringSafely(
+                                R.string.model_queued_for_next_task,
+                                "Model %s is ready and will be loaded for the next task.",
+                                modelName
+                        ));
+                    } else {
+                        eventListener.showUserMessage(getStringSafely(
+                                R.string.model_loaded_ready,
+                                "Model %s is ready.",
+                                modelName
+                        ));
+                    }
+                } else if (ModelUtils.isTinyModel(modelName)) {
+                    eventListener.showUserMessage(getStringSafely(
+                            R.string.warning_tiny_model_testing_only,
+                            "Tiny model is for testing only."
+                    ));
                 } else {
-                    eventListener.showUserMessage(context.getString(R.string.model_loaded_ready, modelName));
+                    eventListener.showUserMessage(getStringSafely(
+                            R.string.model_loaded_ready,
+                            "Model %s is ready.",
+                            modelName
+                    ));
                 }
             }
 
@@ -177,6 +263,14 @@ public class ModelDownloadManager {
     }
 
     public void deleteDownloadedModel(@NonNull String modelName) {
+        if (isModelInUsePredicate.test(modelName)) {
+            eventListener.showUserMessage(getStringSafely(
+                    R.string.cannot_delete_model_in_use,
+                    "Cannot delete model %s while it is in use by an active or queued task.",
+                    modelName
+            ));
+            return;
+        }
         modelRepository.deleteDownloadedModel(modelName);
     }
 }

@@ -12,7 +12,9 @@ import java.io.File;
 import java.io.IOException;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.function.Consumer;
@@ -74,6 +76,7 @@ public class SharedMediaImporter {
     private final SharedHistoryStorage sharedHistoryStorage;
     private final ExecutorService executorService;
     private final Predicate<File> isFileBeingTranscribed;
+    private final Set<String> inFlightPaths = ConcurrentHashMap.newKeySet();
 
     public SharedMediaImporter(
             @NonNull Context context,
@@ -87,6 +90,37 @@ public class SharedMediaImporter {
         this.isFileBeingTranscribed = isFileBeingTranscribed;
     }
 
+    @Nullable
+    private static String normalizeFilePath(@Nullable File file) {
+        if (file == null) {
+            return null;
+        }
+        try {
+            return file.getCanonicalPath();
+        } catch (IOException e) {
+            return file.getAbsolutePath();
+        }
+    }
+
+    public boolean isFileInFlight(@Nullable File file) {
+        String normalized = normalizeFilePath(file);
+        return normalized != null && inFlightPaths.contains(normalized);
+    }
+
+    public void markFileInFlight(@Nullable File file) {
+        String normalized = normalizeFilePath(file);
+        if (normalized != null) {
+            inFlightPaths.add(normalized);
+        }
+    }
+
+    public void clearFileInFlight(@Nullable File file) {
+        String normalized = normalizeFilePath(file);
+        if (normalized != null) {
+            inFlightPaths.remove(normalized);
+        }
+    }
+
     public void importUri(
             @NonNull Uri uri,
             @Nullable String originalFileName,
@@ -94,13 +128,22 @@ public class SharedMediaImporter {
             @Nullable File tempSourceToDeleteAfterCopy,
             @NonNull ImportCallback callback
     ) {
+        File initialFile = FileUtils.getFileFromUri(uri);
+        boolean isTempSource = initialFile != null
+                && tempSourceToDeleteAfterCopy != null
+                && Objects.equals(normalizeFilePath(initialFile), normalizeFilePath(tempSourceToDeleteAfterCopy));
+        File trackedSourceFile = isTempSource ? null : initialFile;
+        markFileInFlight(trackedSourceFile);
         submitPreparation(
                 executorService,
                 callback::onImportStarting,
-                () -> runImportWorker(uri, originalFileName, autoTranscribe, tempSourceToDeleteAfterCopy, callback),
+                () -> runImportWorker(uri, originalFileName, autoTranscribe, tempSourceToDeleteAfterCopy, trackedSourceFile, callback),
                 tempSourceToDeleteAfterCopy,
                 this::cleanupFileIfNotTranscribing,
-                callback::onImportRollback,
+                () -> {
+                    clearFileInFlight(trackedSourceFile);
+                    callback.onImportRollback();
+                },
                 e -> callback.onFailed(ImportError.REJECTED, e)
         );
     }
@@ -110,6 +153,7 @@ public class SharedMediaImporter {
             @Nullable String originalFileName,
             boolean autoTranscribe,
             @Nullable File tempSourceToDeleteAfterCopy,
+            @Nullable File trackedSourceFile,
             @NonNull ImportCallback callback
     ) {
         int originalPriority = Process.THREAD_PRIORITY_DEFAULT;
@@ -126,6 +170,7 @@ public class SharedMediaImporter {
                     originalFileName,
                     autoTranscribe,
                     tempSourceToDeleteAfterCopy,
+                    trackedSourceFile,
                     callback
             );
         } catch (Throwable t) {
@@ -133,6 +178,7 @@ public class SharedMediaImporter {
             callback.onFailed(ImportError.STREAM_READ_FAILED, t);
         } finally {
             if (!completionHandledByCallback) {
+                clearFileInFlight(trackedSourceFile);
                 callback.onPreparationFinished(); // Only run on failure/unhandled path
             }
             callback.onWorkerFinished(); // ✅ Always run when worker finishes (success or failure)
@@ -147,6 +193,7 @@ public class SharedMediaImporter {
             @Nullable String originalFileName,
             boolean autoTranscribe,
             @Nullable File tempSourceToDeleteAfterCopy,
+            @Nullable File trackedSourceFile,
             @NonNull ImportCallback callback
     ) {
         callback.onStageChanged(ImportStage.COPYING);
@@ -166,6 +213,9 @@ public class SharedMediaImporter {
             callback.onFailed(ImportError.STREAM_READ_FAILED, null);
             return false;
         }
+        if (!wasAlreadyInDestination) {
+            markFileInFlight(sourceFile);
+        }
 
         File finalFile;
         try {
@@ -180,6 +230,7 @@ public class SharedMediaImporter {
                     : ImportError.CONVERSION_FAILED;
             callback.onFailed(error, e);
             if (!wasAlreadyInDestination) {
+                clearFileInFlight(sourceFile);
                 cleanupCopiedFileOnProcessingFailure(
                         sourceFile,
                         tempSourceToDeleteAfterCopy,
@@ -189,9 +240,17 @@ public class SharedMediaImporter {
             return false;
         }
 
+        markFileInFlight(finalFile);
+        if (!Objects.equals(normalizeFilePath(sourceFile), normalizeFilePath(finalFile))
+                && !Objects.equals(normalizeFilePath(sourceFile), normalizeFilePath(trackedSourceFile))) {
+            clearFileInFlight(sourceFile);
+        }
+
         try {
             callback.onPrepared(finalFile, autoTranscribe);
         } catch (Throwable t) {
+            clearFileInFlight(trackedSourceFile);
+            clearFileInFlight(finalFile);
             Logger.e(TAG, "Uncaught error in onPrepared callback", t);
         }
         return true;
@@ -223,13 +282,20 @@ public class SharedMediaImporter {
     @NonNull
     File convertToWavAndCleanUp(@NonNull File sourceFile, boolean preserveSource) throws IOException {
         File wavFile = createWavTargetFile(sharedHistoryStorage.getSharedDir(), sourceFile);
+        markFileInFlight(wavFile);
         try {
             File convertedFile = AudioConverter.convertToWav(sourceFile, wavFile);
+            markFileInFlight(convertedFile);
             if (!preserveSource && !Objects.equals(convertedFile, sourceFile)) {
+                clearFileInFlight(sourceFile);
                 sharedHistoryStorage.deleteFileSync(sourceFile);
+            }
+            if (!Objects.equals(normalizeFilePath(convertedFile), normalizeFilePath(wavFile))) {
+                clearFileInFlight(wavFile);
             }
             return convertedFile;
         } catch (Exception e) {
+            clearFileInFlight(wavFile);
             sharedHistoryStorage.deleteFileSync(wavFile);
             throw e;
         }

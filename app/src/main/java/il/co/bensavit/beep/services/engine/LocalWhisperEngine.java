@@ -3,12 +3,11 @@ package il.co.bensavit.beep.services.engine;
 import android.content.Context;
 
 import androidx.annotation.NonNull;
-import androidx.annotation.Nullable;
 
 import java.io.File;
 
 import il.co.bensavit.beep.R;
-import il.co.bensavit.beep.data.SettingsManager;
+import il.co.bensavit.beep.data.TaskExecutionConfig;
 import il.co.bensavit.beep.services.TranscriptionCallback;
 import il.co.bensavit.beep.services.WhisperService;
 import il.co.bensavit.beep.single.LocalWhisper;
@@ -16,7 +15,8 @@ import il.co.bensavit.beep.utils.Logger;
 import il.co.bensavit.beep.utils.StorageUtils;
 
 /**
- * Strategy implementation executing offline local Whisper C++ inference.
+ * Strategy implementation executing offline local Whisper C++ inference using
+ * per-task {@link TaskExecutionConfig} parameters.
  */
 public class LocalWhisperEngine implements TranscriptionEngine {
 
@@ -25,15 +25,14 @@ public class LocalWhisperEngine implements TranscriptionEngine {
     @Override
     public void executeTranscription(
             @NonNull Context context,
-            @NonNull SettingsManager settingsManager,
             @NonNull File sampleFile,
-            @Nullable String language,
+            @NonNull TaskExecutionConfig config,
             @NonNull String requestId,
             @NonNull TranscriptionCallback callback
     ) {
         Context appCtx = context.getApplicationContext() != null ? context.getApplicationContext() : context;
         try {
-            String rawModelName = settingsManager.getModelName();
+            String rawModelName = config.requestedModelName;
             String modelName = rawModelName != null ? rawModelName : "";
             String targetPath = modelName.contains("/") ? modelName : StorageUtils.MODELS_DIR + "/" + modelName;
 
@@ -46,6 +45,7 @@ public class LocalWhisperEngine implements TranscriptionEngine {
             if (isInitNeeded) {
                 callback.onProgress(appCtx.getString(R.string.please_wait_model_loading));
                 synchronized (LocalWhisper.INSTANCE) {
+                    LocalWhisper.INSTANCE.setModelPath(targetPath);
                     if (!LocalWhisper.INSTANCE.isInitialized()) {
                         LocalWhisper.INSTANCE.init(appCtx);
                     }
@@ -56,7 +56,7 @@ public class LocalWhisperEngine implements TranscriptionEngine {
             callback.onError("Initialization failed: " + e.getMessage());
             return;
         }
-        WhisperService.INSTANCE.transcribeSample(sampleFile, language, callback, appCtx, requestId, false);
+        WhisperService.INSTANCE.transcribeSample(sampleFile, config.language, callback, appCtx, requestId, false);
     }
 
     @Override

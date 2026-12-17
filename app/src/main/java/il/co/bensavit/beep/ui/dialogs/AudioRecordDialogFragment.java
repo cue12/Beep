@@ -38,6 +38,7 @@ import il.co.bensavit.beep.R;
 import il.co.bensavit.beep.SettingsViewModel;
 import il.co.bensavit.beep.audio.PcmWavRecorder;
 import il.co.bensavit.beep.data.AppExecutionState;
+import il.co.bensavit.beep.data.ModelRepository;
 import il.co.bensavit.beep.single.LocalWhisper;
 import il.co.bensavit.beep.ui.ModelPickerAndDownloader;
 import il.co.bensavit.beep.utils.FileUtils;
@@ -58,6 +59,7 @@ public class AudioRecordDialogFragment extends DialogFragment {
     private static final String ARG_FILE_PATH = "arg_file_path";
     private static final String KEY_RECORDED_WAV_PATH = "key_recorded_wav_path";
     private static final String KEY_SAVED_PLAYBACK_POS_MS = "key_saved_playback_pos_ms";
+    private static final String KEY_GEMINI_SETUP_PENDING = "key_gemini_setup_pending";
     static final String REQUEST_KEY_GEMINI_CONFIG = "request_key_gemini_config";
 
     public enum AudioState {
@@ -71,6 +73,10 @@ public class AudioRecordDialogFragment extends DialogFragment {
 
         void begin() {
             pending = true;
+        }
+
+        boolean isPending() {
+            return pending;
         }
 
         boolean complete(boolean engineReady) {
@@ -99,6 +105,7 @@ public class AudioRecordDialogFragment extends DialogFragment {
 
     private int savedPlaybackPosMs = 0;
     private boolean isSeekPending = false;
+    private boolean isGeminiSetupPending = false;
     private AudioState currentState = AudioState.PAUSED;
 
     private TextView fileNameTextView;
@@ -156,12 +163,20 @@ public class AudioRecordDialogFragment extends DialogFragment {
         return durationMs > 0 && positionMs >= durationMs;
     }
 
+    static boolean requiresGeminiEngine(@Nullable File file) {
+        if (file == null) {
+            return false;
+        }
+        String name = file.getName();
+        return FileUtils.isImageFile(name) || FileUtils.isTextFile(name);
+    }
+
     static boolean resolveBareState(
-            boolean isImageFile,
+            boolean requiresGemini,
             boolean isGeminiConfigured,
             boolean isViewModelBareState
     ) {
-        return isImageFile ? !isGeminiConfigured : isViewModelBareState;
+        return requiresGemini ? !isGeminiConfigured : isViewModelBareState;
     }
 
     static void clearGeminiConfigResult(@NonNull FragmentManager fragmentManager) {
@@ -282,6 +297,11 @@ public class AudioRecordDialogFragment extends DialogFragment {
                 }
             }
             savedPlaybackPosMs = Math.max(0, savedInstanceState.getInt(KEY_SAVED_PLAYBACK_POS_MS, 0));
+            if (savedInstanceState.getBoolean(KEY_GEMINI_SETUP_PENDING, false)) {
+                isGeminiSetupPending = true;
+                engineSetupRequest.begin();
+                registerGeminiConfigResultListener();
+            }
         } else if (!isReadOnlyPlayback() && viewModel.getExecutionState() == AppExecutionState.RECORDING) {
             viewModel.finishRecording();
         }
@@ -331,6 +351,10 @@ public class AudioRecordDialogFragment extends DialogFragment {
     @Override
     public void onStart() {
         super.onStart();
+        if (isGeminiSetupPending && getParentFragmentManager().findFragmentByTag("GeminiConfig") == null) {
+            isGeminiSetupPending = false;
+            engineSetupRequest.cancel();
+        }
         Button positiveButton = getPositiveButton();
         if (positiveButton != null) {
             positiveButton.setOnClickListener(v -> handlePositiveButtonClick());
@@ -383,6 +407,17 @@ public class AudioRecordDialogFragment extends DialogFragment {
         return fileToCheck != null && viewModel != null && viewModel.isFileBeingTranscribed(fileToCheck);
     }
 
+    private boolean isBlockedByTranscription(@Nullable File fileToCheck) {
+        return isFileBeingTranscribed(fileToCheck)
+                || (!isReadOnlyPlayback()
+                        && viewModel != null
+                        && viewModel.getExecutionState() == AppExecutionState.TRANSCRIBING);
+    }
+
+    private boolean isCurrentTargetBlockedByTranscription() {
+        return isBlockedByTranscription(resolveValidAudioFile());
+    }
+
     private void deleteFileIfNotTranscribingAsync(@Nullable File file) {
         if (file == null || isReadOnlyPlayback() || isFileBeingTranscribed(file)) {
             return;
@@ -402,10 +437,43 @@ public class AudioRecordDialogFragment extends DialogFragment {
         return false;
     }
 
+    private void beginEngineSetup(boolean geminiDialogFlow) {
+        isGeminiSetupPending = geminiDialogFlow;
+        engineSetupRequest.begin();
+        updateUiControlsState();
+    }
+
+    private void cancelEngineSetup() {
+        isGeminiSetupPending = false;
+        engineSetupRequest.cancel();
+        if (isAdded()) {
+            updateUiControlsState();
+        }
+    }
+
+    private void registerGeminiConfigResultListener() {
+        FragmentManager fragmentManager = getParentFragmentManager();
+        fragmentManager.setFragmentResultListener(REQUEST_KEY_GEMINI_CONFIG, this, (key, result) -> {
+            fragmentManager.clearFragmentResultListener(REQUEST_KEY_GEMINI_CONFIG);
+            isGeminiSetupPending = false;
+            if (result.getBoolean(GeminiConfigDialogFragment.RESULT_SETUP_CONFIGURED) && isGeminiConfigured()) {
+                completePendingEngineSetup(true, Boolean.TRUE, null);
+            } else {
+                cancelEngineSetup();
+            }
+        });
+    }
+
     private void handlePositiveButtonClick() {
-        if (currentState != AudioState.PAUSED
-                || viewModel == null
-                || viewModel.getExecutionState() != AppExecutionState.IDLE) {
+        if (engineSetupRequest.isPending()) {
+            return;
+        }
+        AppExecutionState executionState = viewModel != null ? viewModel.getExecutionState() : null;
+        boolean canEnqueue = isReadOnlyPlayback()
+                ? (executionState == AppExecutionState.IDLE
+                        || executionState == AppExecutionState.TRANSCRIBING)
+                : (executionState == AppExecutionState.IDLE);
+        if (currentState != AudioState.PAUSED || viewModel == null || !canEnqueue) {
             updateUiControlsState();
             return;
         }
@@ -414,32 +482,27 @@ public class AudioRecordDialogFragment extends DialogFragment {
             handleMissingAudioFile();
             return;
         }
-        if (isFileBeingTranscribed(targetFile)) {
+        if (isBlockedByTranscription(targetFile)) {
             updateUiControlsState();
             return;
         }
 
-        if (FileUtils.isImageFile(targetFile.getName()) && !isGeminiConfigured()) {
-            if (!(getActivity() instanceof AppCompatActivity activity)) {
+        boolean requiresGemini = requiresGeminiEngine(targetFile);
+        if (requiresGemini && !isGeminiConfigured()) {
+            if (getActivity() == null) {
                 viewModel.showUserMessage(getString(R.string.image_text_requires_gemini));
                 return;
             }
-            engineSetupRequest.begin();
-            activity.getSupportFragmentManager().clearFragmentResult(REQUEST_KEY_GEMINI_CONFIG);
-            activity.getSupportFragmentManager().setFragmentResultListener(REQUEST_KEY_GEMINI_CONFIG, this, (key, result) -> {
-                activity.getSupportFragmentManager().clearFragmentResultListener(REQUEST_KEY_GEMINI_CONFIG);
-                if (result.getBoolean(GeminiConfigDialogFragment.RESULT_SETUP_CONFIGURED)) {
-                    completePendingEngineSetup(true);
-                } else {
-                    engineSetupRequest.cancel();
-                }
-            });
-            GeminiConfigDialogFragment.newInstance(REQUEST_KEY_GEMINI_CONFIG).show(activity.getSupportFragmentManager(), "GeminiConfig");
+            beginEngineSetup(true);
+            FragmentManager fragmentManager = getParentFragmentManager();
+            fragmentManager.clearFragmentResult(REQUEST_KEY_GEMINI_CONFIG);
+            registerGeminiConfigResultListener();
+            GeminiConfigDialogFragment.newInstance(REQUEST_KEY_GEMINI_CONFIG, false).show(fragmentManager, "GeminiConfig");
             return;
         }
 
-        if (FileUtils.isImageFile(targetFile.getName())) {
-            executeTranscription(targetFile, true);
+        if (requiresGemini) {
+            executeTranscription(targetFile, Boolean.TRUE, null);
             return;
         }
 
@@ -448,32 +511,36 @@ public class AudioRecordDialogFragment extends DialogFragment {
                 viewModel.showUserMessage(getString(R.string.model_not_loaded_message));
                 return;
             }
-            engineSetupRequest.begin();
+            beginEngineSetup(false);
             SettingsViewModel settingsViewModel = new ViewModelProvider(activity).get(SettingsViewModel.class);
-            ModelPickerAndDownloader.show(activity, viewModel, settingsViewModel, null, new ModelPickerAndDownloader.OnModelLoadingListener() {
+            ModelPickerAndDownloader.show(activity, viewModel, settingsViewModel, null, false, new ModelPickerAndDownloader.OnModelLoadingListener() {
                 @Override
                 public void onLoadingStarted() {}
 
                 @Override
-                public void onLoadingFinished() {
+                public void onLoadingFinished() {}
+
+                @Override
+                public void onModelReady(@NonNull String selectedModelName) {
                     if (!isAdded() || viewModel == null) {
+                        cancelEngineSetup();
                         return;
                     }
-                    String selectedModel = settingsViewModel.getCurrentModelName();
-                    boolean localEngineReady = LocalWhisper.INSTANCE.isInitialized()
-                            && selectedModel != null
-                            && selectedModel.equals(LocalWhisper.INSTANCE.getCurrentModelName());
+                    boolean localEngineReady = ModelRepository.verifyModel(activity.getApplicationContext(), selectedModelName)
+                            || (LocalWhisper.INSTANCE.isInitialized()
+                                && LocalWhisper.INSTANCE.getCurrentModelName() != null
+                                && LocalWhisper.INSTANCE.getCurrentModelName().endsWith(selectedModelName));
                     if (localEngineReady) {
-                        completePendingEngineSetup(true);
+                        completePendingEngineSetup(true, Boolean.FALSE, selectedModelName);
                     } else {
-                        engineSetupRequest.cancel();
+                        cancelEngineSetup();
                         viewModel.showUserMessage(getString(R.string.model_not_loaded_message));
                     }
                 }
 
                 @Override
                 public void onError(String message) {
-                    engineSetupRequest.cancel();
+                    cancelEngineSetup();
                     if (isAdded() && viewModel != null) {
                         viewModel.showUserMessage(message);
                     }
@@ -481,20 +548,20 @@ public class AudioRecordDialogFragment extends DialogFragment {
 
                 @Override
                 public void onSetupCancelled() {
-                    engineSetupRequest.cancel();
+                    cancelEngineSetup();
                 }
 
                 @Override
                 public void onGeminiConfigured() {
                     if (!isAdded() || viewModel == null) {
+                        cancelEngineSetup();
                         return;
                     }
-                    boolean configured = settingsViewModel.isGeminiSelectedValue()
-                            && !settingsViewModel.getGeminiApiKey().trim().isEmpty();
+                    boolean configured = !settingsViewModel.getGeminiApiKey().trim().isEmpty();
                     if (configured) {
-                        completePendingEngineSetup(true);
+                        completePendingEngineSetup(true, Boolean.TRUE, settingsViewModel.getGeminiModelName());
                     } else {
-                        engineSetupRequest.cancel();
+                        cancelEngineSetup();
                     }
                 }
             });
@@ -504,27 +571,53 @@ public class AudioRecordDialogFragment extends DialogFragment {
         executeTranscription(targetFile);
     }
 
-    private void completePendingEngineSetup(boolean engineReady) {
-        if (!engineSetupRequest.complete(engineReady)
-                || !isAdded()
+    private void completePendingEngineSetup(
+            boolean engineReady,
+            @Nullable Boolean overrideUseGemini,
+            @Nullable String overrideModelName
+    ) {
+        isGeminiSetupPending = false;
+        if (!engineSetupRequest.complete(engineReady)) {
+            return;
+        }
+        if (!isAdded()
                 || viewModel == null
-                || currentState != AudioState.PAUSED
-                || viewModel.getExecutionState() != AppExecutionState.IDLE) {
+                || currentState != AudioState.PAUSED) {
+            if (isAdded()) {
+                updateUiControlsState();
+            }
+            return;
+        }
+        AppExecutionState executionState = viewModel.getExecutionState();
+        boolean canEnqueue = isReadOnlyPlayback()
+                ? (executionState == AppExecutionState.IDLE
+                        || executionState == AppExecutionState.TRANSCRIBING)
+                : (executionState == AppExecutionState.IDLE);
+        if (!canEnqueue) {
+            updateUiControlsState();
             return;
         }
         File targetFile = resolveValidAudioFile();
-        if (targetFile != null) {
-            executeTranscription(targetFile);
-        } else {
+        if (targetFile == null) {
             handleMissingAudioFile();
+            return;
         }
+        if (isBlockedByTranscription(targetFile)) {
+            updateUiControlsState();
+            return;
+        }
+        executeTranscription(targetFile, overrideUseGemini, overrideModelName);
     }
 
     private void executeTranscription(@NonNull File targetFile) {
-        executeTranscription(targetFile, false);
+        executeTranscription(targetFile, null, null);
     }
 
-    private void executeTranscription(@NonNull File targetFile, boolean forceGemini) {
+    private void executeTranscription(
+            @NonNull File targetFile,
+            @Nullable Boolean overrideUseGemini,
+            @Nullable String overrideModelName
+    ) {
         final File tempFileToCleanup;
         if (!isReadOnlyPlayback() && targetFile.equals(recordedWavFile)) {
             tempFileToCleanup = recordedWavFile;
@@ -541,10 +634,11 @@ public class AudioRecordDialogFragment extends DialogFragment {
                     targetFile.getName(),
                     true,
                     tempFileToCleanup,
-                    forceGemini
+                    overrideUseGemini,
+                    overrideModelName
             );
         }
-        dismiss();
+        dismissAllowingStateLoss();
     }
 
     private void handleMissingAudioFile() {
@@ -570,6 +664,7 @@ public class AudioRecordDialogFragment extends DialogFragment {
         boolean hasAudioFile = validAudioFile != null;
         boolean isAudioFile = hasAudioFile && FileUtils.isAudioVideoFile(validAudioFile.getName());
         boolean isImageFile = hasAudioFile && FileUtils.isImageFile(validAudioFile.getName());
+        boolean requiresGemini = hasAudioFile && requiresGeminiEngine(validAudioFile);
 
         long currentPosMs = 0;
         long durationMs = 0;
@@ -588,10 +683,10 @@ public class AudioRecordDialogFragment extends DialogFragment {
 
         AppExecutionState executionState = viewModel != null ? viewModel.getExecutionState() : null;
         boolean fileBeingTranscribed = isFileBeingTranscribed(validAudioFile);
-        boolean geminiConfigured = isImageFile && isGeminiConfigured();
-        boolean isImageMissingGemini = isImageFile && !geminiConfigured;
+        boolean geminiConfigured = requiresGemini && isGeminiConfigured();
+        boolean isMissingRequiredGemini = requiresGemini && !geminiConfigured;
         boolean isBareState = resolveBareState(
-                isImageFile,
+                requiresGemini,
                 geminiConfigured,
                 viewModel != null && viewModel.isBareState()
         );
@@ -651,7 +746,7 @@ public class AudioRecordDialogFragment extends DialogFragment {
 
         Button positiveButton = getPositiveButton();
         if (positiveButton != null) {
-            positiveButton.setEnabled(controlState.isTranscribeEnabled);
+            positiveButton.setEnabled(controlState.isTranscribeEnabled && !engineSetupRequest.isPending());
             positiveButton.setText(controlState.positiveButtonTextRes);
         }
 
@@ -660,9 +755,10 @@ public class AudioRecordDialogFragment extends DialogFragment {
         }
 
         if (bareStateNoticeTextView != null) {
-            boolean showNotice = controlState.isBareStateNoticeVisible || isImageMissingGemini;
+            boolean showNotice = (controlState.isBareStateNoticeVisible || isMissingRequiredGemini)
+                    && !controlState.isTranscribingNoticeVisible;
             bareStateNoticeTextView.setVisibility(showNotice ? View.VISIBLE : View.GONE);
-            if (isImageMissingGemini) {
+            if (isMissingRequiredGemini) {
                 bareStateNoticeTextView.setText(R.string.image_text_requires_gemini);
             } else {
                 bareStateNoticeTextView.setText(R.string.audio_dialog_bare_state_notice);
@@ -700,9 +796,9 @@ public class AudioRecordDialogFragment extends DialogFragment {
     }
 
     private void syncPlaybackWithTranscriptionState() {
-        boolean isTranscribing = (viewModel != null && viewModel.getExecutionState() == AppExecutionState.TRANSCRIBING)
-                || isCurrentFileBeingTranscribed();
-        if (isTranscribing && currentState == AudioState.PLAYING) {
+        boolean blockedByRecording = viewModel != null
+                && viewModel.getExecutionState() == AppExecutionState.RECORDING;
+        if ((isCurrentTargetBlockedByTranscription() || blockedByRecording) && currentState == AudioState.PLAYING) {
             onPauseAction();
         } else {
             updateUiControlsState();
@@ -772,7 +868,7 @@ public class AudioRecordDialogFragment extends DialogFragment {
         if (currentState != AudioState.PAUSED) {
             onPauseAction();
         }
-        if (viewModel != null && viewModel.getExecutionState() == AppExecutionState.TRANSCRIBING) {
+        if (viewModel != null && viewModel.getExecutionState() == AppExecutionState.RECORDING) {
             updateUiControlsState();
             return;
         }
@@ -782,7 +878,7 @@ public class AudioRecordDialogFragment extends DialogFragment {
             handleMissingAudioFile();
             return;
         }
-        if (!FileUtils.isAudioVideoFile(targetFile.getName()) || isFileBeingTranscribed(targetFile)) {
+        if (!FileUtils.isAudioVideoFile(targetFile.getName()) || isBlockedByTranscription(targetFile)) {
             updateUiControlsState();
             return;
         }
@@ -986,7 +1082,7 @@ public class AudioRecordDialogFragment extends DialogFragment {
     }
 
     private boolean abortSeekIfBlocked(boolean isPlaying) {
-        if (viewModel != null && viewModel.getExecutionState() == AppExecutionState.TRANSCRIBING) {
+        if (viewModel != null && viewModel.getExecutionState() == AppExecutionState.RECORDING) {
             if (isPlaying) {
                 onPauseAction();
             } else {
@@ -1002,7 +1098,7 @@ public class AudioRecordDialogFragment extends DialogFragment {
             handleMissingAudioFile();
             return true;
         }
-        if (!FileUtils.isAudioVideoFile(targetFile.getName()) || isFileBeingTranscribed(targetFile)) {
+        if (!FileUtils.isAudioVideoFile(targetFile.getName()) || isBlockedByTranscription(targetFile)) {
             if (isPlaying) {
                 onPauseAction();
             } else {
@@ -1108,8 +1204,11 @@ public class AudioRecordDialogFragment extends DialogFragment {
     }
 
     private void cleanupOnCancelOrDismiss() {
+        isGeminiSetupPending = false;
         engineSetupRequest.cancel();
-        if (getActivity() != null) {
+        if (isAdded()) {
+            clearGeminiConfigResult(getParentFragmentManager());
+        } else if (getActivity() != null) {
             clearGeminiConfigResult(getActivity().getSupportFragmentManager());
         }
         timerHandler.removeCallbacksAndMessages(null);
@@ -1124,7 +1223,7 @@ public class AudioRecordDialogFragment extends DialogFragment {
             savedPlaybackPosMs = 0;
             deleteFileIfNotTranscribingAsync(fileToDelete);
         }
-        if (viewModel != null) {
+        if (!isReadOnlyPlayback() && viewModel != null) {
             viewModel.finishRecording();
         }
     }
@@ -1198,7 +1297,6 @@ public class AudioRecordDialogFragment extends DialogFragment {
 
     @Override
     public void onSaveInstanceState(@NonNull Bundle outState) {
-        engineSetupRequest.cancel();
         if (currentState == AudioState.RECORDING || wavRecorder.isRecording()) {
             stopRecording(false);
         } else if (player != null) {
@@ -1209,6 +1307,7 @@ public class AudioRecordDialogFragment extends DialogFragment {
             outState.putString(KEY_RECORDED_WAV_PATH, recordedWavFile.getAbsolutePath());
         }
         outState.putInt(KEY_SAVED_PLAYBACK_POS_MS, savedPlaybackPosMs);
+        outState.putBoolean(KEY_GEMINI_SETUP_PENDING, isGeminiSetupPending && engineSetupRequest.isPending());
     }
 
     @Override

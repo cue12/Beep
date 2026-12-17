@@ -84,6 +84,10 @@ public class GeminiService {
     TranscribeWithGeminiUseCase.INSTANCE.execute(sampleFile, apiKey, selectedModel, callback, context, requestId);
   }
 
+  public void transcribeWithGemini(File sampleFile, String apiKey, String selectedModel, boolean includeSummary, TranscriptionCallback callback, Context context, String requestId) {
+    TranscribeWithGeminiUseCase.INSTANCE.execute(sampleFile, apiKey, selectedModel, includeSummary, callback, context, requestId);
+  }
+
   /**
    * @deprecated Execution is now strictly asynchronous. Use {@link #transcribeWithGemini(File, String, String, TranscriptionCallback, Context, String)} instead.
    */

@@ -48,7 +48,7 @@ public class ModelInitializer {
                 try {
                     LocalWhisper.INSTANCE.init(application);
                     Logger.i(TAG, "Pre-initialized local model: " + storedModelName);
-                } catch (Exception e) {
+                } catch (Throwable e) {
                     Logger.e(TAG, "Error pre-initializing model: " + storedModelName, e);
                 }
             }

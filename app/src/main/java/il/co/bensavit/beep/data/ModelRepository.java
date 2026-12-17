@@ -6,6 +6,7 @@ import android.content.Context;
 import android.database.Cursor;
 import android.net.Uri;
 
+import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import java.io.File;
@@ -158,7 +159,7 @@ public class ModelRepository {
     private final Application application;
     @Nullable
     private final SettingsManager settingsManager;
-    private final ExecutorService executorService = Executors.newSingleThreadExecutor();
+    private final ExecutorService executorService;
     private final AtomicBoolean downloadCancelled = new AtomicBoolean(false);
     private volatile long currentDownloadId = -1;
 
@@ -197,8 +198,13 @@ public class ModelRepository {
     }
 
     public ModelRepository(Application application, @Nullable SettingsManager settingsManager) {
+        this(application, settingsManager, Executors.newSingleThreadExecutor());
+    }
+
+    public ModelRepository(Application application, @Nullable SettingsManager settingsManager, @NonNull ExecutorService executorService) {
         this.application = application;
         this.settingsManager = settingsManager;
+        this.executorService = executorService;
     }
 
     public void onDriveUrlResolved(String modelName, String directUrl, String cookies) {
@@ -211,6 +217,10 @@ public class ModelRepository {
     }
 
     public void loadLocalModel(String modelName, ModelLoadCallback callback) {
+        loadLocalModel(modelName, true, callback);
+    }
+
+    public void loadLocalModel(String modelName, boolean initializeNativeContext, ModelLoadCallback callback) {
         executorService.execute(() -> {
             String selectedModel = StorageUtils.MODELS_DIR + "/" + modelName;
             ModelInfo modelInfo = REMOTE_MODEL_IDS.get(modelName);
@@ -260,6 +270,10 @@ public class ModelRepository {
                                 latch.await();
                             } catch (InterruptedException e) {
                                 Thread.currentThread().interrupt();
+                                if (callback != null) {
+                                    callback.onDownloadFinished();
+                                    callback.onComplete();
+                                }
                                 return;
                             }
                             ResolvedDownloadInfo resolved;
@@ -290,6 +304,10 @@ public class ModelRepository {
 
                     if (downloadCancelled.get()) {
                         cancelDownload();
+                        if (callback != null) {
+                            callback.onDownloadFinished();
+                            callback.onComplete();
+                        }
                         return;
                     }
 
@@ -309,22 +327,35 @@ public class ModelRepository {
                 }
             }
 
-            try {
-                Logger.i(TAG, "Loading local model: " + modelName);
-                LocalWhisper.INSTANCE.setModelPath(selectedModel);
-                LocalWhisper.INSTANCE.init(application);
-                Logger.i(TAG, "Local model loaded successfully: " + modelName);
-                if (callback != null) callback.onSuccess(modelName);
-            } catch (Exception e) {
-                Logger.e(TAG, "Error loading model: " + modelName, e);
-                File modelFile = new File(StorageUtils.getModelsDir(application), modelName);
-                if (modelFile.exists()) {
-                    if (!modelFile.delete()) {
-                        Logger.w(TAG, "Failed to delete corrupted/unreadable model file: " + modelFile.getAbsolutePath());
+            if (initializeNativeContext) {
+                try {
+                    Logger.i(TAG, "Loading local model: " + modelName);
+                    LocalWhisper.INSTANCE.setModelPath(selectedModel);
+                    LocalWhisper.INSTANCE.init(application);
+                    Logger.i(TAG, "Local model loaded successfully: " + modelName);
+                    updateBareState();
+                    if (callback != null) callback.onSuccess(modelName);
+                } catch (Throwable e) {
+                    Logger.e(TAG, "Error loading model: " + modelName, e);
+                    File modelFile = new File(StorageUtils.getModelsDir(application), modelName);
+                    if (modelFile.exists()) {
+                        if (!modelFile.delete()) {
+                            Logger.w(TAG, "Failed to delete corrupted/unreadable model file: " + modelFile.getAbsolutePath());
+                        }
                     }
+                    updateBareState();
+                    if (callback != null) callback.onError(modelName, false, false);
                 }
-                updateBareState();
-                if (callback != null) callback.onError(modelName, false, false);
+            } else {
+                if (modelInfo == null || verifyModel(application, modelName)) {
+                    Logger.i(TAG, "Verified local model on disk (deferred native JNI init): " + modelName);
+                    updateBareState();
+                    if (callback != null) callback.onSuccess(modelName);
+                } else {
+                    Logger.e(TAG, "Model file missing or invalid after deferred verification: " + modelName);
+                    updateBareState();
+                    if (callback != null) callback.onError(modelName, false, false);
+                }
             }
 
             if (callback != null) callback.onComplete();

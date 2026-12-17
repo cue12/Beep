@@ -284,15 +284,21 @@ public final class AudioRecordControlStateEvaluator {
     @NonNull
     public static ControlState evaluate(@NonNull EvaluationContext context) {
         boolean showRecorderControls = !context.isReadOnlyPlayback;
-        boolean isTranscribing = context.isFileBeingTranscribed || context.executionState == AppExecutionState.TRANSCRIBING;
+        boolean isBlockedByTranscription = context.isFileBeingTranscribed
+                || (!context.isReadOnlyPlayback && context.executionState == AppExecutionState.TRANSCRIBING);
         boolean isExecutionIdle = context.executionState == AppExecutionState.IDLE;
+        boolean isExecutionRecording = context.executionState == AppExecutionState.RECORDING;
+        boolean canEnqueueTranscription = context.isReadOnlyPlayback
+                ? (context.executionState == AppExecutionState.IDLE
+                        || context.executionState == AppExecutionState.TRANSCRIBING)
+                : isExecutionIdle;
         int positiveTextRes;
         if (context.isImageFile) {
             positiveTextRes = context.isBareState ? R.string.button_setup_and_describe : R.string.button_describe;
         } else {
             positiveTextRes = context.isBareState ? R.string.button_setup_and_transcribe : R.string.button_transcribe;
         }
-        boolean isBareStateNoticeVisible = context.isAudioFile && context.isBareState && context.hasTargetFile && !isTranscribing;
+        boolean isBareStateNoticeVisible = context.isAudioFile && context.isBareState && context.hasTargetFile && !isBlockedByTranscription;
         boolean isTimerVisible = context.isAudioFile || context.state == AudioState.RECORDING || (!context.isReadOnlyPlayback && !context.isImageFile);
 
         if (context.state == null) {
@@ -306,14 +312,14 @@ public final class AudioRecordControlStateEvaluator {
                     false,
                     false,
                     false,
-                    isTranscribing,
+                    isBlockedByTranscription,
                     positiveTextRes,
                     isBareStateNoticeVisible,
                     isTimerVisible
             );
         }
 
-        if (isTranscribing) {
+        if (isBlockedByTranscription) {
             if (context.state == AudioState.RECORDING && showRecorderControls) {
                 return new ControlState(
                         true,
@@ -348,8 +354,8 @@ public final class AudioRecordControlStateEvaluator {
             );
         }
 
-        boolean canSeekBack = context.hasTargetFile && context.isAudioFile && context.currentPosMs > 0;
-        boolean canSeekForward = context.hasTargetFile && context.isAudioFile && context.durationMs > 0 && context.currentPosMs < context.durationMs;
+        boolean canSeekBack = !isExecutionRecording && context.hasTargetFile && context.isAudioFile && context.currentPosMs > 0;
+        boolean canSeekForward = !isExecutionRecording && context.hasTargetFile && context.isAudioFile && context.durationMs > 0 && context.currentPosMs < context.durationMs;
 
         switch (context.state) {
             case PLAYING:
@@ -395,11 +401,11 @@ public final class AudioRecordControlStateEvaluator {
                         showRecorderControls,
                         showRecorderControls && isExecutionIdle,
                         showRecorderControls && context.hasTargetFile && isExecutionIdle,
-                        context.hasTargetFile && context.isAudioFile,
+                        !isExecutionRecording && context.hasTargetFile && context.isAudioFile,
                         canSeekBack,
                         canSeekForward,
                         false,
-                        context.hasTargetFile && isExecutionIdle,
+                        context.hasTargetFile && canEnqueueTranscription,
                         false,
                         positiveTextRes,
                         isBareStateNoticeVisible,

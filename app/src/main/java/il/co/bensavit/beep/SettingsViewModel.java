@@ -7,6 +7,7 @@ import android.os.Looper;
 import androidx.annotation.Keep;
 import androidx.annotation.MainThread;
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.core.os.HandlerCompat;
 import androidx.lifecycle.AndroidViewModel;
 import androidx.lifecycle.LiveData;
@@ -16,10 +17,12 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
 import il.co.bensavit.beep.app.App;
 import il.co.bensavit.beep.data.SettingsManager;
+import il.co.bensavit.beep.data.TaskRepository;
 import il.co.bensavit.beep.services.GeminiService;
 import il.co.bensavit.beep.services.gemini.GeminiModelCatalog;
 import il.co.bensavit.beep.utils.AppLocaleManager;
@@ -51,6 +54,9 @@ public class SettingsViewModel extends AndroidViewModel {
 
     private final SettingsManager settingsManager;
     private final ModelFetcher modelFetcher;
+    private final BooleanSupplier baseLockSupplier;
+    @Nullable
+    private volatile BooleanSupplier additionalLockChecker;
 
     public final LiveData<Boolean> isGeminiSelected;
     public final LiveData<String> currentModelName;
@@ -74,7 +80,12 @@ public class SettingsViewModel extends AndroidViewModel {
     private volatile Handler mainHandler;
 
     public SettingsViewModel(@NonNull Application application) {
-        this(application, ((App) application).getSettingsManager(), GeminiService.INSTANCE::fetchGeminiModels);
+        this(
+                application,
+                ((App) application).getSettingsManager(),
+                GeminiService.INSTANCE::fetchGeminiModels,
+                () -> TaskRepository.getInstance(application).hasRunningTask()
+        );
     }
 
     SettingsViewModel(
@@ -82,9 +93,19 @@ public class SettingsViewModel extends AndroidViewModel {
             @NonNull SettingsManager settingsManager,
             @NonNull ModelFetcher modelFetcher
     ) {
+        this(application, settingsManager, modelFetcher, () -> false);
+    }
+
+    SettingsViewModel(
+            @NonNull Application application,
+            @NonNull SettingsManager settingsManager,
+            @NonNull ModelFetcher modelFetcher,
+            @NonNull BooleanSupplier baseLockSupplier
+    ) {
         super(application);
         this.settingsManager = settingsManager;
         this.modelFetcher = modelFetcher;
+        this.baseLockSupplier = baseLockSupplier;
 
         this.isGeminiSelected = settingsManager.isGeminiSelectedLiveData;
         this.currentModelName = settingsManager.modelNameLiveData;
@@ -102,6 +123,18 @@ public class SettingsViewModel extends AndroidViewModel {
         if (!apiKey.trim().isEmpty()) {
             fetchGeminiModels();
         }
+    }
+
+    public void setAdditionalLockChecker(@Nullable BooleanSupplier additionalLockChecker) {
+        this.additionalLockChecker = additionalLockChecker;
+    }
+
+    public boolean isConfigurationLocked() {
+        if (baseLockSupplier.getAsBoolean()) {
+            return true;
+        }
+        BooleanSupplier extra = additionalLockChecker;
+        return extra != null && extra.getAsBoolean();
     }
 
     public boolean isGeminiSelectedValue() {
@@ -179,6 +212,7 @@ public class SettingsViewModel extends AndroidViewModel {
 
     @Override
     protected void onCleared() {
+        additionalLockChecker = null;
         fetchGeneration.incrementAndGet();
         Handler handler = mainHandler;
         if (handler != null) {
@@ -204,6 +238,9 @@ public class SettingsViewModel extends AndroidViewModel {
     }
 
     public void setTutorialShown(boolean shown) {
+        if (!shown && isConfigurationLocked()) {
+            return;
+        }
         settingsManager.setTutorialShown(shown);
     }
 
@@ -220,6 +257,9 @@ public class SettingsViewModel extends AndroidViewModel {
     }
 
     public void setUiLanguage(String languageTag) {
+        if (isConfigurationLocked()) {
+            return;
+        }
         settingsManager.setUiLanguage(languageTag);
     }
 

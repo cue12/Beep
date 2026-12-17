@@ -166,9 +166,9 @@ public class AudioRecordControlStateEvaluatorTest {
         assertTrue(state.isResetVisible);
         assertFalse(state.isRecordEnabled);
         assertFalse(state.isResetEnabled);
-        assertTrue(state.isPlayEnabled);
-        assertTrue(state.isRewindBackEnabled);
-        assertTrue(state.isRewindForwardEnabled);
+        assertFalse(state.isPlayEnabled);
+        assertFalse(state.isRewindBackEnabled);
+        assertFalse(state.isRewindForwardEnabled);
         assertFalse(state.isPlayIconPause);
         assertFalse(state.isTranscribeEnabled);
         assertFalse(state.isTranscribingNoticeVisible);
@@ -283,21 +283,31 @@ public class AudioRecordControlStateEvaluatorTest {
     }
 
     @Test
-    public void evaluate_nullState_whileTranscribing_showsTranscribingNotice() {
-        ControlState state = AudioRecordControlStateEvaluator.evaluate(
+    public void evaluate_nullState_whileTranscribing_showsTranscribingNoticeOnlyWhenBlocked() {
+        ControlState unrelatedPlayerState = AudioRecordControlStateEvaluator.evaluate(
                 null, true, true, 5000, 10000, false, AppExecutionState.TRANSCRIBING
         );
 
-        assertFalse(state.isRecordVisible);
-        assertFalse(state.isResetVisible);
-        assertFalse(state.isRecordEnabled);
-        assertFalse(state.isResetEnabled);
-        assertFalse(state.isPlayEnabled);
-        assertFalse(state.isRewindBackEnabled);
-        assertFalse(state.isRewindForwardEnabled);
-        assertFalse(state.isPlayIconPause);
-        assertFalse(state.isTranscribeEnabled);
-        assertTrue(state.isTranscribingNoticeVisible);
+        assertFalse(unrelatedPlayerState.isRecordVisible);
+        assertFalse(unrelatedPlayerState.isResetVisible);
+        assertFalse(unrelatedPlayerState.isRecordEnabled);
+        assertFalse(unrelatedPlayerState.isResetEnabled);
+        assertFalse(unrelatedPlayerState.isPlayEnabled);
+        assertFalse(unrelatedPlayerState.isRewindBackEnabled);
+        assertFalse(unrelatedPlayerState.isRewindForwardEnabled);
+        assertFalse(unrelatedPlayerState.isPlayIconPause);
+        assertFalse(unrelatedPlayerState.isTranscribeEnabled);
+        assertFalse(unrelatedPlayerState.isTranscribingNoticeVisible);
+
+        ControlState sameFilePlayerState = AudioRecordControlStateEvaluator.evaluate(
+                null, true, true, 5000, 10000, true, AppExecutionState.TRANSCRIBING
+        );
+        assertTrue(sameFilePlayerState.isTranscribingNoticeVisible);
+
+        ControlState recorderState = AudioRecordControlStateEvaluator.evaluate(
+                null, false, true, 5000, 10000, false, AppExecutionState.TRANSCRIBING
+        );
+        assertTrue(recorderState.isTranscribingNoticeVisible);
     }
 
     @Test
@@ -499,5 +509,182 @@ public class AudioRecordControlStateEvaluatorTest {
                 .build();
 
         assertFalse(AudioRecordControlStateEvaluator.evaluate(context).isBareStateNoticeVisible);
+    }
+
+    @Test
+    public void evaluate_playerMode_unrelatedAudio_pausedWhileTranscribing_enablesPlaybackSeekingAndTranscribe() {
+        ControlState state = AudioRecordControlStateEvaluator.evaluate(
+                AudioRecordControlStateEvaluator.EvaluationContext.builder()
+                        .setState(AudioState.PAUSED)
+                        .setReadOnlyPlayback(true)
+                        .setHasTargetFile(true)
+                        .setCurrentPosMs(5000)
+                        .setDurationMs(10000)
+                        .setFileBeingTranscribed(false)
+                        .setExecutionState(AppExecutionState.TRANSCRIBING)
+                        .setAudioFile(true)
+                        .build()
+        );
+
+        assertFalse(state.isRecordVisible);
+        assertFalse(state.isResetVisible);
+        assertFalse(state.isRecordEnabled);
+        assertFalse(state.isResetEnabled);
+        assertTrue(state.isPlayEnabled);
+        assertTrue(state.isRewindBackEnabled);
+        assertTrue(state.isRewindForwardEnabled);
+        assertFalse(state.isPlayIconPause);
+        assertTrue(state.isTranscribeEnabled);
+        assertFalse(state.isTranscribingNoticeVisible);
+    }
+
+    @Test
+    public void evaluate_playerMode_unrelatedAudio_playingWhileTranscribing_enablesPauseAndSeeking_disablesTranscribe() {
+        ControlState state = AudioRecordControlStateEvaluator.evaluate(
+                AudioRecordControlStateEvaluator.EvaluationContext.builder()
+                        .setState(AudioState.PLAYING)
+                        .setReadOnlyPlayback(true)
+                        .setHasTargetFile(true)
+                        .setCurrentPosMs(5000)
+                        .setDurationMs(10000)
+                        .setFileBeingTranscribed(false)
+                        .setExecutionState(AppExecutionState.TRANSCRIBING)
+                        .setAudioFile(true)
+                        .build()
+        );
+
+        assertFalse(state.isRecordVisible);
+        assertFalse(state.isResetVisible);
+        assertTrue(state.isPlayEnabled);
+        assertTrue(state.isPlayIconPause);
+        assertTrue(state.isRewindBackEnabled);
+        assertTrue(state.isRewindForwardEnabled);
+        assertFalse(state.isTranscribeEnabled);
+        assertFalse(state.isTranscribingNoticeVisible);
+    }
+
+    @Test
+    public void evaluate_playerMode_unrelatedAudio_bareStateWhileTranscribing_enablesSetupAndTranscribeWithNotice() {
+        ControlState state = AudioRecordControlStateEvaluator.evaluate(
+                AudioRecordControlStateEvaluator.EvaluationContext.builder()
+                        .setState(AudioState.PAUSED)
+                        .setReadOnlyPlayback(true)
+                        .setHasTargetFile(true)
+                        .setCurrentPosMs(2000)
+                        .setDurationMs(10000)
+                        .setFileBeingTranscribed(false)
+                        .setExecutionState(AppExecutionState.TRANSCRIBING)
+                        .setBareState(true)
+                        .setAudioFile(true)
+                        .build()
+        );
+
+        assertTrue(state.isPlayEnabled);
+        assertTrue(state.isTranscribeEnabled);
+        assertEquals(R.string.button_setup_and_transcribe, state.positiveButtonTextRes);
+        assertTrue(state.isBareStateNoticeVisible);
+        assertFalse(state.isTranscribingNoticeVisible);
+    }
+
+    @Test
+    public void evaluate_playerMode_unrelatedImage_whileTranscribing_disablesPlayAndEnablesDescribe() {
+        ControlState configuredState = AudioRecordControlStateEvaluator.evaluate(
+                AudioRecordControlStateEvaluator.EvaluationContext.builder()
+                        .setState(AudioState.PAUSED)
+                        .setReadOnlyPlayback(true)
+                        .setHasTargetFile(true)
+                        .setFileBeingTranscribed(false)
+                        .setExecutionState(AppExecutionState.TRANSCRIBING)
+                        .setBareState(false)
+                        .setImageFile(true)
+                        .build()
+        );
+
+        assertFalse(configuredState.isPlayEnabled);
+        assertTrue(configuredState.isTranscribeEnabled);
+        assertEquals(R.string.button_describe, configuredState.positiveButtonTextRes);
+        assertFalse(configuredState.isTranscribingNoticeVisible);
+
+        ControlState bareState = AudioRecordControlStateEvaluator.evaluate(
+                AudioRecordControlStateEvaluator.EvaluationContext.builder()
+                        .setState(AudioState.PAUSED)
+                        .setReadOnlyPlayback(true)
+                        .setHasTargetFile(true)
+                        .setFileBeingTranscribed(false)
+                        .setExecutionState(AppExecutionState.TRANSCRIBING)
+                        .setBareState(true)
+                        .setImageFile(true)
+                        .build()
+        );
+
+        assertFalse(bareState.isPlayEnabled);
+        assertTrue(bareState.isTranscribeEnabled);
+        assertEquals(R.string.button_setup_and_describe, bareState.positiveButtonTextRes);
+        assertFalse(bareState.isTranscribingNoticeVisible);
+    }
+
+    @Test
+    public void evaluate_playerMode_sameFileBeingTranscribed_whileTranscribing_disablesAllControlsAndShowsNotice() {
+        ControlState pausedState = AudioRecordControlStateEvaluator.evaluate(
+                AudioRecordControlStateEvaluator.EvaluationContext.builder()
+                        .setState(AudioState.PAUSED)
+                        .setReadOnlyPlayback(true)
+                        .setHasTargetFile(true)
+                        .setCurrentPosMs(5000)
+                        .setDurationMs(10000)
+                        .setFileBeingTranscribed(true)
+                        .setExecutionState(AppExecutionState.TRANSCRIBING)
+                        .setBareState(true)
+                        .setAudioFile(true)
+                        .build()
+        );
+
+        assertFalse(pausedState.isPlayEnabled);
+        assertFalse(pausedState.isRewindBackEnabled);
+        assertFalse(pausedState.isRewindForwardEnabled);
+        assertFalse(pausedState.isTranscribeEnabled);
+        assertTrue(pausedState.isTranscribingNoticeVisible);
+        assertFalse(pausedState.isBareStateNoticeVisible);
+    }
+
+    @Test
+    public void evaluate_playerMode_recordingOrNullExecutionState_disablesTranscribe() {
+        ControlState recordingState = AudioRecordControlStateEvaluator.evaluate(
+                AudioRecordControlStateEvaluator.EvaluationContext.builder()
+                        .setState(AudioState.PAUSED)
+                        .setReadOnlyPlayback(true)
+                        .setHasTargetFile(true)
+                        .setCurrentPosMs(5000)
+                        .setDurationMs(10000)
+                        .setFileBeingTranscribed(false)
+                        .setExecutionState(AppExecutionState.RECORDING)
+                        .setAudioFile(true)
+                        .build()
+        );
+
+        assertFalse(recordingState.isPlayEnabled);
+        assertFalse(recordingState.isRewindBackEnabled);
+        assertFalse(recordingState.isRewindForwardEnabled);
+        assertFalse(recordingState.isTranscribeEnabled);
+        assertFalse(recordingState.isTranscribingNoticeVisible);
+
+        ControlState nullState = AudioRecordControlStateEvaluator.evaluate(
+                AudioRecordControlStateEvaluator.EvaluationContext.builder()
+                        .setState(AudioState.PAUSED)
+                        .setReadOnlyPlayback(true)
+                        .setHasTargetFile(true)
+                        .setCurrentPosMs(5000)
+                        .setDurationMs(10000)
+                        .setFileBeingTranscribed(false)
+                        .setExecutionState(null)
+                        .setAudioFile(true)
+                        .build()
+        );
+
+        assertTrue(nullState.isPlayEnabled);
+        assertTrue(nullState.isRewindBackEnabled);
+        assertTrue(nullState.isRewindForwardEnabled);
+        assertFalse(nullState.isTranscribeEnabled);
+        assertFalse(nullState.isTranscribingNoticeVisible);
     }
 }

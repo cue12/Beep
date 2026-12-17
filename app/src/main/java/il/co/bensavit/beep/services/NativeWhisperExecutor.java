@@ -10,7 +10,6 @@ import androidx.core.os.HandlerCompat;
 import il.co.bensavit.beep.R;
 import il.co.bensavit.beep.audio.AudioPreparer;
 import il.co.bensavit.beep.bean.WhisperSegment;
-import il.co.bensavit.beep.data.SettingsManager;
 import il.co.bensavit.beep.single.LocalWhisper;
 import il.co.bensavit.beep.utils.Logger;
 
@@ -154,13 +153,6 @@ public class NativeWhisperExecutor {
               cancelledPriorToModelInit = true;
               selectedModel = "unknown";
             } else {
-              SettingsManager settingsManager = new SettingsManager(context);
-              String configuredModel = settingsManager.getModelName();
-              if (configuredModel != null && !configuredModel.isEmpty()) {
-                String path = configuredModel.contains("/") ? configuredModel : "models/" + configuredModel;
-                LocalWhisper.INSTANCE.setModelPath(path);
-              }
-
               if (!LocalWhisper.INSTANCE.isInitialized()) {
                 Logger.i(TAG, "Initializing LocalWhisper model prior to transcription...");
                 LocalWhisper.INSTANCE.init(context);

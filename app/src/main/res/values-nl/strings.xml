@@ -69,6 +69,12 @@ BELANGRIJK: Privacy kan niet worden gegarandeerd wanneer je de onlinemodus gebru
     <string name="delete_file_title">Bestand verwijderen?</string>
     <string name="delete_file_message">Weet je zeker dat je %1$s wilt verwijderen?</string>
     <string name="read_only_file_cannot_be_deleted">Alleen-lezenbestanden kunnen niet worden verwijderd</string>
+    <string name="action_empty_history">Geschiedenis legen</string>
+    <string name="button_empty">Legen</string>
+    <string name="dialog_empty_history_title">Geschiedenis legen?</string>
+    <string name="dialog_empty_history_message">Weet je zeker dat je alle mediabestanden uit de gedeelde map wilt verwijderen? Alleen-lezenbestanden blijven behouden.</string>
+    <string name="history_emptied">Gedeelde geschiedenis geleegd</string>
+    <string name="error_empty_history_failed">Sommige bestanden konden niet worden verwijderd</string>
     <string name="rename_failed">Naam wijzigen mislukt</string>
     <string name="file_info_format">%1$s • %2$s</string>
     <string name="model_not_loaded_title">Geen model geladen</string>
@@ -219,6 +225,7 @@ Je kunt deze zelfstudie later opnieuw starten via \'Zelfstudie starten\' in het 
     <string name="dialog_clear_active_message">Er worden momenteel een of meer transcripties uitgevoerd. Als je wist, worden alle taken gestopt en modellen uit het geheugen verwijderd. Doorgaan?</string>
     <string name="cannot_clear_running_tasks">Wissen is niet mogelijk zolang er taken actief zijn.</string>
     <string name="cannot_resend_running_task">Een actieve taak kan niet opnieuw worden verzonden.</string>
+    <string name="cannot_change_settings_while_transcribing">Instellingen kunnen niet worden gewijzigd terwijl er een transcriptie actief is.</string>
     <string name="check_for_updates">Controleren op updates</string>
     <string name="update_checking">Controleren op updates…</string>
     <string name="update_latest">Je gebruikt de nieuwste versie van Beep!</string>
@@ -248,4 +255,6 @@ Je kunt deze zelfstudie later opnieuw starten via \'Zelfstudie starten\' in het 
     <string name="minimize_all_tasks">Alles minimaliseren</string>
     <string name="expand_all_tasks">Alles uitvouwen</string>
     <string name="minimize_other_tasks">Andere kaarten minimaliseren</string>
+    <string name="cannot_delete_model_in_use">Kan model %1$s niet verwijderen terwijl het wordt gebruikt door een actieve of wachtende taak.</string>
+    <string name="model_queued_for_next_task">Model %1$s is gereed en wordt geladen voor de volgende taak.</string>
 </resources>

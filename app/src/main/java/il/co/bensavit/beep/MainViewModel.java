@@ -11,11 +11,13 @@ import androidx.annotation.Nullable;
 import androidx.core.os.HandlerCompat;
 import androidx.lifecycle.AndroidViewModel;
 import androidx.lifecycle.LiveData;
+import androidx.lifecycle.MediatorLiveData;
 import androidx.lifecycle.MutableLiveData;
 import androidx.lifecycle.Observer;
 
 import java.io.File;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -28,8 +30,10 @@ import il.co.bensavit.beep.data.ModelRepository;
 import il.co.bensavit.beep.data.SettingsManager;
 import il.co.bensavit.beep.data.SharedHistoryStorage;
 import il.co.bensavit.beep.data.TaskEntry;
+import il.co.bensavit.beep.data.TaskExecutionConfig;
 import il.co.bensavit.beep.data.TaskRepository;
 import il.co.bensavit.beep.services.WhisperService;
+import il.co.bensavit.beep.single.LocalWhisper;
 import il.co.bensavit.beep.ui.TaskUiStateCoordinator;
 import il.co.bensavit.beep.ui.UiMessageManager;
 import il.co.bensavit.beep.ui.adapter.TaskCardUiState;
@@ -96,6 +100,8 @@ public class MainViewModel extends AndroidViewModel {
 
     // Exposed LiveData streams derived from delegates
     public final LiveData<AppExecutionState> appExecutionState;
+    private final MediatorLiveData<Boolean> _isExecutionBusy = new MediatorLiveData<>(false);
+    public final LiveData<Boolean> isExecutionBusy = _isExecutionBusy;
     public final LiveData<Boolean> isProgressVisible;
     public final LiveData<Boolean> isBareState;
     public final LiveData<Boolean> showLogWindow;
@@ -184,7 +190,8 @@ public class MainViewModel extends AndroidViewModel {
                         executionStateTracker.decrementProgress();
                     }
                 },
-                this::hasRunningTranscriptionTask,
+                this::isExecutionBusy,
+                this::isOfflineModelInUse,
                 this.mainHandler
         );
         this.downloadProgress = this.modelDownloadManager.downloadProgress;
@@ -199,6 +206,14 @@ public class MainViewModel extends AndroidViewModel {
                     @Override
                     public void onTaskSucceeded(@NonNull String resultText) {
                         taskUiStateCoordinator.checkAndAutoCopy(resultText);
+                    }
+
+                    @Override
+                    public void onTaskSucceeded(@NonNull TaskEntry entry) {
+                        boolean autoCopyEnabled = entry.executionConfig != null
+                                ? entry.executionConfig.autoCopyOnCompletion
+                                : settingsManager.isAutoCopyEnabled();
+                        taskUiStateCoordinator.checkAndAutoCopy(entry.resultText, autoCopyEnabled);
                     }
 
                     @Override
@@ -231,6 +246,10 @@ public class MainViewModel extends AndroidViewModel {
     private void init() {
         modelInitializer.preInitLocalModel();
 
+        refreshExecutionBusyState();
+        _isExecutionBusy.addSource(this.appExecutionState, state -> refreshExecutionBusyState());
+        _isExecutionBusy.addSource(this.taskRepository.isAnyTaskRunningLiveData, running -> refreshExecutionBusyState());
+
         tasksExecutionStateObserver = tasks -> {
             taskExecutionCoordinator.reconcileRunningTasks(tasks);
             executionStateTracker.reconcileWithTasks(tasks);
@@ -238,16 +257,27 @@ public class MainViewModel extends AndroidViewModel {
         taskRepository.getTasksLiveData().observeForever(tasksExecutionStateObserver);
     }
 
+    private void refreshExecutionBusyState() {
+        boolean busy = isExecutionBusy();
+        if (!Objects.equals(_isExecutionBusy.getValue(), busy)) {
+            _isExecutionBusy.setValue(busy);
+        }
+    }
+
     // App Execution State Delegation
     public AppExecutionState getExecutionState() {
         return executionStateTracker.getExecutionState();
+    }
+
+    public boolean isExecutionBusy() {
+        return getExecutionState() != AppExecutionState.IDLE || hasRunningTranscriptionTask();
     }
 
     public boolean isBareState() {
         return settingsManager.isBareState();
     }
 
-    boolean isEngineReady(boolean forceGemini) {
+    public boolean isEngineReady(boolean forceGemini) {
         if (forceGemini) {
             String key = settingsManager.getGeminiApiKey();
             return key != null && !key.trim().isEmpty();
@@ -310,7 +340,28 @@ public class MainViewModel extends AndroidViewModel {
 
     // Task Execution Operations Delegation
     public boolean isFileBeingTranscribed(File file) {
-        return taskRepository.isFileBeingTranscribed(file);
+        return taskRepository.isFileBeingTranscribed(file) || sharedMediaImporter.isFileInFlight(file);
+    }
+
+    private void clearInFlightImportFiles(@Nullable Uri uri, @Nullable File preparedFile) {
+        sharedMediaImporter.clearFileInFlight(FileUtils.getFileFromUri(uri));
+        sharedMediaImporter.clearFileInFlight(preparedFile);
+    }
+
+    public boolean isOfflineModelInUse(@Nullable String modelName) {
+        if (modelName == null || modelName.trim().isEmpty()) {
+            return false;
+        }
+        String baseName = new File(modelName.trim()).getName();
+        if (taskRepository.isOfflineModelInUse(baseName)) {
+            return true;
+        }
+        return whisperService.isBusy() && LocalWhisper.INSTANCE.getCurrentModelName() != null && LocalWhisper.INSTANCE.getCurrentModelName().endsWith(baseName);
+    }
+
+    @Nullable
+    public TaskEntry getFirstRunningTask() {
+        return taskRepository.getFirstRunningTask();
     }
 
     public void startTranscriptionTask(@NonNull File file) {
@@ -333,13 +384,28 @@ public class MainViewModel extends AndroidViewModel {
             );
             return;
         }
-        String selectedLang = settingsManager.getLanguage();
-        String lang = (selectedLang != null) ? selectedLang : "auto";
-        String initialModel = forceGemini
-                ? settingsManager.getGeminiModelName()
-                : (isGemini ? null : settingsManager.getModelName());
+        TaskExecutionConfig config = TaskExecutionConfig.fromSettings(settingsManager, isGemini, null);
+        String taskKey = taskExecutionCoordinator.startTask(file, config);
+        if (taskKey == null || taskKey.isEmpty()) {
+            return;
+        }
+        taskUiStateCoordinator.notifyNewlyAddedTask(taskKey);
+    }
 
-        String taskKey = taskExecutionCoordinator.startTask(file, lang, isGemini, initialModel);
+    public void startTranscriptionTaskWithOverride(
+            @NonNull File file,
+            boolean useGemini,
+            @Nullable String modelOverride
+    ) {
+        if (isCleared.get()) {
+            return;
+        }
+        if (!useGemini && (FileUtils.isImageFile(file.getName()) || FileUtils.isTextFile(file.getName()))) {
+            showUserMessage(getApplication().getString(R.string.image_text_requires_gemini));
+            return;
+        }
+        TaskExecutionConfig config = TaskExecutionConfig.fromSettings(settingsManager, useGemini, modelOverride);
+        String taskKey = taskExecutionCoordinator.startTask(file, config);
         if (taskKey == null || taskKey.isEmpty()) {
             return;
         }
@@ -352,15 +418,13 @@ public class MainViewModel extends AndroidViewModel {
 
     public void resendTask(@NonNull String taskKey, @Nullable File file, @Nullable String modelName, boolean useGemini) {
         if (file == null) return;
-        String selectedLang = settingsManager.getLanguage();
-        String lang = (selectedLang != null) ? selectedLang : "auto";
-        taskExecutionCoordinator.resendTask(taskKey, file, lang, modelName, useGemini);
+        TaskExecutionConfig config = TaskExecutionConfig.fromSettings(settingsManager, useGemini, modelName);
+        taskExecutionCoordinator.resendTask(taskKey, file, config);
     }
 
     public void startPendingModelTask(@NonNull String taskKey, @NonNull File file, @Nullable String modelName, boolean useGemini) {
-        String selectedLang = settingsManager.getLanguage();
-        String lang = (selectedLang != null) ? selectedLang : "auto";
-        taskExecutionCoordinator.startPendingModelTask(taskKey, file, lang, useGemini, modelName);
+        TaskExecutionConfig config = TaskExecutionConfig.fromSettings(settingsManager, useGemini, modelName);
+        taskExecutionCoordinator.startPendingModelTask(taskKey, file, config);
     }
 
     public void updateTaskEntryFile(@NonNull String taskKey, @NonNull File newFile) {
@@ -394,6 +458,10 @@ public class MainViewModel extends AndroidViewModel {
     // Model Download Delegation
     public void loadLocalModel(String modelName, Runnable onComplete) {
         modelDownloadManager.loadLocalModel(modelName, onComplete);
+    }
+
+    public void loadLocalModel(String modelName, boolean persistAsGlobalDefault, Runnable onComplete) {
+        modelDownloadManager.loadLocalModel(modelName, persistAsGlobalDefault, onComplete);
     }
 
     public void cancelDownload() {
@@ -433,6 +501,17 @@ public class MainViewModel extends AndroidViewModel {
             @Nullable File tempSourceToDeleteAfterCopy,
             boolean forceGemini
     ) {
+        handleSharedUri(uri, originalFileName, autoTranscribe, tempSourceToDeleteAfterCopy, forceGemini ? Boolean.TRUE : null, null);
+    }
+
+    public void handleSharedUri(
+            Uri uri,
+            String originalFileName,
+            boolean autoTranscribe,
+            @Nullable File tempSourceToDeleteAfterCopy,
+            @Nullable Boolean overrideUseGemini,
+            @Nullable String overrideModelName
+    ) {
         AppExecutionState currentState = getExecutionState();
         if (currentState == AppExecutionState.RECORDING) {
             if (tempSourceToDeleteAfterCopy != null) {
@@ -469,28 +548,61 @@ public class MainViewModel extends AndroidViewModel {
 
                     @Override
                     public void onPrepared(@NonNull File preparedFile, boolean shouldAutoTranscribe) {
-                        boolean effectiveAutoTranscribe = shouldAutoTranscribe && isEngineReady(forceGemini);
+                        boolean ready;
+                        if (overrideUseGemini != null) {
+                            if (overrideUseGemini) {
+                                ready = isEngineReady(true);
+                            } else {
+                                String targetModel = (overrideModelName != null && !overrideModelName.trim().isEmpty())
+                                        ? overrideModelName.trim()
+                                        : settingsManager.getModelName();
+                                ready = ModelRepository.verifyModel(getApplication(), targetModel)
+                                        || (LocalWhisper.INSTANCE.isInitialized()
+                                            && targetModel != null
+                                            && LocalWhisper.INSTANCE.getCurrentModelName() != null
+                                            && LocalWhisper.INSTANCE.getCurrentModelName().endsWith(targetModel));
+                            }
+                        } else {
+                            ready = isEngineReady(false);
+                        }
+                        boolean effectiveAutoTranscribe = shouldAutoTranscribe && ready;
                         if (effectiveAutoTranscribe) {
                             if (isCleared.get()) {
+                                clearInFlightImportFiles(uri, preparedFile);
                                 executionStateTracker.finishSharedUriPreparation(MainViewModel.this::hasRunningTranscriptionTask);
                                 return;
                             }
                             mainHandler.post(() -> {
-                                if (!isCleared.get()) {
-                                    startTranscriptionTask(preparedFile, forceGemini);
+                                try {
+                                    if (!isCleared.get()) {
+                                        if (overrideUseGemini != null || overrideModelName != null) {
+                                            boolean effectiveUseGemini = overrideUseGemini != null
+                                                    ? overrideUseGemini
+                                                    : settingsManager.isGeminiSelected();
+                                            startTranscriptionTaskWithOverride(preparedFile, effectiveUseGemini, overrideModelName);
+                                        } else {
+                                            startTranscriptionTask(preparedFile, false);
+                                        }
+                                    }
+                                } finally {
+                                    clearInFlightImportFiles(uri, preparedFile);
+                                    executionStateTracker.completeSharedUriPreparationOnMainThread(hasRunningTranscriptionTask());
                                 }
-                                executionStateTracker.completeSharedUriPreparationOnMainThread(hasRunningTranscriptionTask());
                             });
                         } else {
                             mainHandler.post(() -> {
-                                if (!isCleared.get()) {
-                                    String taskKey = taskExecutionCoordinator.createPendingModelTask(preparedFile);
-                                    if (taskKey != null) {
-                                        taskUiStateCoordinator.notifyNewlyAddedTask(taskKey);
-                                        _pendingSharedModelTaskEvent.setValue(new PendingSharedModelTaskEvent(taskKey, preparedFile));
+                                try {
+                                    if (!isCleared.get()) {
+                                        String taskKey = taskExecutionCoordinator.createPendingModelTask(preparedFile);
+                                        if (taskKey != null) {
+                                            taskUiStateCoordinator.notifyNewlyAddedTask(taskKey);
+                                            _pendingSharedModelTaskEvent.setValue(new PendingSharedModelTaskEvent(taskKey, preparedFile));
+                                        }
                                     }
+                                } finally {
+                                    clearInFlightImportFiles(uri, preparedFile);
+                                    executionStateTracker.finishSharedUriPreparation(MainViewModel.this::hasRunningTranscriptionTask);
                                 }
-                                executionStateTracker.finishSharedUriPreparation(MainViewModel.this::hasRunningTranscriptionTask);
                             });
                         }
                     }
@@ -547,7 +659,7 @@ public class MainViewModel extends AndroidViewModel {
     }
 
     public void clearAllResources(boolean unloadNativeModel) {
-        if (hasRunningTranscriptionTask()) {
+        if (isExecutionBusy()) {
             showUserMessage(getApplication().getString(R.string.cannot_clear_running_tasks));
             return;
         }
@@ -564,6 +676,8 @@ public class MainViewModel extends AndroidViewModel {
         if (mainHandler != null) {
             mainHandler.removeCallbacksAndMessages(null);
         }
+        _isExecutionBusy.removeSource(this.appExecutionState);
+        _isExecutionBusy.removeSource(this.taskRepository.isAnyTaskRunningLiveData);
         if (tasksExecutionStateObserver != null) {
             taskRepository.getTasksLiveData().removeObserver(tasksExecutionStateObserver);
         }

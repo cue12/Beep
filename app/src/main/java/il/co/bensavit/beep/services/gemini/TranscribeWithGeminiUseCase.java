@@ -4,6 +4,7 @@ import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
 
+import androidx.annotation.Nullable;
 import androidx.core.os.HandlerCompat;
 
 import com.google.ai.client.generativeai.java.ChatFutures;
@@ -222,6 +223,8 @@ public class TranscribeWithGeminiUseCase {
     final File sampleFile;
     final String apiKey;
     final boolean isAutoMode;
+    @Nullable
+    final Boolean includeSummaryOverride;
     final ActiveTrackingCallback callback;
     final GeminiRequestManager.RequestHandle requestHandle;
     final Context context;
@@ -238,6 +241,7 @@ public class TranscribeWithGeminiUseCase {
         File sampleFile,
         String apiKey,
         boolean isAutoMode,
+        @Nullable Boolean includeSummaryOverride,
         ActiveTrackingCallback callback,
         GeminiRequestManager.RequestHandle requestHandle,
         Context context,
@@ -246,6 +250,7 @@ public class TranscribeWithGeminiUseCase {
       this.sampleFile = sampleFile;
       this.apiKey = apiKey;
       this.isAutoMode = isAutoMode;
+      this.includeSummaryOverride = includeSummaryOverride;
       this.callback = callback;
       this.requestHandle = requestHandle;
       this.context = context;
@@ -344,6 +349,18 @@ public class TranscribeWithGeminiUseCase {
       Context context,
       String requestId
   ) {
+    execute(sampleFile, apiKey, selectedModel, null, callback, context, requestId);
+  }
+
+  public void execute(
+      File sampleFile,
+      String apiKey,
+      String selectedModel,
+      @Nullable Boolean includeSummaryOverride,
+      TranscriptionCallback callback,
+      Context context,
+      String requestId
+  ) {
     GeminiRequestManager.RequestHandle requestHandle = GeminiRequestManager.INSTANCE.getOrStartRequest(requestId);
     String cancellationMessage = context.getString(R.string.transcription_cancelled);
     ActiveTrackingCallback wrappedCallback = new ActiveTrackingCallback(callback, requestHandle, cancellationMessage);
@@ -370,7 +387,7 @@ public class TranscribeWithGeminiUseCase {
           : selectedModel.trim();
       boolean isAuto = AUTO_MODEL.equalsIgnoreCase(modelToUse);
       RequestContext request = new RequestContext(
-          sampleFile, cleanKey, isAuto, wrappedCallback, requestHandle, context, cancellationMessage);
+          sampleFile, cleanKey, isAuto, includeSummaryOverride, wrappedCallback, requestHandle, context, cancellationMessage);
 
       if (isAuto) {
         startAutoRequest(request);
@@ -533,7 +550,10 @@ public class TranscribeWithGeminiUseCase {
       return;
     }
     try {
-      if (!gateway.isSummaryEnabled()) {
+      boolean summaryEnabled = request.includeSummaryOverride != null
+          ? request.includeSummaryOverride
+          : gateway.isSummaryEnabled();
+      if (!summaryEnabled) {
         deliverResult(transcriptionText, null, request);
         return;
       }

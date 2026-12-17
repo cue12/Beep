@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 import il.co.bensavit.beep.utils.AssetUtils;
 import il.co.bensavit.beep.utils.FileUtils;
@@ -37,6 +38,39 @@ public class SharedHistoryStorage {
     public static final String SAMPLE_FILE_NAME = "jfk.wav";
     public static final String SAMPLE_ASSET_PATH = "samples/jfk.wav";
     public static final int MAX_HISTORY_FILES = 50;
+
+    /**
+     * Immutable summary of an operation that empties writable media files from a shared history folder.
+     */
+    public static final class EmptyResult {
+        private final int deletedCount;
+        private final int skippedReadOnlyCount;
+        private final int skippedActiveCount;
+        private final int failedCount;
+
+        public EmptyResult(int deletedCount, int skippedReadOnlyCount, int skippedActiveCount, int failedCount) {
+            this.deletedCount = deletedCount;
+            this.skippedReadOnlyCount = skippedReadOnlyCount;
+            this.skippedActiveCount = skippedActiveCount;
+            this.failedCount = failedCount;
+        }
+
+        public int getDeletedCount() {
+            return deletedCount;
+        }
+
+        public int getSkippedReadOnlyCount() {
+            return skippedReadOnlyCount;
+        }
+
+        public int getSkippedActiveCount() {
+            return skippedActiveCount;
+        }
+
+        public int getFailedCount() {
+            return failedCount;
+        }
+    }
 
     private final Context appContext;
     private final File sharedDir;
@@ -80,6 +114,53 @@ public class SharedHistoryStorage {
     public static boolean isReadOnlyFile(@Nullable File file) {
         if (file == null) return false;
         return SAMPLE_FILE_NAME.equals(file.getName()) || (file.exists() && !file.canWrite());
+    }
+
+    @NonNull
+    public static EmptyResult emptyWritableMediaFiles(@Nullable File sharedDir) {
+        return emptyWritableMediaFiles(sharedDir, null);
+    }
+
+    @NonNull
+    public static EmptyResult emptyWritableMediaFiles(
+            @Nullable File sharedDir,
+            @Nullable Predicate<File> isFileInUse
+    ) {
+        if (sharedDir == null || !sharedDir.exists() || !sharedDir.isDirectory()) {
+            return new EmptyResult(0, 0, 0, 0);
+        }
+        File[] files = sharedDir.listFiles(FileUtils.SUPPORTED_FILE_FILTER);
+        if (files == null) {
+            return new EmptyResult(0, 0, 0, 0);
+        }
+
+        int deletedCount = 0;
+        int skippedReadOnlyCount = 0;
+        int skippedActiveCount = 0;
+        int failedCount = 0;
+
+        for (File file : files) {
+            if (file == null || !file.isFile()) {
+                continue;
+            }
+            if (isReadOnlyFile(file)) {
+                skippedReadOnlyCount++;
+                continue;
+            }
+            if (isFileInUse != null && isFileInUse.test(file)) {
+                skippedActiveCount++;
+                continue;
+            }
+            if (file.delete()) {
+                deletedCount++;
+                Logger.d(TAG, "Deleted shared media file: " + file.getName());
+            } else if (file.exists()) {
+                failedCount++;
+                Logger.w(TAG, "Failed to delete shared media file: " + file.getName());
+            }
+        }
+
+        return new EmptyResult(deletedCount, skippedReadOnlyCount, skippedActiveCount, failedCount);
     }
 
     public static void pruneOldHistoryFiles(@NonNull File sharedDir, int maxFiles) {

@@ -17,6 +17,7 @@ import java.util.Set;
 import java.util.UUID;
 
 import il.co.bensavit.beep.data.TaskEntry;
+import il.co.bensavit.beep.data.TaskExecutionConfig;
 import il.co.bensavit.beep.data.TaskRepository;
 import il.co.bensavit.beep.data.TaskStatus;
 import il.co.bensavit.beep.services.TranscriptionWorker;
@@ -38,6 +39,11 @@ public class TaskExecutionCoordinator implements TaskStateListener {
 
     public interface CompletionCallback {
         void onTaskSucceeded(@NonNull String resultText);
+        default void onTaskSucceeded(@NonNull TaskEntry entry) {
+            if (entry.resultText != null) {
+                onTaskSucceeded(entry.resultText);
+            }
+        }
         void onTaskOutOfMemory();
     }
 
@@ -58,6 +64,37 @@ public class TaskExecutionCoordinator implements TaskStateListener {
         this.appContext = context.getApplicationContext();
         this.taskRepository = taskRepository;
         this.completionCallback = completionCallback;
+    }
+
+    /**
+     * Atomically creates a WorkManager request, persists the TaskEntry once with its workId
+     * and self-contained {@link TaskExecutionConfig}, and enqueues execution.
+     */
+    @Nullable
+    public synchronized String startTask(
+            @NonNull File file,
+            @NonNull TaskExecutionConfig config
+    ) {
+        if (disposed) {
+            return null;
+        }
+        long timestamp = System.currentTimeMillis();
+        String taskKey = file.getAbsolutePath() + "_" + timestamp;
+        OneTimeWorkRequest workRequest = TranscriptionTaskViewModel.createWorkRequest(
+                file, config.language, config.useGemini, taskKey
+        );
+        String workId = workRequest.getId().toString();
+
+        pendingEnqueueKeys.add(taskKey);
+        locallyInitiatedKeys.add(taskKey);
+        try {
+            notifiedCompletions.remove(taskKey);
+            taskRepository.addTask(file, taskKey, workId, config, timestamp);
+            enqueueWorkRequest(workRequest);
+            return taskKey;
+        } finally {
+            pendingEnqueueKeys.remove(taskKey);
+        }
     }
 
     /**
@@ -108,6 +145,35 @@ public class TaskExecutionCoordinator implements TaskStateListener {
     }
 
     /**
+     * Transitions a task from TaskStatus.MODEL_MISSING to RUNNING with a self-contained {@link TaskExecutionConfig}.
+     */
+    public synchronized void startPendingModelTask(
+            @NonNull String taskKey,
+            @NonNull File file,
+            @NonNull TaskExecutionConfig config
+    ) {
+        if (disposed) {
+            return;
+        }
+        OneTimeWorkRequest workRequest = TranscriptionTaskViewModel.createWorkRequest(
+                file, config.language, config.useGemini, taskKey
+        );
+        String workId = workRequest.getId().toString();
+
+        pendingEnqueueKeys.add(taskKey);
+        locallyInitiatedKeys.add(taskKey);
+        try {
+            notifiedCompletions.remove(taskKey);
+            if (!taskRepository.updateTaskStatusAndWorkId(taskKey, TaskStatus.RUNNING, workId, config)) {
+                return;
+            }
+            enqueueWorkRequest(workRequest);
+        } finally {
+            pendingEnqueueKeys.remove(taskKey);
+        }
+    }
+
+    /**
      * Transitions a task from TaskStatus.MODEL_MISSING to RUNNING by creating a WorkManager request.
      */
     public synchronized void startPendingModelTask(
@@ -130,6 +196,41 @@ public class TaskExecutionCoordinator implements TaskStateListener {
         try {
             notifiedCompletions.remove(taskKey);
             if (!taskRepository.updateTaskStatusAndWorkId(taskKey, TaskStatus.RUNNING, workId, modelName)) {
+                return;
+            }
+            enqueueWorkRequest(workRequest);
+        } finally {
+            pendingEnqueueKeys.remove(taskKey);
+        }
+    }
+
+    /**
+     * Atomically resets an existing non-running task with a self-contained {@link TaskExecutionConfig}
+     * and enqueues a new WorkManager job.
+     */
+    public synchronized void resendTask(
+            @NonNull String taskKey,
+            @NonNull File file,
+            @NonNull TaskExecutionConfig config
+    ) {
+        if (disposed) {
+            return;
+        }
+        TaskEntry existing = taskRepository.getTask(taskKey);
+        if (existing != null && existing.status == TaskStatus.RUNNING) {
+            return;
+        }
+
+        OneTimeWorkRequest workRequest = TranscriptionTaskViewModel.createWorkRequest(
+                file, config.language, config.useGemini, taskKey
+        );
+        String workId = workRequest.getId().toString();
+
+        pendingEnqueueKeys.add(taskKey);
+        locallyInitiatedKeys.add(taskKey);
+        try {
+            notifiedCompletions.remove(taskKey);
+            if (!taskRepository.resetTaskForResend(taskKey, workId, config)) {
                 return;
             }
             enqueueWorkRequest(workRequest);
@@ -223,7 +324,7 @@ public class TaskExecutionCoordinator implements TaskStateListener {
                     if (notifiedCompletions.add(entry.taskKey)) {
                         boolean shouldNotify = !isFirstPass || locallyInitiatedKeys.contains(entry.taskKey);
                         if (shouldNotify && entry.resultText != null && !entry.resultText.isEmpty()) {
-                            completionCallback.onTaskSucceeded(entry.resultText);
+                            completionCallback.onTaskSucceeded(entry);
                         }
                     }
                 } else if (entry.status == TaskStatus.FAILED) {

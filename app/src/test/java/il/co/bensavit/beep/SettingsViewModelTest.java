@@ -201,6 +201,89 @@ public class SettingsViewModelTest {
         assertTrue(Boolean.TRUE.equals(viewModel.isFetchingGeminiModels.getValue()));
     }
 
+    @Test
+    public void whenConfigurationLocked_blocksAllSystemParameterMutations_allowsTaskSort_andRestoresWhenUnlocked() {
+        java.util.concurrent.atomic.AtomicBoolean baseLocked = new java.util.concurrent.atomic.AtomicBoolean(false);
+        java.util.concurrent.atomic.AtomicBoolean extraLocked = new java.util.concurrent.atomic.AtomicBoolean(false);
+
+        settingsManager.setGeminiSelected(false);
+        settingsManager.setModelName("ggml-base.bin");
+        settingsManager.setGeminiApiKey("initial-key");
+        settingsManager.setGeminiModelName("gemini-2.0-flash");
+        settingsManager.setLanguage("en");
+        settingsManager.setGeminiSummaryEnabled(true);
+        settingsManager.setVibrationEnabled(true);
+        settingsManager.setAutoCopyEnabled(false);
+        settingsManager.setTranscriptionTimeoutMinutes(10);
+        settingsManager.setSortTasksNewestFirst(true);
+        settingsManager.setTutorialShown(true);
+        fetches.clear();
+
+        SettingsViewModel lockedVm = new SettingsViewModel(
+                application,
+                settingsManager,
+                (key, onSuccess, onError) -> fetches.add(new PendingFetch(key, onSuccess, onError)),
+                baseLocked::get
+        );
+        lockedVm.setAdditionalLockChecker(extraLocked::get);
+        fetches.clear();
+
+        // Lock via baseLockSupplier (active running task)
+        baseLocked.set(true);
+        assertTrue(lockedVm.isConfigurationLocked());
+
+        // Task-execution settings are UNLOCKED mid-run (self-contained TaskExecutionConfig)
+        lockedVm.setGeminiSelected(true);
+        lockedVm.setCurrentModelName("ggml-large.bin");
+        lockedVm.setGeminiApiKey("mid-run-key");
+        lockedVm.setGeminiModel("gemini-2.5-pro");
+        lockedVm.setLanguage("he");
+        lockedVm.setGeminiSummaryEnabled(false);
+        lockedVm.setVibrationEnabled(false);
+        lockedVm.setAutoCopyEnabled(true);
+        lockedVm.setTranscriptionTimeoutMinutes(30);
+
+        // Activity-lifecycle settings remain LOCKED mid-run
+        String uiLangBefore = settingsManager.getUiLanguage();
+        lockedVm.setUiLanguage("de");
+        lockedVm.setTutorialShown(false);
+        ShadowLooper.idleMainLooper();
+
+        assertTrue(settingsManager.isGeminiSelected());
+        assertEquals("ggml-large.bin", settingsManager.getModelName());
+        assertEquals("mid-run-key", settingsManager.getGeminiApiKey());
+        assertEquals("gemini-2.5-pro", settingsManager.getGeminiModelName());
+        assertEquals("he", settingsManager.getLanguage());
+        assertFalse(settingsManager.isGeminiSummaryEnabled());
+        assertFalse(settingsManager.isVibrationEnabled());
+        assertTrue(settingsManager.isAutoCopyEnabled());
+        assertEquals(30, settingsManager.getTranscriptionTimeoutMinutes());
+        assertEquals(1, fetches.size());
+
+        // UI language and tutorial reset MUST remain locked
+        assertEquals(uiLangBefore, settingsManager.getUiLanguage());
+        assertTrue("Tutorial reset must remain locked while busy", settingsManager.isTutorialShown());
+
+        // Task sorting remains mutable while locked
+        lockedVm.setSortTasksNewestFirst(false);
+        assertFalse(settingsManager.isSortTasksNewestFirst());
+
+        // Lock via additionalLockChecker (e.g. AppExecutionState.TRANSCRIBING during URI preparation)
+        baseLocked.set(false);
+        extraLocked.set(true);
+        assertTrue(lockedVm.isConfigurationLocked());
+        lockedVm.setTutorialShown(false);
+        assertTrue("Tutorial reset must remain locked under additionalLockChecker", settingsManager.isTutorialShown());
+
+        // Unlock both -> lifecycle mutations apply immediately
+        extraLocked.set(false);
+        assertFalse(lockedVm.isConfigurationLocked());
+
+        lockedVm.setTutorialShown(false);
+        ShadowLooper.idleMainLooper();
+        assertFalse(settingsManager.isTutorialShown());
+    }
+
     private static void runOffMainThread(Runnable action) throws Throwable {
         AtomicReference<Throwable> failure = new AtomicReference<>();
         Thread worker = new Thread(() -> {

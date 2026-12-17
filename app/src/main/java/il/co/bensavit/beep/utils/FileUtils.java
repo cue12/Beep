@@ -188,7 +188,15 @@ public class FileUtils {
         void onFileRenamed(File newFile);
     }
 
+    public interface FileRenameValidator {
+        boolean canRename(File file, File newFile);
+    }
+
     public static void showRenameDialog(Context context, File file, OnFileRenamedListener listener) {
+        showRenameDialog(context, file, null, listener);
+    }
+
+    public static void showRenameDialog(Context context, File file, @Nullable FileRenameValidator validator, OnFileRenamedListener listener) {
         String originalName = file.getName();
         int dotIndex = originalName.lastIndexOf('.');
         String baseName = (dotIndex > 0) ? originalName.substring(0, dotIndex) : originalName;
@@ -225,6 +233,9 @@ public class FileUtils {
                             String newName = newBaseName + extension;
                             if (!newName.equals(file.getName())) {
                                 File newFile = new File(file.getParentFile(), newName);
+                                if (validator != null && !validator.canRename(file, newFile)) {
+                                    return;
+                                }
                                 if (file.renameTo(newFile)) {
                                     if (listener != null) {
                                         listener.onFileRenamed(newFile);

@@ -94,4 +94,58 @@ public class ArchitectureContractTest {
             );
         }
     }
+
+    @Test
+    public void testNativeWhisperExecutorDoesNotDependOnSettingsManager() {
+        assertZeroDependencyOnSettingsManager(il.co.bensavit.beep.services.NativeWhisperExecutor.class);
+    }
+
+    @Test
+    public void testExecutionPipelineHasZeroDependencyOnSettingsManager() {
+        assertZeroDependencyOnSettingsManager(TranscriptionWorker.class);
+        assertZeroDependencyOnSettingsManager(il.co.bensavit.beep.services.engine.TranscriptionEngine.class);
+        assertZeroDependencyOnSettingsManager(il.co.bensavit.beep.services.engine.LocalWhisperEngine.class);
+        assertZeroDependencyOnSettingsManager(il.co.bensavit.beep.services.engine.GeminiApiEngine.class);
+        assertZeroDependencyOnSettingsManager(il.co.bensavit.beep.services.NativeWhisperExecutor.class);
+    }
+
+    private static void assertZeroDependencyOnSettingsManager(Class<?> clazz) {
+        for (Field field : clazz.getDeclaredFields()) {
+            assertFalse(
+                    clazz.getSimpleName() + " MUST NOT hold SettingsManager fields: " + field.getName(),
+                    field.getType().getName().contains("SettingsManager")
+            );
+        }
+        for (java.lang.reflect.Constructor<?> ctor : clazz.getDeclaredConstructors()) {
+            for (Class<?> paramType : ctor.getParameterTypes()) {
+                assertFalse(
+                        clazz.getSimpleName() + " constructor MUST NOT accept SettingsManager",
+                        paramType.getName().contains("SettingsManager")
+                );
+            }
+        }
+        for (Method method : clazz.getDeclaredMethods()) {
+            assertFalse(
+                    clazz.getSimpleName() + "#" + method.getName() + " MUST NOT return SettingsManager",
+                    method.getReturnType().getName().contains("SettingsManager")
+            );
+            for (Class<?> paramType : method.getParameterTypes()) {
+                assertFalse(
+                        clazz.getSimpleName() + "#" + method.getName() + " MUST NOT accept SettingsManager",
+                        paramType.getName().contains("SettingsManager")
+                );
+            }
+        }
+    }
+
+    @Test
+    public void testTranscriptionWorkerDoesNotSerializeApiKeysInWorkData() {
+        Class<TranscriptionWorker> clazz = TranscriptionWorker.class;
+        for (Field field : clazz.getDeclaredFields()) {
+            assertFalse(
+                    "TranscriptionWorker MUST NOT define WorkManager Data keys for API secrets (rely on encrypted TaskRepository TaskExecutionConfig): " + field.getName(),
+                    field.getName().toUpperCase().contains("API_KEY")
+            );
+        }
+    }
 }

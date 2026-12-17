@@ -355,6 +355,35 @@ public class TranscribeWithGeminiUseCaseTest {
     assertTrue(gateway.attemptedModels.isEmpty());
   }
 
+  @Test
+  public void includeSummaryOverride_overridesGlobalGatewaySettingIndependentOfGlobalChanges() {
+    // Global gateway says summaryEnabled = true, but task config explicitly disables summary
+    gateway.summaryEnabled = true;
+    gateway.cachedModels = Collections.singletonList("gemini-2.5-flash");
+    gateway.enqueueSuccess("gemini-2.5-flash", "Raw transcript only");
+
+    RecordingCallback noSummaryCb = new RecordingCallback();
+    useCase.execute(audioFile, "task-key-1", "gemini-2.5-flash", Boolean.FALSE, noSummaryCb, context, "req-nosum-" + System.nanoTime());
+
+    assertNull(noSummaryCb.error);
+    assertNotNull(noSummaryCb.result);
+    assertTrue(noSummaryCb.result.contains("Raw transcript only"));
+    assertFalse("Turn 2 summary must not run when includeSummaryOverride is false", noSummaryCb.result.contains("Summary"));
+
+    // Global gateway says summaryEnabled = false, but task config explicitly enables summary
+    gateway.summaryEnabled = false;
+    gateway.enqueueSuccess("gemini-2.5-flash", "Transcript body");
+    gateway.enqueueSuccess("gemini-2.5-flash", "Key takeaways");
+
+    RecordingCallback withSummaryCb = new RecordingCallback();
+    useCase.execute(audioFile, "task-key-2", "gemini-2.5-flash", Boolean.TRUE, withSummaryCb, context, "req-sum-" + System.nanoTime());
+
+    assertNull(withSummaryCb.error);
+    assertNotNull(withSummaryCb.result);
+    assertTrue(withSummaryCb.result.contains("Transcript body"));
+    assertTrue("Turn 2 summary must run when includeSummaryOverride is true", withSummaryCb.result.contains("Key takeaways"));
+  }
+
   private RecordingCallback execute(String selectedModel) {
     RecordingCallback cb = new RecordingCallback();
     useCase.execute(audioFile, "test-key", selectedModel, cb, context, "req-" + System.nanoTime());

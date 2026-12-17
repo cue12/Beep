@@ -14,8 +14,11 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import il.co.bensavit.beep.data.SettingsManager;
+import il.co.bensavit.beep.data.TaskExecutionConfig;
 import il.co.bensavit.beep.services.TranscriptionCallback;
+import il.co.bensavit.beep.single.LocalWhisper;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
 public class LocalWhisperEngineTest {
@@ -59,14 +62,24 @@ public class LocalWhisperEngineTest {
             }
         };
 
+        TaskExecutionConfig config = new TaskExecutionConfig(
+                false, "ggml-base.bin", "en", null, false, 10, true, false
+        );
         File sampleFile = new File("/storage/test.wav");
-        engine.executeTranscription(contextWithoutAppCtx, settingsManager, sampleFile, "en", "req-1", callback);
+        engine.executeTranscription(contextWithoutAppCtx, sampleFile, config, "req-1", callback);
         assertTrue("Execution should proceed without throwing NPE on null application context", true);
     }
 
     @Test
-    public void executeTranscription_handlesPrefixedModelNameWithoutDuplicatePathPrefix() {
-        settingsManager.setModelName("models/ggml-small.bin");
+    public void executeTranscription_usesTaskConfigModelAndLanguageIndependentOfGlobalSettings() {
+        // Set global settings to a completely different model and language
+        settingsManager.setModelName("ggml-tiny.bin");
+        settingsManager.setLanguage("de");
+
+        TaskExecutionConfig config = new TaskExecutionConfig(
+                false, "models/ggml-small.bin", "en", null, false, 10, true, false
+        );
+
         AtomicBoolean errorReported = new AtomicBoolean(false);
         TranscriptionCallback callback = new TranscriptionCallback() {
             @Override
@@ -82,8 +95,12 @@ public class LocalWhisperEngineTest {
         };
 
         File sampleFile = new File("/storage/test.wav");
-        engine.executeTranscription(mockContext, settingsManager, sampleFile, "en", "req-2", callback);
-        assertTrue("Execution should complete or fail cleanly without invalid double-path exceptions", true);
+        engine.executeTranscription(mockContext, sampleFile, config, "req-2", callback);
+        assertEquals(
+                "LocalWhisperEngine must configure LocalWhisper using TaskExecutionConfig.requestedModelName, not global SettingsManager",
+                "ggml-small.bin",
+                LocalWhisper.INSTANCE.getCurrentModelName()
+        );
     }
 
     private Context createMockContext() {

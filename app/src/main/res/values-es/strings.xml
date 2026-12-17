@@ -65,6 +65,12 @@
     <string name="delete_file_title">¿Eliminar archivo?</string>
     <string name="delete_file_message">¿Está seguro de que desea eliminar %1$s?</string>
     <string name="read_only_file_cannot_be_deleted">Los archivos de solo lectura no se pueden eliminar</string>
+    <string name="action_empty_history">Vaciar historial</string>
+    <string name="button_empty">Vaciar</string>
+    <string name="dialog_empty_history_title">¿Vaciar historial?</string>
+    <string name="dialog_empty_history_message">¿Está seguro de que desea eliminar todos los archivos multimedia de la carpeta compartida? Los archivos de solo lectura se conservarán.</string>
+    <string name="history_emptied">Historial compartido vaciado</string>
+    <string name="error_empty_history_failed">Algunos archivos no se pudieron eliminar</string>
     <string name="rename_failed">Error al renombrar</string>
     <string name="file_info_format">%1$s • %2$s</string>
     <string name="model_not_loaded_title">Modelo no cargado</string>
@@ -194,6 +200,7 @@
     <string name="dialog_clear_active_message">Una o más transcripciones están en curso. Limpiar detendrá todas las tareas y descargará los modelos de la memoria. ¿Continuar?</string>
     <string name="cannot_clear_running_tasks">No se puede limpiar mientras hay tareas en ejecución.</string>
     <string name="cannot_resend_running_task">No se puede reenviar una tarea en ejecución.</string>
+    <string name="cannot_change_settings_while_transcribing">No se puede cambiar la configuración mientras hay una transcripción en curso.</string>
     <string name="check_for_updates">Buscar actualizaciones</string>
     <string name="update_checking">Buscando actualizaciones...</string>
     <string name="update_latest">¡Está utilizando la última versión de Beep!</string>
@@ -227,4 +234,6 @@
     <string name="minimize_all_tasks">Minimizar todo</string>
     <string name="expand_all_tasks">Expandir todo</string>
     <string name="minimize_other_tasks">Minimizar otras tarjetas</string>
+    <string name="cannot_delete_model_in_use">No se puede eliminar el modelo %1$s mientras está en uso por una tarea activa o en cola.</string>
+    <string name="model_queued_for_next_task">El modelo %1$s está listo y se cargará para la próxima tarea.</string>
 </resources>

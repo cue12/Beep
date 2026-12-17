@@ -53,9 +53,18 @@ public class TaskRepository {
     private final List<TaskEntry> taskEntries = new ArrayList<>();
     private final Map<String, String> lastPersistedTaskLogs = new HashMap<>();
     private SharedPreferences taskPrefs;
+    private boolean isTaskPrefsEncrypted = false;
 
     private TaskRepository(@NonNull Context context) {
+        this(context, null, false, true);
+    }
+
+    TaskRepository(@NonNull Context context, @Nullable SharedPreferences injectedPrefs, boolean isEncrypted, boolean registerLogListener) {
         this.appContext = context.getApplicationContext();
+        if (injectedPrefs != null) {
+            this.taskPrefs = injectedPrefs;
+            this.isTaskPrefsEncrypted = isEncrypted;
+        }
         this.isAnyTaskRunningLiveData = androidx.lifecycle.Transformations.map(_tasksLiveData, tasks -> {
             if (tasks != null) {
                 for (TaskEntry entry : tasks) {
@@ -67,7 +76,9 @@ public class TaskRepository {
             return false;
         });
         loadTaskEntriesFromDisk();
-        Logger.addTaskLogListener((taskKey, logLine) -> appendTaskLog(taskKey, logLine));
+        if (registerLogListener) {
+            Logger.addTaskLogListener((taskKey, logLine) -> appendTaskLog(taskKey, logLine));
+        }
     }
 
     public static synchronized TaskRepository getInstance(@NonNull Context context) {
@@ -96,6 +107,53 @@ public class TaskRepository {
         return count;
     }
 
+    public synchronized boolean isOfflineModelInUse(@Nullable String modelName) {
+        if (modelName == null || modelName.trim().isEmpty()) {
+            return false;
+        }
+        String targetBaseName = new File(modelName.trim()).getName();
+        if (targetBaseName.isEmpty()) {
+            return false;
+        }
+        for (TaskEntry entry : taskEntries) {
+            if (entry == null || entry.status != TaskStatus.RUNNING) {
+                continue;
+            }
+            if (entry.executionConfig != null) {
+                if (entry.executionConfig.useGemini) {
+                    continue;
+                }
+                String requested = entry.executionConfig.requestedModelName;
+                if (requested != null && !requested.trim().isEmpty()
+                        && targetBaseName.equals(new File(requested.trim()).getName())) {
+                    return true;
+                }
+                if (entry.modelName != null && !entry.modelName.trim().isEmpty()
+                        && targetBaseName.equals(new File(entry.modelName.trim()).getName())) {
+                    return true;
+                }
+            } else if (entry.modelName != null && !entry.modelName.trim().isEmpty()) {
+                if (targetBaseName.equals(new File(entry.modelName.trim()).getName())) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    @Nullable
+    public synchronized TaskEntry getFirstRunningTask() {
+        TaskEntry oldestRunning = null;
+        for (TaskEntry entry : taskEntries) {
+            if (entry != null && entry.status == TaskStatus.RUNNING) {
+                if (oldestRunning == null || entry.timestamp < oldestRunning.timestamp) {
+                    oldestRunning = entry;
+                }
+            }
+        }
+        return oldestRunning != null ? new TaskEntry(oldestRunning) : null;
+    }
+
     @SuppressWarnings("deprecation")
     private synchronized SharedPreferences getTaskSharedPreferences() {
         if (taskPrefs == null) {
@@ -111,12 +169,26 @@ public class TaskRepository {
                         EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
                         EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
                 );
+                isTaskPrefsEncrypted = true;
             } catch (Exception e) {
                 Logger.e(TAG, "Failed to initialize EncryptedSharedPreferences for tasks, falling back to standard prefs", e);
                 taskPrefs = appContext.getSharedPreferences(PREFS_NAME_TASKS, Context.MODE_PRIVATE);
+                isTaskPrefsEncrypted = false;
             }
         }
         return taskPrefs;
+    }
+
+    private synchronized boolean isTaskPrefsEncrypted() {
+        getTaskSharedPreferences();
+        return isTaskPrefsEncrypted;
+    }
+
+    void awaitPersistenceForTesting() {
+        try {
+            executorService.submit(() -> {}).get();
+        } catch (Exception ignored) {
+        }
     }
 
     private void loadTaskEntriesFromDisk() {
@@ -166,6 +238,10 @@ public class TaskRepository {
                         String modelName = obj.has("modelName") && !obj.isNull("modelName") ? obj.getString("modelName") : null;
                         String taskLogs = obj.has("taskLogs") && !obj.isNull("taskLogs") ? obj.getString("taskLogs") : null;
                         String progressMsg = obj.has("progressMsg") && !obj.isNull("progressMsg") ? obj.getString("progressMsg") : null;
+                        TaskExecutionConfig executionConfig = TaskExecutionConfig.fromJson(
+                                obj.optJSONObject("executionConfig"),
+                                modelName
+                        );
                         long timestamp = obj.optLong("timestamp", 0);
                         if (timestamp == 0 && taskKey.contains("_")) {
                             try {
@@ -186,9 +262,17 @@ public class TaskRepository {
                                 resultText = "Process interrupted";
                             }
                             progressMsg = null;
+                            if (executionConfig != null) {
+                                executionConfig = executionConfig.withoutApiKey();
+                            }
+                        } else if (status == TaskStatus.SUCCEEDED || status == TaskStatus.FAILED || status == TaskStatus.CANCELLED) {
+                            if (executionConfig != null && executionConfig.geminiApiKey != null) {
+                                executionConfig = executionConfig.withoutApiKey();
+                                wasAnyReconciled = true;
+                            }
                         }
 
-                        TaskEntry entry = new TaskEntry(file, taskKey, status, resultText, workId, elapsedTimeMs, isSummaryExpanded, isTranscriptionExpanded, modelName, timestamp, taskLogs, progressMsg);
+                        TaskEntry entry = new TaskEntry(file, taskKey, status, resultText, workId, elapsedTimeMs, isSummaryExpanded, isTranscriptionExpanded, modelName, timestamp, taskLogs, progressMsg, executionConfig);
                         taskEntries.add(entry);
                         lastPersistedTaskLogs.put(taskKey, taskLogs);
                     } catch (Exception itemException) {
@@ -210,6 +294,8 @@ public class TaskRepository {
     private void saveTaskEntriesToDisk(@NonNull List<TaskEntry> copyForSave) {
         executorService.execute(() -> {
             try {
+                SharedPreferences prefs = getTaskSharedPreferences();
+                boolean encrypted = isTaskPrefsEncrypted();
                 JSONArray array = new JSONArray();
                 for (TaskEntry entry : copyForSave) {
                     JSONObject obj = new JSONObject();
@@ -235,14 +321,20 @@ public class TaskRepository {
                     if (entry.progressMsg != null) {
                         obj.put("progressMsg", entry.progressMsg);
                     }
+                    if (entry.executionConfig != null) {
+                        boolean includeApiKey = encrypted && entry.status == TaskStatus.RUNNING;
+                        obj.put("executionConfig", entry.executionConfig.toJson(includeApiKey));
+                    }
                     obj.put("isSummaryExpanded", entry.isSummaryExpanded);
                     obj.put("isTranscriptionExpanded", entry.isTranscriptionExpanded);
                     array.put(obj);
                 }
-                getTaskSharedPreferences().edit().putString(PREF_KEY_SAVED_TASKS, array.toString()).apply();
-                SharedPreferences legacyPrefs = appContext.getSharedPreferences(PREFS_NAME_TASKS, Context.MODE_PRIVATE);
-                if (legacyPrefs.contains(PREF_KEY_SAVED_TASKS)) {
-                    legacyPrefs.edit().remove(PREF_KEY_SAVED_TASKS).apply();
+                prefs.edit().putString(PREF_KEY_SAVED_TASKS, array.toString()).apply();
+                if (encrypted) {
+                    SharedPreferences legacyPrefs = appContext.getSharedPreferences(PREFS_NAME_TASKS, Context.MODE_PRIVATE);
+                    if (legacyPrefs != prefs && legacyPrefs.contains(PREF_KEY_SAVED_TASKS)) {
+                        legacyPrefs.edit().remove(PREF_KEY_SAVED_TASKS).apply();
+                    }
                 }
             } catch (Exception e) {
                 Logger.e(TAG, "Failed to save task entries to disk", e);
@@ -299,7 +391,7 @@ public class TaskRepository {
     }
 
     public void addTask(@NonNull File file, @NonNull String taskKey) {
-        addTask(file, taskKey, null, null, System.currentTimeMillis());
+        addTask(file, taskKey, null, (String) null, System.currentTimeMillis());
     }
 
     public void addTask(
@@ -307,6 +399,27 @@ public class TaskRepository {
             @NonNull String taskKey,
             @Nullable String workId,
             @Nullable String modelName,
+            long timestamp
+    ) {
+        addTaskInternal(file, taskKey, workId, modelName, null, timestamp);
+    }
+
+    public void addTask(
+            @NonNull File file,
+            @NonNull String taskKey,
+            @Nullable String workId,
+            @NonNull TaskExecutionConfig config,
+            long timestamp
+    ) {
+        addTaskInternal(file, taskKey, workId, config.requestedModelName, config, timestamp);
+    }
+
+    private void addTaskInternal(
+            @NonNull File file,
+            @NonNull String taskKey,
+            @Nullable String workId,
+            @Nullable String modelName,
+            @Nullable TaskExecutionConfig config,
             long timestamp
     ) {
         List<TaskEntry> snapshot;
@@ -326,7 +439,10 @@ public class TaskRepository {
                     true,
                     true,
                     modelName,
-                    timestamp
+                    timestamp,
+                    null,
+                    null,
+                    config
             ));
             snapshot = getTasksSnapshot();
             updateLastPersistedLogsLocked(snapshot);
@@ -372,6 +488,24 @@ public class TaskRepository {
             @Nullable String workId,
             @Nullable String modelName
     ) {
+        return resetTaskForResendInternal(taskKey, workId, modelName, null, false);
+    }
+
+    public boolean resetTaskForResend(
+            @NonNull String taskKey,
+            @Nullable String workId,
+            @NonNull TaskExecutionConfig config
+    ) {
+        return resetTaskForResendInternal(taskKey, workId, config.requestedModelName, config, true);
+    }
+
+    private boolean resetTaskForResendInternal(
+            @NonNull String taskKey,
+            @Nullable String workId,
+            @Nullable String modelName,
+            @Nullable TaskExecutionConfig config,
+            boolean updateConfig
+    ) {
         List<TaskEntry> snapshot = null;
         synchronized (this) {
             for (TaskEntry entry : taskEntries) {
@@ -382,6 +516,9 @@ public class TaskRepository {
                     entry.elapsedTimeMs = 0;
                     entry.workId = workId;
                     entry.modelName = (modelName != null && !modelName.isEmpty()) ? modelName : null;
+                    if (updateConfig) {
+                        entry.executionConfig = config;
+                    }
                     snapshot = getTasksSnapshot();
                     updateLastPersistedLogsLocked(snapshot);
                     saveTaskEntriesToDisk(snapshot);
@@ -498,6 +635,10 @@ public class TaskRepository {
                             entry.progressMsg = null;
                             updated = true;
                         }
+                        if (entry.executionConfig != null && entry.executionConfig.geminiApiKey != null) {
+                            entry.executionConfig = entry.executionConfig.withoutApiKey();
+                            updated = true;
+                        }
                         if (!Objects.equals(entry.taskLogs, lastPersistedTaskLogs.get(entry.taskKey))) {
                             updated = true;
                         }
@@ -546,11 +687,15 @@ public class TaskRepository {
                     }
                     entry.status = terminalStatus;
                     entry.resultText = resultText;
+                    entry.progressMsg = null;
                     if (modelName != null && !modelName.isEmpty()) {
                         entry.modelName = modelName;
                     }
                     if (elapsedTimeMs > 0) {
                         entry.elapsedTimeMs = elapsedTimeMs;
+                    }
+                    if (entry.executionConfig != null && entry.executionConfig.geminiApiKey != null) {
+                        entry.executionConfig = entry.executionConfig.withoutApiKey();
                     }
                     snapshot = getTasksSnapshot();
                     saveTaskEntriesToDisk(snapshot);
@@ -609,6 +754,26 @@ public class TaskRepository {
             @Nullable String workId,
             @Nullable String modelName
     ) {
+        return updateTaskStatusAndWorkIdInternal(taskKey, newStatus, workId, modelName, null, false);
+    }
+
+    public boolean updateTaskStatusAndWorkId(
+            @NonNull String taskKey,
+            @NonNull TaskStatus newStatus,
+            @Nullable String workId,
+            @NonNull TaskExecutionConfig config
+    ) {
+        return updateTaskStatusAndWorkIdInternal(taskKey, newStatus, workId, config.requestedModelName, config, true);
+    }
+
+    private boolean updateTaskStatusAndWorkIdInternal(
+            @NonNull String taskKey,
+            @NonNull TaskStatus newStatus,
+            @Nullable String workId,
+            @Nullable String modelName,
+            @Nullable TaskExecutionConfig config,
+            boolean updateConfig
+    ) {
         List<TaskEntry> snapshot = null;
         synchronized (this) {
             for (TaskEntry entry : taskEntries) {
@@ -617,6 +782,9 @@ public class TaskRepository {
                     entry.workId = workId;
                     if (modelName != null) {
                         entry.modelName = modelName;
+                    }
+                    if (updateConfig) {
+                        entry.executionConfig = config;
                     }
                     snapshot = getTasksSnapshot();
                     saveTaskEntriesToDisk(snapshot);

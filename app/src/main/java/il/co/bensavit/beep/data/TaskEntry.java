@@ -1,10 +1,13 @@
 package il.co.bensavit.beep.data;
 
+import androidx.annotation.Nullable;
+
 import java.io.File;
 
 /**
  * Persistent data entity representing a transcription task, tracking status, result text,
- * WorkManager work ID, model name, and section expansion preferences across app relaunches.
+ * WorkManager work ID, model name, self-contained {@link TaskExecutionConfig}, and section
+ * expansion preferences across app relaunches.
  *
  * <p><b>Architecture Metadata:</b></p>
  * <ul>
@@ -30,32 +33,38 @@ public class TaskEntry {
     public long timestamp;
     public String taskLogs;
     public String progressMsg;
+    @Nullable
+    public TaskExecutionConfig executionConfig;
 
     public TaskEntry(File file, String taskKey) {
-        this(file, taskKey, TaskStatus.RUNNING, null, null, 0, true, true, null, System.currentTimeMillis(), null, null);
+        this(file, taskKey, TaskStatus.RUNNING, null, null, 0, true, true, null, System.currentTimeMillis(), null, null, null);
     }
 
     public TaskEntry(File file, String taskKey, TaskStatus status, String resultText, String workId, long elapsedTimeMs) {
-        this(file, taskKey, status, resultText, workId, elapsedTimeMs, true, true, null, System.currentTimeMillis(), null, null);
+        this(file, taskKey, status, resultText, workId, elapsedTimeMs, true, true, null, System.currentTimeMillis(), null, null, null);
     }
 
     public TaskEntry(File file, String taskKey, TaskStatus status, String resultText, String workId, long elapsedTimeMs, boolean isSummaryExpanded, boolean isTranscriptionExpanded) {
-        this(file, taskKey, status, resultText, workId, elapsedTimeMs, isSummaryExpanded, isTranscriptionExpanded, null, System.currentTimeMillis(), null, null);
+        this(file, taskKey, status, resultText, workId, elapsedTimeMs, isSummaryExpanded, isTranscriptionExpanded, null, System.currentTimeMillis(), null, null, null);
     }
 
     public TaskEntry(File file, String taskKey, TaskStatus status, String resultText, String workId, long elapsedTimeMs, boolean isSummaryExpanded, boolean isTranscriptionExpanded, String modelName) {
-        this(file, taskKey, status, resultText, workId, elapsedTimeMs, isSummaryExpanded, isTranscriptionExpanded, modelName, System.currentTimeMillis(), null, null);
+        this(file, taskKey, status, resultText, workId, elapsedTimeMs, isSummaryExpanded, isTranscriptionExpanded, modelName, System.currentTimeMillis(), null, null, null);
     }
 
     public TaskEntry(File file, String taskKey, TaskStatus status, String resultText, String workId, long elapsedTimeMs, boolean isSummaryExpanded, boolean isTranscriptionExpanded, String modelName, long timestamp) {
-        this(file, taskKey, status, resultText, workId, elapsedTimeMs, isSummaryExpanded, isTranscriptionExpanded, modelName, timestamp, null, null);
+        this(file, taskKey, status, resultText, workId, elapsedTimeMs, isSummaryExpanded, isTranscriptionExpanded, modelName, timestamp, null, null, null);
     }
 
     public TaskEntry(File file, String taskKey, TaskStatus status, String resultText, String workId, long elapsedTimeMs, boolean isSummaryExpanded, boolean isTranscriptionExpanded, String modelName, long timestamp, String taskLogs) {
-        this(file, taskKey, status, resultText, workId, elapsedTimeMs, isSummaryExpanded, isTranscriptionExpanded, modelName, timestamp, taskLogs, null);
+        this(file, taskKey, status, resultText, workId, elapsedTimeMs, isSummaryExpanded, isTranscriptionExpanded, modelName, timestamp, taskLogs, null, null);
     }
 
     public TaskEntry(File file, String taskKey, TaskStatus status, String resultText, String workId, long elapsedTimeMs, boolean isSummaryExpanded, boolean isTranscriptionExpanded, String modelName, long timestamp, String taskLogs, String progressMsg) {
+        this(file, taskKey, status, resultText, workId, elapsedTimeMs, isSummaryExpanded, isTranscriptionExpanded, modelName, timestamp, taskLogs, progressMsg, null);
+    }
+
+    public TaskEntry(File file, String taskKey, TaskStatus status, String resultText, String workId, long elapsedTimeMs, boolean isSummaryExpanded, boolean isTranscriptionExpanded, String modelName, long timestamp, String taskLogs, String progressMsg, @Nullable TaskExecutionConfig executionConfig) {
         this.file = file;
         this.taskKey = taskKey;
         this.status = status != null ? status : TaskStatus.RUNNING;
@@ -68,10 +77,11 @@ public class TaskEntry {
         this.timestamp = timestamp > 0 ? timestamp : System.currentTimeMillis();
         this.taskLogs = taskLogs;
         this.progressMsg = progressMsg;
+        this.executionConfig = executionConfig;
     }
 
     public TaskEntry(TaskEntry other) {
-        this(other.file, other.taskKey, other.status, other.resultText, other.workId, other.elapsedTimeMs, other.isSummaryExpanded, other.isTranscriptionExpanded, other.modelName, other.timestamp, other.taskLogs, other.progressMsg);
+        this(other.file, other.taskKey, other.status, other.resultText, other.workId, other.elapsedTimeMs, other.isSummaryExpanded, other.isTranscriptionExpanded, other.modelName, other.timestamp, other.taskLogs, other.progressMsg, other.executionConfig);
     }
 
     @Override
@@ -90,11 +100,12 @@ public class TaskEntry {
                 && java.util.Objects.equals(workId, entry.workId)
                 && java.util.Objects.equals(modelName, entry.modelName)
                 && java.util.Objects.equals(taskLogs, entry.taskLogs)
-                && java.util.Objects.equals(progressMsg, entry.progressMsg);
+                && java.util.Objects.equals(progressMsg, entry.progressMsg)
+                && java.util.Objects.equals(executionConfig, entry.executionConfig);
     }
 
     @Override
     public int hashCode() {
-        return java.util.Objects.hash(file, taskKey, status, resultText, workId, elapsedTimeMs, isSummaryExpanded, isTranscriptionExpanded, modelName, timestamp, taskLogs, progressMsg);
+        return java.util.Objects.hash(file, taskKey, status, resultText, workId, elapsedTimeMs, isSummaryExpanded, isTranscriptionExpanded, modelName, timestamp, taskLogs, progressMsg, executionConfig);
     }
 }

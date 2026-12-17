@@ -217,5 +217,78 @@ public class TaskUiStateCoordinatorTest {
 
         taskUiCoordinator.checkAndAutoCopy("Hello World");
         assertNull(taskUiCoordinator.autoCopyTextEvent.getValue());
+
+        // Explicit per-task autoCopyEnabled = true overrides global false
+        taskUiCoordinator.checkAndAutoCopy("Task Snapshot Copy", true);
+        assertEquals("Task Snapshot Copy", taskUiCoordinator.autoCopyTextEvent.getValue());
+        taskUiCoordinator.consumeAutoCopyTextEvent();
+
+        // Explicit per-task autoCopyEnabled = false overrides global true
+        settings.autoCopyEnabled = true;
+        taskUiCoordinator.checkAndAutoCopy("Should Not Copy", false);
+        assertNull(taskUiCoordinator.autoCopyTextEvent.getValue());
+    }
+
+    @Test
+    public void taskUiItems_rebuildsOnTasksAndSortOrder_butNotOnModeOrModelSettingChanges() {
+        Context testContext = createTestContext();
+        TaskRepository repository = TaskRepository.getInstance(testContext);
+        repository.clearAllTasks();
+        SettingsManager settings = new SettingsManager(testContext);
+        settings.setSortTasksNewestFirst(true);
+        settings.setGeminiSelected(false);
+        settings.setModelName("ggml-base.bin");
+        settings.setGeminiModelName("auto");
+
+        TaskExecutionCoordinator coordinator = new TaskExecutionCoordinator(
+                testContext,
+                repository,
+                new StubCompletionCallback()
+        );
+        TaskUiStateCoordinator taskUiCoordinator = new TaskUiStateCoordinator(testContext, repository, settings, coordinator);
+
+        java.util.concurrent.atomic.AtomicInteger emissions = new java.util.concurrent.atomic.AtomicInteger(0);
+        androidx.lifecycle.Observer<java.util.List<il.co.bensavit.beep.ui.adapter.TaskCardUiState>> observer =
+                items -> emissions.incrementAndGet();
+        taskUiCoordinator.taskUiItems.observeForever(observer);
+        try {
+            java.io.File file1 = new java.io.File("/tmp/one.wav");
+            java.io.File file2 = new java.io.File("/tmp/two.wav");
+            repository.addTask(file1, "k1", "w1", "auto", 1000L);
+            repository.updateTaskResult("k1", il.co.bensavit.beep.data.TaskStatus.SUCCEEDED, "First", "auto", 500L);
+            repository.addTask(file2, "k2", "w2", "ggml-base.bin", 2000L);
+            repository.updateTaskResult("k2", il.co.bensavit.beep.data.TaskStatus.SUCCEEDED, "Second", "ggml-base.bin", 600L);
+
+            java.util.List<il.co.bensavit.beep.ui.adapter.TaskCardUiState> initialItems = taskUiCoordinator.taskUiItems.getValue();
+            org.junit.Assert.assertNotNull(initialItems);
+            assertEquals(2, initialItems.size());
+            assertEquals("k2", initialItems.get(0).taskKey);
+            assertEquals("ggml-base.bin", initialItems.get(0).resolvedModelName);
+            assertEquals("k1", initialItems.get(1).taskKey);
+            assertEquals("auto", initialItems.get(1).resolvedModelName);
+
+            int countBeforeSettingsEdit = emissions.get();
+
+            // Changing mode or model settings while idle must not emit redundant list rebuilds
+            // nor rewrite historical task model names
+            settings.setGeminiSelected(true);
+            settings.setModelName("ggml-large.bin");
+            settings.setGeminiModelName("gemini-2.5-pro");
+            assertEquals(countBeforeSettingsEdit, emissions.get());
+
+            // Changing sort preference must rebuild and reorder items while preserving original model badges
+            settings.setSortTasksNewestFirst(false);
+            assertEquals(countBeforeSettingsEdit + 1, emissions.get());
+            java.util.List<il.co.bensavit.beep.ui.adapter.TaskCardUiState> reordered = taskUiCoordinator.taskUiItems.getValue();
+            org.junit.Assert.assertNotNull(reordered);
+            assertEquals("k1", reordered.get(0).taskKey);
+            assertEquals("auto", reordered.get(0).resolvedModelName);
+            assertEquals("k2", reordered.get(1).taskKey);
+            assertEquals("ggml-base.bin", reordered.get(1).resolvedModelName);
+        } finally {
+            taskUiCoordinator.taskUiItems.removeObserver(observer);
+            taskUiCoordinator.dispose();
+            repository.clearAllTasks();
+        }
     }
 }

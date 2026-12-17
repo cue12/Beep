@@ -83,9 +83,6 @@ public class TaskUiStateCoordinator {
     private void setupTaskUiItemsMediator() {
         _taskUiItems.addSource(taskRepository.getTasksLiveData(), tasks -> rebuildTaskUiItems());
         _taskUiItems.addSource(settingsManager.isSortTasksNewestFirstLiveData, newestFirst -> rebuildTaskUiItems());
-        _taskUiItems.addSource(settingsManager.isGeminiSelectedLiveData, selected -> rebuildTaskUiItems());
-        _taskUiItems.addSource(settingsManager.modelNameLiveData, model -> rebuildTaskUiItems());
-        _taskUiItems.addSource(settingsManager.geminiModelNameLiveData, model -> rebuildTaskUiItems());
     }
 
     public void rebuildTaskUiItems() {
@@ -100,8 +97,11 @@ public class TaskUiStateCoordinator {
                 if (entry != null) {
                     TaskStatus previous = previousStatusMap.get(entry.taskKey);
                     if (previous == TaskStatus.RUNNING && entry.status == TaskStatus.SUCCEEDED) {
-                        if (appContext != null) {
-                            VibrationUtils.vibrateCompletion(appContext);
+                        boolean shouldVibrate = entry.executionConfig != null
+                                ? entry.executionConfig.vibrateOnCompletion
+                                : settingsManager.isVibrationEnabled();
+                        if (shouldVibrate && appContext != null) {
+                            VibrationUtils.vibratePulse(appContext);
                         }
                     }
                     previousStatusMap.put(entry.taskKey, entry.status);
@@ -142,7 +142,11 @@ public class TaskUiStateCoordinator {
     }
 
     public void checkAndAutoCopy(@Nullable String rawResult) {
-        if (!settingsManager.isAutoCopyEnabled() || rawResult == null || rawResult.isEmpty()) {
+        checkAndAutoCopy(rawResult, settingsManager.isAutoCopyEnabled());
+    }
+
+    public void checkAndAutoCopy(@Nullable String rawResult, boolean autoCopyEnabled) {
+        if (!autoCopyEnabled || rawResult == null || rawResult.isEmpty()) {
             return;
         }
         String copyText = extractCleanTextForCopy(rawResult);
@@ -163,9 +167,6 @@ public class TaskUiStateCoordinator {
     public void dispose() {
         _taskUiItems.removeSource(taskRepository.getTasksLiveData());
         _taskUiItems.removeSource(settingsManager.isSortTasksNewestFirstLiveData);
-        _taskUiItems.removeSource(settingsManager.isGeminiSelectedLiveData);
-        _taskUiItems.removeSource(settingsManager.modelNameLiveData);
-        _taskUiItems.removeSource(settingsManager.geminiModelNameLiveData);
         previousStatusMap.clear();
     }
 }

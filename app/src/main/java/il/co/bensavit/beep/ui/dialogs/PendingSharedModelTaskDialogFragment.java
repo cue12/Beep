@@ -7,11 +7,14 @@ import android.os.Bundle;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.fragment.app.DialogFragment;
+import androidx.fragment.app.FragmentActivity;
+import androidx.fragment.app.FragmentManager;
 import androidx.lifecycle.ViewModelProvider;
 
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
 import java.io.File;
+import java.util.UUID;
 
 import il.co.bensavit.beep.MainActivity;
 import il.co.bensavit.beep.MainViewModel;
@@ -23,7 +26,8 @@ import il.co.bensavit.beep.ui.ModelPickerAndDownloader;
 import il.co.bensavit.beep.utils.FileUtils;
 
 /**
- * DialogFragment for prompting model selection or Gemini online mode when a shared task has a missing model.
+ * DialogFragment for prompting card-scoped model selection or Gemini online mode when a shared
+ * task has a missing model. Never mutates global mode/model defaults in {@link SettingsViewModel}.
  *
  * <p><b>Architecture Metadata:</b></p>
  * <ul>
@@ -56,8 +60,9 @@ public class PendingSharedModelTaskDialogFragment extends DialogFragment {
         File file = new File(filePath);
         String fileName = file.getName();
 
-        MainViewModel viewModel = new ViewModelProvider(requireActivity()).get(MainViewModel.class);
-        SettingsViewModel settingsViewModel = new ViewModelProvider(requireActivity()).get(SettingsViewModel.class);
+        FragmentActivity hostActivity = requireActivity();
+        MainViewModel viewModel = new ViewModelProvider(hostActivity).get(MainViewModel.class);
+        SettingsViewModel settingsViewModel = new ViewModelProvider(hostActivity).get(SettingsViewModel.class);
 
         boolean isNonAudio = FileUtils.isImageFile(fileName) || FileUtils.isTextFile(fileName);
 
@@ -66,47 +71,67 @@ public class PendingSharedModelTaskDialogFragment extends DialogFragment {
                 .setMessage(getString(R.string.model_not_loaded_message) + "\n\n" + fileName)
                 .setPositiveButton(R.string.button_load_model, (dialog, which) -> {
                     if (isNonAudio) {
-                        settingsViewModel.setGeminiSelected(true);
                         String geminiModel = settingsViewModel.getGeminiModelName();
                         if (!settingsViewModel.getGeminiApiKey().trim().isEmpty()) {
                             viewModel.startPendingModelTask(taskKey, file, geminiModel, true);
                         } else {
-                            new GeminiConfigDialogFragment().show(getParentFragmentManager(), "GeminiConfig");
+                            FragmentManager fragmentManager = getParentFragmentManager();
+                            String requestKey = "pending_non_audio_gemini_" + UUID.randomUUID();
+                            fragmentManager.setFragmentResultListener(requestKey, hostActivity, (key, result) -> {
+                                fragmentManager.clearFragmentResultListener(requestKey);
+                                if (result.getBoolean(GeminiConfigDialogFragment.RESULT_SETUP_CONFIGURED)
+                                        && !settingsViewModel.getGeminiApiKey().trim().isEmpty()) {
+                                    viewModel.startPendingModelTask(taskKey, file, settingsViewModel.getGeminiModelName(), true);
+                                }
+                            });
+                            GeminiConfigDialogFragment.newInstance(requestKey, false)
+                                    .show(fragmentManager, "GeminiConfig");
                         }
                         return;
                     }
 
-                    if (getActivity() instanceof MainActivity activity) {
+                    if (hostActivity instanceof MainActivity activity) {
                         Context appContext = activity.getApplicationContext();
-                        ModelPickerAndDownloader.show(activity, viewModel, settingsViewModel, null, new ModelPickerAndDownloader.OnModelLoadingListener() {
-                            @Override
-                            public void onLoadingStarted() {}
+                        ModelPickerAndDownloader.show(
+                                activity,
+                                viewModel,
+                                settingsViewModel,
+                                null,
+                                false,
+                                new ModelPickerAndDownloader.OnModelLoadingListener() {
+                                    @Override
+                                    public void onLoadingStarted() {}
 
-                            @Override
-                            public void onLoadingFinished() {
-                                boolean isGemini = settingsViewModel.isGeminiSelectedValue();
-                                if (isGemini) {
-                                    String geminiModel = settingsViewModel.getGeminiModelName();
-                                    if (!settingsViewModel.getGeminiApiKey().trim().isEmpty()) {
-                                        viewModel.startPendingModelTask(taskKey, file, geminiModel, true);
-                                    } else {
-                                        viewModel.showUserMessage(appContext.getString(R.string.gemini_key_required));
+                                    @Override
+                                    public void onLoadingFinished() {}
+
+                                    @Override
+                                    public void onModelReady(@NonNull String selectedModelName) {
+                                        if (ModelRepository.verifyModel(appContext, selectedModelName)
+                                                || (LocalWhisper.INSTANCE.isInitialized()
+                                                    && LocalWhisper.INSTANCE.getCurrentModelName() != null
+                                                    && LocalWhisper.INSTANCE.getCurrentModelName().endsWith(selectedModelName))) {
+                                            viewModel.startPendingModelTask(taskKey, file, selectedModelName, false);
+                                        } else {
+                                            viewModel.showUserMessage(appContext.getString(R.string.model_not_loaded_message));
+                                        }
                                     }
-                                } else {
-                                    String currentModel = settingsViewModel.getCurrentModelName();
-                                    if (LocalWhisper.INSTANCE.isInitialized() || ModelRepository.verifyModel(appContext, currentModel)) {
-                                        viewModel.startPendingModelTask(taskKey, file, currentModel, false);
-                                    } else {
-                                        viewModel.showUserMessage(appContext.getString(R.string.model_not_loaded_message));
+
+                                    @Override
+                                    public void onGeminiConfigured() {
+                                        if (!settingsViewModel.getGeminiApiKey().trim().isEmpty()) {
+                                            viewModel.startPendingModelTask(taskKey, file, settingsViewModel.getGeminiModelName(), true);
+                                        } else {
+                                            viewModel.showUserMessage(appContext.getString(R.string.gemini_key_required));
+                                        }
+                                    }
+
+                                    @Override
+                                    public void onError(String message) {
+                                        viewModel.showUserMessage(message);
                                     }
                                 }
-                            }
-
-                            @Override
-                            public void onError(String message) {
-                                viewModel.showUserMessage(message);
-                            }
-                        });
+                        );
                     }
                 })
                 .setNegativeButton(R.string.button_cancel, null);
@@ -114,7 +139,6 @@ public class PendingSharedModelTaskDialogFragment extends DialogFragment {
         String apiKey = settingsViewModel.getGeminiApiKey();
         if (apiKey != null && !apiKey.trim().isEmpty()) {
             builder.setNeutralButton(R.string.mode_online, (dialog, which) -> {
-                settingsViewModel.setGeminiSelected(true);
                 String geminiModel = settingsViewModel.getGeminiModelName();
                 viewModel.startPendingModelTask(taskKey, file, geminiModel, true);
             });

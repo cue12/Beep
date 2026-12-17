@@ -227,6 +227,9 @@ public final class TaskCardUiStateMapper {
         if (isExplicitModelName(entryModelName)) {
             return entryModelName;
         }
+        if (entryModelName != null && !entryModelName.isEmpty()) {
+            return entryModelName;
+        }
         return defaultModelName;
     }
 

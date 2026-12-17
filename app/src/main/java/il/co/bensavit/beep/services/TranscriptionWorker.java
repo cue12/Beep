@@ -25,8 +25,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import il.co.bensavit.beep.R;
-import il.co.bensavit.beep.app.App;
-import il.co.bensavit.beep.data.SettingsManager;
+import il.co.bensavit.beep.data.TaskEntry;
+import il.co.bensavit.beep.data.TaskExecutionConfig;
 import il.co.bensavit.beep.data.TaskRepository;
 import il.co.bensavit.beep.data.TaskStatus;
 import il.co.bensavit.beep.services.engine.GeminiApiEngine;
@@ -155,17 +155,47 @@ public class TranscriptionWorker extends Worker {
                 Logger.w(TAG, "Failed to set foreground status: " + e.getMessage());
             }
 
-            final String filePath = getInputData().getString(KEY_FILE_PATH);
-            final String language = getInputData().getString(KEY_LANGUAGE);
-            final boolean useGemini = getInputData().getBoolean(KEY_USE_GEMINI, false);
+            final TaskEntry entry = taskKey != null ? taskRepository.getTask(taskKey) : null;
+            if (taskKey != null && entry == null) {
+                Logger.taskW(taskKey, TAG, "Task entry no longer exists in repository. Aborting worker early.");
+                cancelActiveRequest();
+                return finalizeWork(taskKey, startTime, new TaskOutcome(TaskStatus.CANCELLED, "Task removed", true), actualModelSelected.get());
+            }
 
-            if (filePath == null) {
+            final String inputFilePath = getInputData().getString(KEY_FILE_PATH);
+            final File file = (entry != null && entry.file != null)
+                    ? entry.file
+                    : (inputFilePath != null ? new File(inputFilePath) : null);
+
+            if (file == null) {
                 Logger.taskE(taskKey, TAG, "Error: File path is null");
                 return finalizeWork(taskKey, startTime, new TaskOutcome(TaskStatus.FAILED, "File path is null", true), null);
             }
 
-            File file = new File(filePath);
-            Logger.taskI(taskKey, TAG, "Starting transcription for " + file.getName() + " [Mode: " + (useGemini ? "Online/Gemini" : "Offline/Whisper") + ", Language: " + (language != null ? language : "Auto") + "]");
+            final TaskExecutionConfig config;
+            if (entry != null && entry.executionConfig != null) {
+                config = entry.executionConfig;
+            } else {
+                config = new TaskExecutionConfig(
+                        getInputData().getBoolean(KEY_USE_GEMINI, false),
+                        entry != null ? entry.modelName : null,
+                        getInputData().getString(KEY_LANGUAGE),
+                        null,
+                        true,
+                        TaskExecutionConfig.DEFAULT_TIMEOUT_MINUTES,
+                        true,
+                        false
+                );
+            }
+
+            final boolean useGemini = config.useGemini;
+            final String language = config.language;
+            final int timeoutMinutes = config.timeoutMinutes;
+
+            Logger.taskI(taskKey, TAG, "Starting transcription for " + file.getName()
+                    + " [Mode: " + (useGemini ? "Online/Gemini" : "Offline/Whisper")
+                    + ", Model: " + (config.requestedModelName != null ? config.requestedModelName : "default")
+                    + ", Language: " + language + "]");
 
             workLatch = new CountDownLatch(1);
             if (isStopped()) {
@@ -173,16 +203,6 @@ public class TranscriptionWorker extends Worker {
                 cancelActiveRequest();
                 return finalizeWork(taskKey, startTime, new TaskOutcome(TaskStatus.CANCELLED, null, true), actualModelSelected.get());
             }
-
-            if (taskKey != null && taskRepository.getTask(taskKey) == null) {
-                Logger.taskW(taskKey, TAG, "Task entry no longer exists in repository. Aborting worker early.");
-                cancelActiveRequest();
-                return finalizeWork(taskKey, startTime, new TaskOutcome(TaskStatus.CANCELLED, "Task removed", true), actualModelSelected.get());
-            }
-
-            App app = (App) getApplicationContext();
-            SettingsManager settingsManager = app.getSettingsManager();
-            final int timeoutMinutes = settingsManager.getTranscriptionTimeoutMinutes();
 
             TranscriptionCallback callback = new TranscriptionCallback() {
                 @Override
@@ -265,7 +285,7 @@ public class TranscriptionWorker extends Worker {
             activeRequestId = reqId;
 
             TranscriptionEngine engine = useGemini ? new GeminiApiEngine() : new LocalWhisperEngine();
-            engine.executeTranscription(getApplicationContext(), settingsManager, file, language, reqId, callback);
+            engine.executeTranscription(getApplicationContext(), file, config, reqId, callback);
 
             if (isCancelledRequested()) {
                 cancelActiveRequest();

@@ -283,7 +283,7 @@ graph TD
 ---
 
 ### Scenario 3: In-App Live Audio Recording & Read-Only Audio Player Flow
-* **Precondition:** Application is open in foreground and `AppExecutionState == IDLE` (toolbar **Record Audio** is disabled and guarded while transcribing).
+* **Precondition:** Application is open in foreground. Recorder Mode requires `AppExecutionState == IDLE` (toolbar **Record Audio** is disabled and guarded while transcribing); read-only Player Mode may be opened while another unrelated transcription is `RUNNING`.
 * **Trigger:** User taps **Record Audio** in the toolbar (`R.id.action_record_audio`) for Recorder Mode, or selects **Play Audio** / a history clip for read-only Player Mode.
 * **Flow:**
   1. **Permission Check (Recorder Mode):** Validates `Manifest.permission.RECORD_AUDIO`. If ungranted, requests permission via `ActivityResultContracts.RequestPermission()`.
@@ -292,8 +292,8 @@ graph TD
      * Captures Whisper-ready 16kHz mono 16-bit PCM audio directly into `record_<timestamp>.wav` in `cacheDir` via `PcmWavRecorder` (`AudioRecord`), updating the 44-byte WAV header in place on pause/stop without `MediaCodec` encoding or background stitching.
      * Supports append-only Pause/Resume directly onto the end of the active `.wav` file and an explicit **Reset** button while paused to discard the take and start over from `00:00`.
   4. **Actions:**
-     * **Transport Controls (Rewind / Play-Pause / Forward / Record / Reset):** Own all recording and playback state transitions. Seeking (`±5s`) adjusts preview playback position only and never truncates recorded audio.
-     * **Transcribe:** Enabled only when paused with a valid audio file while `AppExecutionState == IDLE`. Closes the dialog and routes the `.wav` or history file URI to `MainViewModel.handleSharedUri()` to begin transcription immediately.
+     * **Transport Controls (Rewind / Play-Pause / Forward / Record / Reset):** Own all recording and playback state transitions. Seeking (`±5s`) adjusts preview playback position only and never truncates recorded audio. In read-only Player Mode, playback and `±5s` seeking remain enabled during `AppExecutionState.TRANSCRIBING` for any unrelated file (`!isFileBeingTranscribed(file)`), while actively transcribing files stay locked and auto-unlock once their task completes.
+     * **Transcribe / Setup & Transcribe / Describe:** In Recorder Mode, enabled only when paused with a valid audio file while `AppExecutionState == IDLE`. In read-only Player Mode, enabled when paused with a valid file while `AppExecutionState` is `IDLE` or `TRANSCRIBING` as long as that exact file is not currently `RUNNING` (`!isFileBeingTranscribed(file)`). Closes the dialog and routes the `.wav` or history file URI to `MainViewModel.handleSharedUri()` to execute immediately or append to the serial WorkManager queue.
      * **Cancel:** Stops active recording or playback, deletes any temporary in-app recording file in Recorder Mode, and dismisses the dialog without enqueuing tasks.
 
 ---
@@ -308,19 +308,22 @@ graph TD
   3. **Dynamic UI Adaptation:**
      * `MainViewModel.isGeminiSelected` LiveData updates.
      * `BackgroundAnimator` smoothly transitions canvas color scheme (Offline palette vs. Cloud palette).
-  4. **Guard Conditions:** Toggle buttons and model selection options are disabled while any transcription job is currently executing to prevent context invalidation.
+     * `cardShimmer` reflects the currently `RUNNING` task's `executionConfig.useGemini` (falling back to global `isGeminiSelected` when idle).
+  4. **Mid-Run Safety & Card-Scoped Separation:** Because every queued/running task carries its own immutable `TaskExecutionConfig`, top-level mode toggles, model selection, Gemini API key, audio language, and transcription options remain **unlocked mid-run** and only update global defaults for *future* tasks. Card-level actions (**Resend → Choose Model & Resend**, **`MODEL_MISSING` card setup**, and single-file setup in `AudioRecordDialogFragment`) apply **exclusively** to that card's `TaskExecutionConfig` without mutating global `SettingsManager` defaults. Only live microphone recording, UI display language, Clear All, and tutorial reset remain guarded while busy.
 
 ---
 
 ### Scenario 5: Model Management, Verification & Download Flow
-* **Trigger:** User selects "Download / Switch Model" from menu or clicks the model status subtitle.
+* **Trigger:** User selects "Download / Switch Model" from menu, clicks the model status subtitle, or picks a model from a card-level action.
 * **Flow:**
-  1. **Active Task Guard Check:**
-     * `MainViewModel.loadLocalModel()` checks `TranscriptionTaskViewModel.isAnyTranscriptionRunning()`.
-     * If any transcription task is active, model switching/downloading is blocked to prevent context invalidation, and a notification toast/Snackbar is displayed.
+  1. **Deferred Native Loading & Targeted Deletion Guard:**
+     * `ModelDownloadManager.loadLocalModel(modelName, persistAsGlobalDefault, onComplete)` supports downloading and verifying `.bin` files **even while another transcription is running** (blocking only overlapping downloads).
+     * `initializeNativeNow = persistAsGlobalDefault && !isExecutionBusy()`. When `false` (mid-run or card-only selection), `ModelRepository.loadLocalModel(modelName, /* initializeNativeContext = */ false, callback)` verifies/downloads the `.bin` file on disk **without** touching or releasing the active native `WhisperContext`. `LocalWhisperEngine` cleanly swaps models between serial queue tasks.
+     * Deleting a downloaded model via `ModelDownloadManager.deleteDownloadedModel(modelName)` is blocked **only** when `isOfflineModelInUse(modelName)` reports that an active/queued offline task or busy `LocalWhisper` instance is using that exact file; unused models can be deleted mid-run.
   2. **Dialog Display & Model List Adapter:**
-     * `ModelPickerAndDownloader.show()` displays available models via `ModelDownloadListAdapter`.
-     * Shows file size for valid local binaries (`Model status: Ready (XX MB)`), error indicator for corrupted models (`Model status: Corrupted`), and inline delete buttons allowing users to clear local model storage.
+     * `ModelPickerAndDownloader.show(..., applyToGlobalSettings, listener)` displays available models via `ModelDownloadListAdapter`.
+     * Shows file size for valid local binaries (`Model status: Ready (XX MB)`), error indicator for corrupted models (`Model status: Corrupted`), and inline delete buttons guarded per-model by `isOfflineModelInUse()`.
+     * When `applyToGlobalSettings == false` (card-scoped Resend or pending card setup), global `isGeminiSelected` and `modelName` are never modified.
   3. **Selection & SHA-1 Integrity Verification:**
      * User selects a model. `ModelRepository.verifyModel()` checks file existence, non-zero file size, and absence of the `_CORRUPTED` file suffix.
      * If existing file passes verification, execution jumps directly to native context initialization (Step 7).
@@ -392,10 +395,10 @@ graph TD
   1. **Bottom Sheet Dialog:** Opens `HistoryFilePicker` bottom sheet.
   2. **Asynchronous Scanning:** `ExecutorService` scans `shared_files/` directory in background thread.
   3. **Metadata Extraction:** Utilizes `MediaMetadataRetriever` to extract audio duration, file size, and creation timestamps without blocking UI thread.
-  4. **Sorting Options:** User can toggle sorting between File Date (descending) and File Name via top sort button.
+  4. **Sorting & Empty Controls:** User can toggle sorting between File Date (descending) and File Name via the top sort button, or tap the top **Empty** trash icon button (`R.id.button_empty_history`) to confirm and delete all writable media files from the `shared/` directory while preserving read-only files (such as `jfk.wav` and non-writable files) and active transcription inputs via `SharedHistoryStorage.emptyWritableMediaFiles`.
   5. **Item Actions:**
-     * **Click:** Selects audio file, closes history picker, and immediately creates a new transcription task in main UI container.
-     * **Long-Click:** Displays context menu allowing file rename or permanent deletion from device storage.
+     * **Click:** Selects media file, closes history picker, and opens the audio player/recorder dialog (for audio/video) or immediately creates a transcription/description task (for images/text).
+     * **Long-Click:** Displays confirmation dialog allowing permanent deletion of non-read-only files from device storage.
 
 ---
 
@@ -470,6 +473,7 @@ Application execution is governed by a global Single Source of Truth (SSOT) 3-st
 * **Mutual Exclusion Principles & Guardrails:**
   * **Recording Guardrail:** Toolbar **Record Audio** and [`PcmWavRecorder`](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/audio/PcmWavRecorder.java) capture cannot be started while transcription inference or file preparation is active (`AppExecutionState.TRANSCRIBING`).
   * **Transcription Guardrail:** New shared URI preparations or transcription executions are blocked or queued while live microphone audio capture is active (`AppExecutionState.RECORDING`) in [`AudioRecordDialogFragment`](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/ui/dialogs/AudioRecordDialogFragment.java).
+  * **Configuration Immutability Guardrail:** Whenever `MainViewModel.isExecutionBusy` is `true` (`AppExecutionState != IDLE` or `TaskRepository.hasRunningTask() == true`), all engine and system configuration parameters in [`SettingsManager`](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/data/SettingsManager.java) (mode, offline/online model selection, Gemini API key, audio language, summary/timeout/vibration/auto-copy options, UI locale, tutorial reset) and model file mutations in [`ModelDownloadManager`](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/data/ModelDownloadManager.java) are locked at both the UI layer ([`MainActivity`](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/MainActivity.java) & configuration dialogs) and [`SettingsViewModel`](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/SettingsViewModel.java). Pure presentation controls (task sorting, card expand/collapse, read-only audio playback, and Resend with the current locked model) remain available. Because configuration cannot drift mid-batch, [`NativeWhisperExecutor`](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/services/NativeWhisperExecutor.java) executes without re-querying `SettingsManager`, [`TaskUiStateCoordinator`](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/ui/TaskUiStateCoordinator.java) observes only `TaskRepository` and sort order, and API keys remain exclusively inside `EncryptedSharedPreferences` rather than WorkManager SQLite `Data`.
 
 ---
 
@@ -540,18 +544,23 @@ sequenceDiagram
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **`il.co.bensavit.beep.MainActivity`** | Main Thread (UI Thread) | Not a Singleton (Activity) | Presentation View / UI Host | Stateful | Main Looper / ViewBinding |
 | **`il.co.bensavit.beep.MainViewModel`** | Main Thread (State Owner) | ViewModel-Scoped (Activity) | Presentation ViewModel / UI State Facade | Stateful | Main Thread / MediatorLiveData |
-| **`il.co.bensavit.beep.TaskExecutionCoordinator`** | Main Thread / Thread-Safe | ViewModel-Scoped (MainViewModel) | Task Execution Orchestrator | Stateful | Synchronized lifecycle & transient progress map |
-| **`il.co.bensavit.beep.TranscriptionTaskViewModel`** | Main Thread (State Owner) | ViewModel-Scoped (Task) | Internal WorkManager Observer Wrapper | Stateful | Main Thread / WorkManager LiveData |
+| **`il.co.bensavit.beep.TaskExecutionCoordinator`** | Main Thread / Thread-Safe | ViewModel-Scoped (MainViewModel) | Task Execution Orchestrator | Stateful | Synchronized lifecycle & `TaskExecutionConfig` enqueuing |
+| **`il.co.bensavit.beep.TranscriptionTaskViewModel`** | Main Thread (State Owner) | ViewModel-Scoped (Task) | WorkManager Request Builder | Stateless | Pure static WorkManager request helper |
 | **`il.co.bensavit.beep.TaskStateListener`** | Main Thread / Callback | N/A (Interface) | Task Execution Event Callback Interface | Stateless | Main Looper callback |
 | **`il.co.bensavit.beep.app.App`** | Multiple Threads | Application Singleton | Application Host & Executor Pool | Stateful | Android Application lifecycle |
 | **`il.co.bensavit.beep.audio.AudioPreparer`** | Background Thread | Not a Singleton (Helper) | Audio Converter & Cache Helper | Stateless | Background Executor |
 | **`il.co.bensavit.beep.audio.PcmWavRecorder`** | Main + Capture Thread | Not a Singleton (Recorder) | Direct 16kHz PCM WAV Recorder | Stateful | Synchronized lifecycle lock & atomics |
 | **`il.co.bensavit.beep.bean.WhisperSegment`** | Thread-Safe / Data | Not a Singleton (Data Model) | Audio Segment Data Model | Immutable | Read-only value object |
+| **`il.co.bensavit.beep.data.TaskExecutionConfig`** | Thread-Safe / Immutable | Not a Singleton (Per-Task Snapshot) | Self-Contained Task Execution & Completion Config | Immutable | Final fields, JSON serialization & log redaction |
 | **`il.co.bensavit.beep.data.TaskEntry`** | Main Thread / Guarded by Repository | Not a Singleton (Data Model) | Encrypted Task Data Entity | Stateful | Guarded by TaskRepository synchronized access |
 | **`il.co.bensavit.beep.data.HistoryItem`** | Thread-Safe / Data | Not a Singleton (Data Model) | Audio File History Item | Immutable | Read-only value object |
 | **`il.co.bensavit.beep.data.TaskStatus`** | Thread-Safe / Enum | N/A (Enum) | Task Execution State Enum | Immutable | Thread-safe JVM Enum |
-| **`il.co.bensavit.beep.data.TaskRepository`** | Multiple Threads | Singleton (`getInstance()`) | Task Persistence Repository (SSOT) | Stateful | Synchronized methods & EncryptedPrefs |
-| **`il.co.bensavit.beep.data.ModelRepository`** | Multiple Threads | Application-Scoped | Model Catalog & Download SSOT | Stateful | ExecutorService & CountDownLatch |
+| **`il.co.bensavit.beep.data.TaskRepository`** | Multiple Threads | Singleton (`getInstance()`) | Task Persistence Repository (SSOT) | Stateful | Synchronized methods, EncryptedPrefs & API key scrubbing |
+| **`il.co.bensavit.beep.data.ModelDownloadManager`** | Main Thread / Thread-Safe | ViewModel-Scoped (MainViewModel) | Model Download & Deferred Native Load Manager | Stateful | LiveData progress & targeted `isModelInUse` guard |
+| **`il.co.bensavit.beep.data.ModelRepository`** | Multiple Threads | Application-Scoped | Model Catalog & Download SSOT | Stateful | ExecutorService, CountDownLatch & deferred JNI init |
+| **`il.co.bensavit.beep.services.engine.TranscriptionEngine`** | Background Thread | N/A (Strategy Interface) | SettingsManager-Free Engine Strategy | Stateless | Consumes per-task `TaskExecutionConfig` |
+| **`il.co.bensavit.beep.services.engine.LocalWhisperEngine`** | Background Thread | Not a Singleton (Strategy) | Offline Whisper Engine Strategy | Stateless | Synchronized `LocalWhisper` model swap between tasks |
+| **`il.co.bensavit.beep.services.engine.GeminiApiEngine`** | Background Thread | Not a Singleton (Strategy) | Online Gemini Engine Strategy | Stateless | Forwards per-task key, model & summary override |
 | **`il.co.bensavit.beep.data.SettingsManager`** | Multiple Threads | Application-Scoped | Encrypted User Preferences SSOT | Stateful | EncryptedSharedPreferences thread-safe |
 | **`il.co.bensavit.beep.services.WhisperService`** | Multiple Threads | Singleton (`WhisperService.INSTANCE`) | Offline/Online Transcription Router | Stateful | Synchronized blocks & atomic state |
 | **`il.co.bensavit.beep.services.GeminiService`** | Multiple Threads | Singleton (`GeminiService.INSTANCE`) | Cloud Gemini AI Facade | Stateful | Thread-safe delegation & futures |
@@ -627,12 +636,13 @@ The application enforces strict exception safety and state synchronization guara
    * **WorkManager Appended Queue Policy**: `TranscriptionWorker` returns `Result.success()` for both successful completions and controlled error outcomes (writing the exact status to `TaskRepository`), ensuring that WorkManager's `ExistingWorkPolicy.APPEND_OR_REPLACE` unique queue policy does not cancel subsequent appended tasks in `beep_transcription_queue`.
    * **Cancellation Callback Guarantee**: `GeminiApiClient.fetchGeminiModels` guarantees delivery of cancellation error callbacks to `ActiveTrackingCallback` and `TranscriptionWorker` so that task latches are never left hanging on cancelled model resolution requests.
 
-6. **Activity Configuration Change & Task Persistence (`TaskEntry`)**:
-   * **Purpose & Lifetime**: `TaskEntry` is a data model (`File file`, `String taskKey`, `Status status`, `String resultText`, `String workId`, `long elapsedTimeMs`, `boolean isSummaryExpanded`, `boolean isTranscriptionExpanded`) managed inside `MainViewModel` and backed by persistent storage (`EncryptedSharedPreferences`).
+6. **Activity Configuration Change, Self-Contained Execution Config & Task Persistence (`TaskEntry` + `TaskExecutionConfig`)**:
+   * **Self-Contained Task Snapshot**: Every `TaskEntry` owns an immutable [`TaskExecutionConfig`](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/data/TaskExecutionConfig.java) snapshotted at enqueue/resend time (`useGemini`, `requestedModelName`, `language`, transient `geminiApiKey`, `includeSummary`, `timeoutMinutes`, `vibrateOnCompletion`, `autoCopyOnCompletion`). Once enqueued, `TranscriptionWorker`, `TranscriptionEngine` (`LocalWhisperEngine` & `GeminiApiEngine`), `NativeWhisperExecutor`, `TranscribeWithGeminiUseCase`, and completion hooks (`TaskUiStateCoordinator` auto-copy & `VibrationUtils.vibratePulse`) execute and complete with **zero runtime dependency on `SettingsManager`** (enforced by reflection contracts in `ArchitectureContractTest`).
+   * **Encrypted Transient API Key Scrubbing**: Online tasks never place API keys into WorkManager SQLite `Data`. Instead, `TaskRepository` persists `executionConfig.geminiApiKey` **only** while `status == RUNNING` and **only** when backed by `EncryptedSharedPreferences` (`beep_tasks_secure`), never in unencrypted fallback storage. As soon as a task reaches a terminal state (`SUCCEEDED`, `FAILED`, `CANCELLED`) or is reconciled on disk reload, `TaskExecutionConfig.withoutApiKey()` scrubs the key to `null` before persisting. `TaskExecutionConfig.toString()` explicitly redacts `geminiApiKey`.
+   * **Deferred Native `WhisperContext` Loading & Card-Only Scoping**: Downloading or selecting an offline model mid-run or from a card-scoped flow (`applyToGlobalSettings = false`) verifies/downloads the `.bin` file on disk with `initializeNativeContext = false` so the running native `WhisperContext` is never released prematurely; `LocalWhisperEngine` swaps models cleanly between serial queue tasks. Card-level flows (**Resend → Choose Model & Resend**, **`MODEL_MISSING` card setup**, and single-file image/audio setup in `AudioRecordDialogFragment`) mutate only the target card's `TaskExecutionConfig` and never overwrite global `SettingsManager` mode/model defaults.
    * **Re-binding on Recreation**: Because `MainViewModel` and `TaskExecutionCoordinator` survive Activity recreation and observe `TaskRepository` (SSOT), running tasks automatically re-attach their WorkManager observers on launch/recreation and project into `taskUiItems` without ViewHolder involvement.
    * **Collapsible State Persistence**: Collapsing or expanding individual summary or transcription sections dispatches atomic toggles (`toggleSummaryExpanded`, `toggleTranscriptionExpanded`, `toggleCardExpanded`) to `TaskRepository`, flowing back down via `PAYLOAD_EXPANSION_CHANGED` to animate once in `TranscriptionTaskViewHolder.bindExpansion`.
    * **Explicit Removal Lifecycle**: Tasks remain persisted on disk and displayed in the task container until explicitly removed by the user (via long-press card removal or the "Clear All" action).
-   * **Engine Agnostic**: `TaskEntry` operates identically for both online (Gemini) and offline (Whisper) tasks because execution mode, progress, and canonical outputs are persisted once by `TranscriptionWorker` and projected into immutable `TaskCardUiState` items by `TaskCardUiStateMapper` + `TaskResultParser`.
    * **Single-Event Scroll Hygiene**: One-shot `newlyAddedTaskKey` LiveData is cleared via `consumeNewlyAddedTaskKey()` immediately upon consumption and applied inside `ListAdapter.submitList`'s `commitCallback` so scrolling never races with background DiffUtil.
 
 7. **WorkManager Cancellation & Teardown Pipeline**:

@@ -182,4 +182,94 @@ public class SharedHistoryStorageTest {
         assertTrue("Second newest writable file must be kept", middleWritable.exists());
         assertFalse("Oldest writable file beyond limit must be deleted", oldestWritable.exists());
     }
+
+    @Test
+    public void emptyWritableMediaFiles_deletesAllWritableMediaTypesAndPreservesReadOnlyAndUnsupported() throws IOException {
+        File sharedDir = tempFolder.newFolder("sharedEmptyTest");
+
+        File sample = new File(sharedDir, SharedHistoryStorage.SAMPLE_FILE_NAME);
+        assertTrue(sample.createNewFile());
+
+        File writableAudio = new File(sharedDir, "recording.wav");
+        assertTrue(writableAudio.createNewFile());
+
+        File writableVideo = new File(sharedDir, "clip.mp4");
+        assertTrue(writableVideo.createNewFile());
+
+        File writableImage = new File(sharedDir, "photo.jpg");
+        assertTrue(writableImage.createNewFile());
+
+        File writableText = new File(sharedDir, "notes.txt");
+        assertTrue(writableText.createNewFile());
+
+        File unsupportedFile = new File(sharedDir, "archive.bin");
+        assertTrue(unsupportedFile.createNewFile());
+
+        File mediaNamedSubdir = new File(sharedDir, "nested.wav");
+        assertTrue(mediaNamedSubdir.mkdir());
+
+        File osReadOnly = new File(sharedDir, "locked.mp3");
+        assertTrue(osReadOnly.createNewFile());
+        boolean osReadOnlySupported = osReadOnly.setReadOnly() && !osReadOnly.canWrite();
+
+        try {
+            SharedHistoryStorage.EmptyResult result = SharedHistoryStorage.emptyWritableMediaFiles(sharedDir);
+
+            assertTrue("Sample file must be preserved", sample.exists());
+            assertTrue("Unsupported file must remain untouched", unsupportedFile.exists());
+            assertTrue("Subdirectory matching media extension must remain untouched", mediaNamedSubdir.exists());
+
+            assertFalse("Writable audio file must be deleted", writableAudio.exists());
+            assertFalse("Writable video file must be deleted", writableVideo.exists());
+            assertFalse("Writable image file must be deleted", writableImage.exists());
+            assertFalse("Writable text file must be deleted", writableText.exists());
+
+            if (osReadOnlySupported) {
+                assertTrue("OS read-only media file must be preserved", osReadOnly.exists());
+                assertEquals(4, result.getDeletedCount());
+                assertEquals(2, result.getSkippedReadOnlyCount());
+            } else {
+                assertEquals(5, result.getDeletedCount());
+                assertEquals(1, result.getSkippedReadOnlyCount());
+            }
+            assertEquals(0, result.getSkippedActiveCount());
+            assertEquals(0, result.getFailedCount());
+        } finally {
+            if (osReadOnly.exists()) {
+                boolean ignored = osReadOnly.setWritable(true);
+                assertTrue(ignored || osReadOnly.canWrite());
+            }
+        }
+    }
+
+    @Test
+    public void emptyWritableMediaFiles_skipsActiveInUseFilesAndHandlesInvalidDirs() throws IOException {
+        SharedHistoryStorage.EmptyResult nullResult = SharedHistoryStorage.emptyWritableMediaFiles(null);
+        assertEquals(0, nullResult.getDeletedCount());
+        assertEquals(0, nullResult.getSkippedReadOnlyCount());
+        assertEquals(0, nullResult.getSkippedActiveCount());
+        assertEquals(0, nullResult.getFailedCount());
+
+        File missingDir = new File(tempFolder.getRoot(), "does_not_exist");
+        SharedHistoryStorage.EmptyResult missingResult = SharedHistoryStorage.emptyWritableMediaFiles(missingDir);
+        assertEquals(0, missingResult.getDeletedCount());
+
+        File sharedDir = tempFolder.newFolder("sharedActiveFilterTest");
+        File activeAudio = new File(sharedDir, "transcribing.wav");
+        assertTrue(activeAudio.createNewFile());
+        File idleAudio = new File(sharedDir, "idle.wav");
+        assertTrue(idleAudio.createNewFile());
+
+        SharedHistoryStorage.EmptyResult result = SharedHistoryStorage.emptyWritableMediaFiles(
+                sharedDir,
+                file -> activeAudio.getAbsolutePath().equals(file.getAbsolutePath())
+        );
+
+        assertTrue("Actively transcribing file must be preserved", activeAudio.exists());
+        assertFalse("Idle writable media file must be deleted", idleAudio.exists());
+        assertEquals(1, result.getDeletedCount());
+        assertEquals(1, result.getSkippedActiveCount());
+        assertEquals(0, result.getFailedCount());
+    }
 }
+
