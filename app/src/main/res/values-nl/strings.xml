@@ -6,8 +6,10 @@
     <string name="button_load_model">Model laden</string>
     <string name="button_clear">Wissen</string>
     <string name="button_transcribe">Transcriberen</string>
+    <string name="button_describe">Beschrijven</string>
     <string name="button_save_task">Taak opslaan</string>
     <string name="button_setup_and_transcribe">Engine instellen en transcriberen</string>
+    <string name="button_setup_and_describe">Engine instellen en beschrijven</string>
     <string name="mode_offline">⚡ Offline (Whisper)</string>
     <string name="mode_online">☁️ Online (Gemini)</string>
     <string name="model_none_loaded">Geen model geladen</string>

@@ -5,8 +5,10 @@
     <string name="button_load_model">Cargar modelo</string>
     <string name="button_clear">Limpiar</string>
     <string name="button_transcribe">Transcribir</string>
+    <string name="button_describe">Describir</string>
     <string name="button_save_task">Guardar tarea</string>
     <string name="button_setup_and_transcribe">Configurar motor y transcribir</string>
+    <string name="button_setup_and_describe">Configurar motor y describir</string>
     <string name="mode_offline">⚡ Offline (Whisper)</string>
     <string name="mode_online">☁️ Online (Gemini)</string>
     <string name="model_none_loaded">Ningún modelo cargado</string>

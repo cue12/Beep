@@ -130,4 +130,20 @@ public class AudioRecordDialogFragmentLogicTest {
         assertFalse(AudioRecordDialogFragment.shouldRewindBeforePlay(5000, 0));
         assertFalse(AudioRecordDialogFragment.shouldRewindBeforePlay(5000, -1));
     }
+
+    @Test
+    public void resolveBareState_imageFileDependsOnlyOnGeminiConfiguration() {
+        assertFalse(AudioRecordDialogFragment.resolveBareState(true, true, true));
+        assertFalse(AudioRecordDialogFragment.resolveBareState(true, true, false));
+        assertTrue(AudioRecordDialogFragment.resolveBareState(true, false, true));
+        assertTrue(AudioRecordDialogFragment.resolveBareState(true, false, false));
+    }
+
+    @Test
+    public void resolveBareState_nonImageFileDelegatesToViewModelBareState() {
+        assertTrue(AudioRecordDialogFragment.resolveBareState(false, true, true));
+        assertFalse(AudioRecordDialogFragment.resolveBareState(false, true, false));
+        assertTrue(AudioRecordDialogFragment.resolveBareState(false, false, true));
+        assertFalse(AudioRecordDialogFragment.resolveBareState(false, false, false));
+    }
 }

@@ -247,6 +247,14 @@ public class MainViewModel extends AndroidViewModel {
         return settingsManager.isBareState();
     }
 
+    boolean isEngineReady(boolean forceGemini) {
+        if (forceGemini) {
+            String key = settingsManager.getGeminiApiKey();
+            return key != null && !key.trim().isEmpty();
+        }
+        return !isBareState();
+    }
+
     public void updateExecutionState(AppExecutionState newState) {
         executionStateTracker.updateExecutionState(newState);
     }
@@ -306,10 +314,14 @@ public class MainViewModel extends AndroidViewModel {
     }
 
     public void startTranscriptionTask(@NonNull File file) {
+        startTranscriptionTask(file, false);
+    }
+
+    public void startTranscriptionTask(@NonNull File file, boolean forceGemini) {
         if (isCleared.get()) {
             return;
         }
-        boolean isGemini = settingsManager.isGeminiSelected();
+        boolean isGemini = forceGemini || settingsManager.isGeminiSelected();
         if (!isGemini && (FileUtils.isImageFile(file.getName()) || FileUtils.isTextFile(file.getName()))) {
             showUserMessage(
                     getApplication().getString(R.string.image_text_requires_gemini),
@@ -323,7 +335,9 @@ public class MainViewModel extends AndroidViewModel {
         }
         String selectedLang = settingsManager.getLanguage();
         String lang = (selectedLang != null) ? selectedLang : "auto";
-        String initialModel = isGemini ? null : settingsManager.getModelName();
+        String initialModel = forceGemini
+                ? settingsManager.getGeminiModelName()
+                : (isGemini ? null : settingsManager.getModelName());
 
         String taskKey = taskExecutionCoordinator.startTask(file, lang, isGemini, initialModel);
         if (taskKey == null || taskKey.isEmpty()) {
@@ -409,6 +423,16 @@ public class MainViewModel extends AndroidViewModel {
             boolean autoTranscribe,
             @Nullable File tempSourceToDeleteAfterCopy
     ) {
+        handleSharedUri(uri, originalFileName, autoTranscribe, tempSourceToDeleteAfterCopy, false);
+    }
+
+    public void handleSharedUri(
+            Uri uri,
+            String originalFileName,
+            boolean autoTranscribe,
+            @Nullable File tempSourceToDeleteAfterCopy,
+            boolean forceGemini
+    ) {
         AppExecutionState currentState = getExecutionState();
         if (currentState == AppExecutionState.RECORDING) {
             if (tempSourceToDeleteAfterCopy != null) {
@@ -445,7 +469,7 @@ public class MainViewModel extends AndroidViewModel {
 
                     @Override
                     public void onPrepared(@NonNull File preparedFile, boolean shouldAutoTranscribe) {
-                        boolean effectiveAutoTranscribe = shouldAutoTranscribe && !isBareState();
+                        boolean effectiveAutoTranscribe = shouldAutoTranscribe && isEngineReady(forceGemini);
                         if (effectiveAutoTranscribe) {
                             if (isCleared.get()) {
                                 executionStateTracker.finishSharedUriPreparation(MainViewModel.this::hasRunningTranscriptionTask);
@@ -453,7 +477,7 @@ public class MainViewModel extends AndroidViewModel {
                             }
                             mainHandler.post(() -> {
                                 if (!isCleared.get()) {
-                                    startTranscriptionTask(preparedFile);
+                                    startTranscriptionTask(preparedFile, forceGemini);
                                 }
                                 executionStateTracker.completeSharedUriPreparationOnMainThread(hasRunningTranscriptionTask());
                             });

@@ -5,8 +5,10 @@
     <string name="button_load_model">Load Model</string>
     <string name="button_clear">Clear</string>
     <string name="button_transcribe">Transcribe</string>
+    <string name="button_describe">Describe</string>
     <string name="button_save_task">Save Task</string>
     <string name="button_setup_and_transcribe">Set Up Engine &amp; Transcribe</string>
+    <string name="button_setup_and_describe">Set Up Engine &amp; Describe</string>
     <string name="mode_offline">⚡ Offline (Whisper)</string>
     <string name="mode_online">☁️ Online (Gemini)</string>
     <string name="model_none_loaded">No Model Loaded</string>

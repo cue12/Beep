@@ -6,8 +6,10 @@
     <string name="button_load_model">Modell laden</string>
     <string name="button_clear">Leeren</string>
     <string name="button_transcribe">Transkribieren</string>
+    <string name="button_describe">Beschreiben</string>
     <string name="button_save_task">Aufgabe speichern</string>
     <string name="button_setup_and_transcribe">Engine einrichten und transkribieren</string>
+    <string name="button_setup_and_describe">Engine einrichten und beschreiben</string>
     <string name="mode_offline">⚡ Offline (Whisper)</string>
     <string name="mode_online">☁️ Online (Gemini)</string>
     <string name="model_none_loaded">Kein Modell geladen</string>

@@ -361,4 +361,143 @@ public class AudioRecordControlStateEvaluatorTest {
         assertEquals(R.string.button_transcribe, state.positiveButtonTextRes);
         assertFalse(state.isBareStateNoticeVisible);
     }
+
+    @Test
+    public void evaluate_nonAudioFile_disablesPlayControl() {
+        ControlState state = AudioRecordControlStateEvaluator.evaluate(
+                AudioState.PAUSED, true, true, 0, 0, false, AppExecutionState.IDLE, false, false, false
+        );
+
+        assertFalse(state.isPlayEnabled);
+        assertFalse(state.isRewindBackEnabled);
+        assertFalse(state.isRewindForwardEnabled);
+        assertTrue(state.isTranscribeEnabled);
+        assertEquals(R.string.button_transcribe, state.positiveButtonTextRes);
+    }
+
+    @Test
+    public void evaluate_imageFile_changesTranscribeLabelToDescribe_andDisablesPlayControl() {
+        ControlState state = AudioRecordControlStateEvaluator.evaluate(
+                AudioState.PAUSED, true, true, 0, 0, false, AppExecutionState.IDLE, false, false, true
+        );
+
+        assertFalse(state.isPlayEnabled);
+        assertFalse(state.isRewindBackEnabled);
+        assertFalse(state.isRewindForwardEnabled);
+        assertTrue(state.isTranscribeEnabled);
+        assertEquals(R.string.button_describe, state.positiveButtonTextRes);
+    }
+
+    @Test
+    public void evaluate_imageFile_bareState_changesTranscribeLabelToSetupAndDescribe() {
+        ControlState state = AudioRecordControlStateEvaluator.evaluate(
+                AudioState.PAUSED, true, true, 0, 0, false, AppExecutionState.IDLE, true, false, true
+        );
+
+        assertFalse(state.isPlayEnabled);
+        assertTrue(state.isTranscribeEnabled);
+        assertEquals(R.string.button_setup_and_describe, state.positiveButtonTextRes);
+        assertFalse(state.isBareStateNoticeVisible);
+    }
+
+    @Test
+    public void evaluate_withEvaluationContext_correctlyEvaluatesImageFileState() {
+        AudioRecordControlStateEvaluator.EvaluationContext context = AudioRecordControlStateEvaluator.EvaluationContext.builder()
+                .setState(AudioState.PAUSED)
+                .setReadOnlyPlayback(true)
+                .setHasTargetFile(true)
+                .setCurrentPosMs(0)
+                .setDurationMs(0)
+                .setFileBeingTranscribed(false)
+                .setExecutionState(AppExecutionState.IDLE)
+                .setBareState(true)
+                .setAudioFile(false)
+                .setImageFile(true)
+                .build();
+
+        ControlState state = AudioRecordControlStateEvaluator.evaluate(context);
+
+        assertFalse(state.isPlayEnabled);
+        assertTrue(state.isTranscribeEnabled);
+        assertEquals(R.string.button_setup_and_describe, state.positiveButtonTextRes);
+        assertFalse(state.isBareStateNoticeVisible);
+    }
+
+    @Test
+    public void builder_setImageFileTrue_automaticallyClearsAudioFile() {
+        AudioRecordControlStateEvaluator.EvaluationContext context = AudioRecordControlStateEvaluator.EvaluationContext.builder()
+                .setImageFile(true)
+                .build();
+
+        assertTrue(context.isImageFile);
+        assertFalse(context.isAudioFile);
+    }
+
+    @Test
+    public void builder_setAudioFileTrue_automaticallyClearsImageFile() {
+        AudioRecordControlStateEvaluator.EvaluationContext context = AudioRecordControlStateEvaluator.EvaluationContext.builder()
+                .setImageFile(true)
+                .setAudioFile(true)
+                .build();
+
+        assertFalse(context.isImageFile);
+        assertTrue(context.isAudioFile);
+    }
+
+    @Test
+    public void evaluate_isTimerVisible_trueForAudioFileOrRecording_falseForImageFile() {
+        AudioRecordControlStateEvaluator.EvaluationContext audioContext = AudioRecordControlStateEvaluator.EvaluationContext.builder()
+                .setState(AudioState.PAUSED)
+                .setAudioFile(true)
+                .build();
+        assertTrue(AudioRecordControlStateEvaluator.evaluate(audioContext).isTimerVisible);
+
+        AudioRecordControlStateEvaluator.EvaluationContext imageContext = AudioRecordControlStateEvaluator.EvaluationContext.builder()
+                .setState(AudioState.PAUSED)
+                .setImageFile(true)
+                .build();
+        assertFalse(AudioRecordControlStateEvaluator.evaluate(imageContext).isTimerVisible);
+
+        AudioRecordControlStateEvaluator.EvaluationContext recordingContext = AudioRecordControlStateEvaluator.EvaluationContext.builder()
+                .setState(AudioState.RECORDING)
+                .setAudioFile(false)
+                .build();
+        assertTrue(AudioRecordControlStateEvaluator.evaluate(recordingContext).isTimerVisible);
+    }
+
+    @Test
+    public void evaluate_isTimerVisible_trueForRecorderMode_evenWhenPausedAndNoFileYet() {
+        AudioRecordControlStateEvaluator.EvaluationContext context = AudioRecordControlStateEvaluator.EvaluationContext.builder()
+                .setState(AudioState.PAUSED)
+                .setReadOnlyPlayback(false)
+                .setHasTargetFile(false)
+                .setAudioFile(false)
+                .setImageFile(false)
+                .build();
+
+        assertTrue(AudioRecordControlStateEvaluator.evaluate(context).isTimerVisible);
+    }
+
+    @Test
+    public void builder_setImageFileFalse_resetsImageFile_withoutClearingAudioFileState() {
+        AudioRecordControlStateEvaluator.EvaluationContext context = AudioRecordControlStateEvaluator.EvaluationContext.builder()
+                .setImageFile(false)
+                .build();
+
+        assertFalse(context.isImageFile);
+        assertTrue(context.isAudioFile);
+    }
+
+    @Test
+    public void evaluate_imageFile_inBareState_isBareStateNoticeVisibleIsFalse() {
+        AudioRecordControlStateEvaluator.EvaluationContext context = AudioRecordControlStateEvaluator.EvaluationContext.builder()
+                .setState(AudioState.PAUSED)
+                .setReadOnlyPlayback(true)
+                .setHasTargetFile(true)
+                .setBareState(true)
+                .setImageFile(true)
+                .build();
+
+        assertFalse(AudioRecordControlStateEvaluator.evaluate(context).isBareStateNoticeVisible);
+    }
 }
