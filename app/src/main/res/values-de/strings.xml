@@ -20,6 +20,7 @@
     <string name="action_choose_gemini_model">Gemini-Modell auswählen</string>
     <string name="dialog_choose_gemini_model_title">Gemini-Modell auswählen</string>
     <string name="dialog_choose_gemini_model_current">Aktuelles Modell: %1$s</string>
+    <string name="dialog_choose_gemini_model_unavailable">Aktuelles Modell: %1$s (nicht verfügbar; wähle ein verfügbares Modell)</string>
     <string name="action_gemini_help">Gemini-API-Schlüssel abrufen (Tutorial)</string>
     <string name="dialog_gemini_config_title">Gemini-API-Schlüssel</string>
     <string name="dialog_gemini_config_hint">Gib deinen API-Schlüssel ein</string>

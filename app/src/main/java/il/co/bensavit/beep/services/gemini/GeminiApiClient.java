@@ -11,18 +11,23 @@ import com.google.ai.client.generativeai.java.ChatFutures;
 import com.google.ai.client.generativeai.java.GenerativeModelFutures;
 
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Scanner;
+import java.util.Set;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
 import il.co.bensavit.beep.R;
@@ -47,14 +52,24 @@ public class GeminiApiClient {
   public static final GeminiApiClient INSTANCE = new GeminiApiClient();
   private static final String TAG = "GeminiApiClient";
   public static final String GEMINI_MODEL_PREFIX = "models/";
+  private static final String MODELS_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models";
+  private static final int MODELS_PAGE_SIZE = 100;
+  private static final int MAX_MODEL_PAGES = 10;
+  static final long MODEL_CACHE_TTL_MS = 30 * 60 * 1000L;
 
   private static class ModelCache {
     final String apiKey;
     final List<String> models;
+    final long fetchedAtMs;
 
-    ModelCache(String apiKey, List<String> models) {
+    ModelCache(String apiKey, List<String> models, long fetchedAtMs) {
       this.apiKey = apiKey;
       this.models = models;
+      this.fetchedAtMs = fetchedAtMs;
+    }
+
+    boolean isExpired(long nowMs) {
+      return nowMs < fetchedAtMs || nowMs - fetchedAtMs > MODEL_CACHE_TTL_MS;
     }
   }
 
@@ -85,36 +100,30 @@ public class GeminiApiClient {
       return Collections.emptyList();
     }
     ModelCache cache = modelCache.get();
-    if (cache != null && cleanKey.equals(cache.apiKey)) {
+    if (cache != null && cleanKey.equals(cache.apiKey) && !cache.isExpired(System.currentTimeMillis())) {
       return cache.models;
     }
     return Collections.emptyList();
   }
 
+  public void clearModelCache(String apiKey) {
+    if (apiKey == null) {
+      modelCache.set(null);
+      return;
+    }
+    String cleanKey = apiKey.trim();
+    modelCache.updateAndGet(cache -> (cache != null && cleanKey.equals(cache.apiKey)) ? null : cache);
+  }
+
+  void cacheModels(String cleanKey, List<String> models, long fetchedAtMs) {
+    modelCache.set(new ModelCache(cleanKey, Collections.unmodifiableList(new ArrayList<>(models)), fetchedAtMs));
+  }
+
   public void checkModelAvailability(String modelId, String apiKey, TranscriptionCallback callback) {
-    checkModelAvailability(modelId, apiKey, (String) null, callback);
+    checkModelAvailability(modelId, apiKey, null, callback);
   }
 
   public void checkModelAvailability(String modelId, String apiKey, String requestId, TranscriptionCallback callback) {
-    checkModelAvailability(modelId, apiKey, requestId, null, callback);
-  }
-
-  public void checkModelAvailability(
-      String modelId,
-      String apiKey,
-      GeminiRequestManager.RequestHandle requestHandle,
-      TranscriptionCallback callback
-  ) {
-    checkModelAvailability(modelId, apiKey, null, requestHandle, callback);
-  }
-
-  private void checkModelAvailability(
-      String modelId,
-      String apiKey,
-      String requestId,
-      GeminiRequestManager.RequestHandle requestHandle,
-      TranscriptionCallback callback
-  ) {
     if (callback == null) {
       return;
     }
@@ -152,7 +161,7 @@ public class GeminiApiClient {
       return;
     }
 
-    fetchGeminiModels(cleanKey, requestId, requestHandle, models -> {
+    fetchGeminiModels(cleanKey, requestId, models -> {
       if (models != null && models.contains(cleanId)) {
         callback.onSuccess(modelId);
       } else {
@@ -225,90 +234,76 @@ public class GeminiApiClient {
     AtomicReference<Future<?>> taskReference = new AtomicReference<>();
     try {
       Future<?> task = App.getInstance().getExecutorService().submit(() -> {
-        HttpURLConnection conn = null;
         try {
-          if (isRequestCancelled(requestId, requestHandle)) {
-            return;
-          }
-          URL url = new URL("https://generativelanguage.googleapis.com/v1beta/models");
-          conn = (HttpURLConnection) url.openConnection();
-          if (requestHandle != null
-              ? !GeminiRequestManager.INSTANCE.trackConnection(requestHandle, conn)
-              : requestId != null && !GeminiRequestManager.INSTANCE.trackConnection(requestId, conn)) {
-            return;
-          }
-          conn.setRequestMethod("GET");
-          conn.setRequestProperty("x-goog-api-key", cleanKey);
-          conn.setConnectTimeout(10000);
-          conn.setReadTimeout(10000);
-          conn.connect();
+          Set<String> modelIds = new LinkedHashSet<>();
+          String nextPageToken = null;
+          int pageCount = 0;
 
-          if (isRequestCancelled(requestId, requestHandle)) {
-            return;
-          }
-          int responseCode = conn.getResponseCode();
-          if (responseCode == 200) {
-            String result;
-            try (InputStream in = conn.getInputStream();
-                 Scanner s = new Scanner(in, StandardCharsets.UTF_8.name()).useDelimiter("\\A")) {
-              result = s.hasNext() ? s.next() : "";
-            }
-
-            JSONObject json = new JSONObject(result);
-            JSONArray modelsArray = json.getJSONArray("models");
-            List<String> modelIds = new ArrayList<>();
-            for (int i = 0; i < modelsArray.length(); i++) {
-              if (isRequestCancelled(requestId, requestHandle)) {
-                return;
-              }
-              JSONObject model = modelsArray.getJSONObject(i);
-              String name = model.getString("name");
-              JSONArray methods = model.optJSONArray("supportedGenerationMethods");
-              boolean supportsContent = false;
-              if (methods != null) {
-                for (int j = 0; j < methods.length(); j++) {
-                  if ("generateContent".equals(methods.getString(j))) {
-                    supportsContent = true;
-                    break;
-                  }
-                }
-              }
-
-              if (supportsContent) {
-                modelIds.add(name.replace(GEMINI_MODEL_PREFIX, ""));
-              }
-            }
-
+          do {
             if (isRequestCancelled(requestId, requestHandle)) {
               return;
             }
-            modelCache.set(new ModelCache(cleanKey, Collections.unmodifiableList(new ArrayList<>(modelIds))));
-            postModelSuccess(requestId, requestHandle, onSuccess, modelIds);
-          } else {
-            String errorMessage = "Server responded with " + responseCode;
-            try (InputStream err = conn.getErrorStream()) {
-              if (err != null) {
-                try (Scanner s = new Scanner(err, StandardCharsets.UTF_8.name()).useDelimiter("\\A")) {
-                  String errBody = s.hasNext() ? s.next() : "";
-                  try {
-                    JSONObject errJson = new JSONObject(errBody);
-                    if (errJson.has("error")) {
-                      JSONObject errObj = errJson.getJSONObject("error");
-                      String apiMsg = errObj.optString("message", "");
-                      if (!apiMsg.isEmpty()) {
-                        errorMessage = apiMsg;
-                      }
-                    }
-                  } catch (Exception ignored) {
-                    if (!errBody.trim().isEmpty()) {
-                      errorMessage = errBody.trim();
-                    }
-                  }
+            String urlStr = MODELS_ENDPOINT + "?pageSize=" + MODELS_PAGE_SIZE;
+            if (nextPageToken != null) {
+              urlStr += "&pageToken=" + URLEncoder.encode(nextPageToken, StandardCharsets.UTF_8.name());
+            }
+
+            HttpURLConnection conn = null;
+            try {
+              URL url = new URL(urlStr);
+              conn = (HttpURLConnection) url.openConnection();
+              if (requestHandle != null
+                  ? !GeminiRequestManager.INSTANCE.trackConnection(requestHandle, conn)
+                  : requestId != null && !GeminiRequestManager.INSTANCE.trackConnection(requestId, conn)) {
+                return;
+              }
+              conn.setRequestMethod("GET");
+              conn.setRequestProperty("x-goog-api-key", cleanKey);
+              conn.setConnectTimeout(10000);
+              conn.setReadTimeout(10000);
+              conn.connect();
+
+              if (isRequestCancelled(requestId, requestHandle)) {
+                return;
+              }
+              int responseCode = conn.getResponseCode();
+              if (responseCode != 200) {
+                postModelError(requestId, requestHandle, onError, readErrorMessage(conn, responseCode));
+                return;
+              }
+
+              String result;
+              try (InputStream in = conn.getInputStream();
+                   Scanner s = new Scanner(in, StandardCharsets.UTF_8.name()).useDelimiter("\\A")) {
+                result = s.hasNext() ? s.next() : "";
+              }
+
+              nextPageToken = parseModelsPage(result, modelIds, () -> isRequestCancelled(requestId, requestHandle));
+              if (nextPageToken == null) {
+                return;
+              }
+              pageCount++;
+            } finally {
+              if (conn != null) {
+                if (requestHandle != null) {
+                  GeminiRequestManager.INSTANCE.untrackConnection(requestHandle, conn);
+                } else {
+                  GeminiRequestManager.INSTANCE.untrackConnection(requestId, conn);
                 }
+                conn.disconnect();
               }
             }
-            postModelError(requestId, requestHandle, onError, errorMessage);
+          } while (!nextPageToken.isEmpty() && pageCount < MAX_MODEL_PAGES);
+
+          if (!nextPageToken.isEmpty()) {
+            Logger.w(TAG, "Gemini model discovery truncated after " + MAX_MODEL_PAGES + " pages");
           }
+          if (isRequestCancelled(requestId, requestHandle)) {
+            return;
+          }
+          List<String> modelList = new ArrayList<>(modelIds);
+          cacheModels(cleanKey, modelList, System.currentTimeMillis());
+          postModelSuccess(requestId, requestHandle, onSuccess, modelList);
         } catch (Exception e) {
           if (!isRequestCancelled(requestId, requestHandle)) {
             Logger.e(TAG, "Error fetching Gemini models", e);
@@ -318,14 +313,6 @@ public class GeminiApiClient {
             postModelError(requestId, requestHandle, onError, errorMsg);
           }
         } finally {
-          if (conn != null) {
-            if (requestHandle != null) {
-              GeminiRequestManager.INSTANCE.untrackConnection(requestHandle, conn);
-            } else {
-              GeminiRequestManager.INSTANCE.untrackConnection(requestId, conn);
-            }
-            conn.disconnect();
-          }
           Future<?> submittedTask = taskReference.get();
           if (submittedTask != null) {
             if (requestHandle != null) {
@@ -360,6 +347,87 @@ public class GeminiApiClient {
         postModelError(requestId, requestHandle, onError, errorMsg);
       }
     }
+  }
+
+  static String parseModelsPage(
+      String responseBody,
+      Set<String> modelIds,
+      BooleanSupplier isCancelled
+  ) throws JSONException {
+    if (isCancelled.getAsBoolean()) {
+      return null;
+    }
+    JSONObject json = new JSONObject(responseBody);
+    JSONArray modelsArray = json.optJSONArray("models");
+    if (modelsArray != null) {
+      for (int i = 0; i < modelsArray.length(); i++) {
+        if (isCancelled.getAsBoolean()) {
+          return null;
+        }
+        JSONObject model = modelsArray.optJSONObject(i);
+        if (model == null) {
+          continue;
+        }
+        String name = GeminiJson.optNonNullString(model, "name");
+        if (name.isEmpty()) {
+          continue;
+        }
+        JSONArray methods = model.optJSONArray("supportedGenerationMethods");
+        if (supportsGenerateContent(methods)) {
+          String normalized = GeminiModelCatalog.normalizeModelId(name);
+          if (normalized != null && !normalized.isEmpty()) {
+            modelIds.add(normalized);
+          }
+        }
+      }
+    }
+    return GeminiJson.optNonNullString(json, "nextPageToken");
+  }
+
+  private static boolean supportsGenerateContent(JSONArray methods) {
+    if (methods == null) {
+      return false;
+    }
+    for (int j = 0; j < methods.length(); j++) {
+      if ("generateContent".equals(methods.optString(j))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static String readErrorMessage(HttpURLConnection conn, int responseCode) {
+    try (InputStream err = conn.getErrorStream()) {
+      if (err != null) {
+        try (Scanner s = new Scanner(err, StandardCharsets.UTF_8.name()).useDelimiter("\\A")) {
+          String errBody = s.hasNext() ? s.next() : "";
+          return parseErrorMessage(errBody, responseCode);
+        }
+      }
+    } catch (Exception ignored) {}
+    return "Server responded with " + responseCode;
+  }
+
+  static String parseErrorMessage(String errBody, int responseCode) {
+    String fallback = "Server responded with " + responseCode;
+    if (errBody == null) {
+      return fallback;
+    }
+    try {
+      JSONObject errJson = new JSONObject(errBody);
+      JSONObject errObj = errJson.optJSONObject("error");
+      if (errObj != null) {
+        String apiMsg = GeminiJson.optNonNullString(errObj, "message").trim();
+        if (!apiMsg.isEmpty()) {
+          return apiMsg;
+        }
+      }
+    } catch (JSONException ignored) {
+      if (!errBody.trim().isEmpty()) {
+        return errBody.trim();
+      }
+    }
+    return fallback;
   }
 
   private boolean isRequestCancelled(String requestId) {

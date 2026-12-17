@@ -20,6 +20,7 @@
     <string name="action_choose_gemini_model">Gemini-model kiezen</string>
     <string name="dialog_choose_gemini_model_title">Gemini-model kiezen</string>
     <string name="dialog_choose_gemini_model_current">Huidig model: %1$s</string>
+    <string name="dialog_choose_gemini_model_unavailable">Huidig model: %1$s (niet beschikbaar; kies een beschikbaar model)</string>
     <string name="action_gemini_help">Gemini API-sleutel ophalen (zelfstudie)</string>
     <string name="dialog_gemini_config_title">Gemini API-sleutel</string>
     <string name="dialog_gemini_config_hint">Voer je API-sleutel in</string>

@@ -2,7 +2,9 @@ package il.co.bensavit.beep.services.gemini;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
@@ -18,26 +20,31 @@ public final class GeminiModelCatalog {
 
   private GeminiModelCatalog() {}
 
+  public static String normalizeModelId(String model) {
+    if (model == null) {
+      return null;
+    }
+    String trimmed = model.trim();
+    return trimmed.startsWith(MODEL_PREFIX)
+        ? trimmed.substring(MODEL_PREFIX.length())
+        : trimmed;
+  }
+
   public List<String> getSelectableModelIds(List<String> discoveredModels) {
     if (discoveredModels == null || discoveredModels.isEmpty()) {
       return Collections.emptyList();
     }
 
-    List<String> selectableModels = new ArrayList<>();
+    Set<String> selectableModels = new LinkedHashSet<>();
     for (String model : discoveredModels) {
-      if (model == null) {
-        continue;
-      }
-
-      String modelId = model.startsWith(MODEL_PREFIX)
-          ? model.substring(MODEL_PREFIX.length())
-          : model;
-      if (!"auto".equalsIgnoreCase(modelId)
-          && SELECTABLE_MODEL_PATTERN.matcher(modelId).matches()
-          && !selectableModels.contains(modelId)) {
+      String modelId = normalizeModelId(model);
+      if (modelId != null
+          && !modelId.isEmpty()
+          && !"auto".equalsIgnoreCase(modelId)
+          && SELECTABLE_MODEL_PATTERN.matcher(modelId).matches()) {
         selectableModels.add(modelId);
       }
     }
-    return selectableModels;
+    return new ArrayList<>(selectableModels);
   }
 }

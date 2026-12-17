@@ -1,15 +1,21 @@
 package il.co.bensavit.beep;
 
 import android.app.Application;
+import android.os.Handler;
+import android.os.Looper;
 
 import androidx.annotation.Keep;
+import androidx.annotation.MainThread;
 import androidx.annotation.NonNull;
+import androidx.core.os.HandlerCompat;
 import androidx.lifecycle.AndroidViewModel;
 import androidx.lifecycle.LiveData;
 import androidx.lifecycle.MutableLiveData;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 
 import il.co.bensavit.beep.app.App;
@@ -39,7 +45,12 @@ public class SettingsViewModel extends AndroidViewModel {
 
     private static final String TAG = "SettingsViewModel";
 
+    interface ModelFetcher {
+        void fetch(String apiKey, Consumer<List<String>> onSuccess, Consumer<String> onError);
+    }
+
     private final SettingsManager settingsManager;
+    private final ModelFetcher modelFetcher;
 
     public final LiveData<Boolean> isGeminiSelected;
     public final LiveData<String> currentModelName;
@@ -59,10 +70,21 @@ public class SettingsViewModel extends AndroidViewModel {
     private final MutableLiveData<Boolean> _isFetchingGeminiModels = new MutableLiveData<>(false);
     public final LiveData<Boolean> isFetchingGeminiModels = _isFetchingGeminiModels;
 
+    private final AtomicLong fetchGeneration = new AtomicLong();
+    private volatile Handler mainHandler;
+
     public SettingsViewModel(@NonNull Application application) {
+        this(application, ((App) application).getSettingsManager(), GeminiService.INSTANCE::fetchGeminiModels);
+    }
+
+    SettingsViewModel(
+            @NonNull Application application,
+            @NonNull SettingsManager settingsManager,
+            @NonNull ModelFetcher modelFetcher
+    ) {
         super(application);
-        App app = (App) application;
-        this.settingsManager = app.getSettingsManager();
+        this.settingsManager = settingsManager;
+        this.modelFetcher = modelFetcher;
 
         this.isGeminiSelected = settingsManager.isGeminiSelectedLiveData;
         this.currentModelName = settingsManager.modelNameLiveData;
@@ -77,7 +99,7 @@ public class SettingsViewModel extends AndroidViewModel {
         this.isBareState = settingsManager.isBareStateLiveData;
 
         String apiKey = settingsManager.getGeminiApiKey();
-        if (!apiKey.isEmpty()) {
+        if (!apiKey.trim().isEmpty()) {
             fetchGeminiModels();
         }
     }
@@ -106,25 +128,63 @@ public class SettingsViewModel extends AndroidViewModel {
         return settingsManager.getGeminiApiKey();
     }
 
+    @MainThread
     public void setGeminiApiKey(String key) {
-        settingsManager.setGeminiApiKey(key);
-        if (key != null && !key.isEmpty()) {
+        String cleanKey = key != null ? key.trim() : "";
+        fetchGeneration.incrementAndGet();
+        settingsManager.setGeminiApiKey(cleanKey);
+        _geminiModels.setValue(Collections.emptyList());
+        if (!cleanKey.isEmpty()) {
             fetchGeminiModels();
+        } else {
+            _isFetchingGeminiModels.setValue(false);
         }
     }
 
+    @MainThread
     public void fetchGeminiModels() {
-        String apiKey = getGeminiApiKey();
+        String apiKey = getGeminiApiKey().trim();
         if (apiKey.isEmpty()) return;
 
+        long generation = fetchGeneration.incrementAndGet();
         _isFetchingGeminiModels.setValue(true);
-        GeminiService.INSTANCE.fetchGeminiModels(apiKey, models -> {
-            _geminiModels.postValue(GeminiModelCatalog.INSTANCE.getSelectableModelIds(models));
-            _isFetchingGeminiModels.postValue(false);
-        }, error -> {
+        modelFetcher.fetch(apiKey, models -> {
+            if (fetchGeneration.get() != generation) return;
+            List<String> selectable = GeminiModelCatalog.INSTANCE.getSelectableModelIds(models);
+            runOnMainThread(() -> {
+                if (fetchGeneration.get() != generation) return;
+                _geminiModels.setValue(selectable);
+                _isFetchingGeminiModels.setValue(false);
+            });
+        }, error -> runOnMainThread(() -> {
+            if (fetchGeneration.get() != generation) return;
             Logger.e(TAG, "Failed to fetch Gemini models: " + error);
-            _isFetchingGeminiModels.postValue(false);
-        });
+            _isFetchingGeminiModels.setValue(false);
+        }));
+    }
+
+    private void runOnMainThread(Runnable action) {
+        Looper mainLooper = Looper.getMainLooper();
+        if (mainLooper != null && Looper.myLooper() != mainLooper) {
+            Handler handler = mainHandler;
+            if (handler == null || handler.getLooper() != mainLooper) {
+                handler = HandlerCompat.createAsync(mainLooper);
+                mainHandler = handler;
+            }
+            handler.post(action);
+        } else {
+            action.run();
+        }
+    }
+
+    @Override
+    protected void onCleared() {
+        fetchGeneration.incrementAndGet();
+        Handler handler = mainHandler;
+        if (handler != null) {
+            handler.removeCallbacksAndMessages(null);
+        }
+        super.onCleared();
     }
 
     public String getGeminiModelName() {

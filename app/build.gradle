@@ -43,7 +43,7 @@ android {
   buildTypes {
     debug {
       androidResources {
-        localeFilters += ["en", "es", "he", "iw"] // Include Hebrew's legacy resource qualifier (iw).
+        localeFilters += ["en", "es", "he", "iw", "de", "nl"] // Include Hebrew's legacy resource qualifier (iw).
       }
       ndk {
         // Build only common ABIs for development to save time.

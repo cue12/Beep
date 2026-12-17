@@ -1,30 +1,78 @@
 package il.co.bensavit.beep.services.gemini;
 
+import android.app.Application;
+import android.content.Context;
+
+import com.google.common.util.concurrent.Futures;
+import com.google.common.util.concurrent.ListenableFuture;
+import com.google.common.util.concurrent.MoreExecutors;
+
+import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.annotation.Config;
 
 import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Queue;
+import java.util.function.Consumer;
 
+import il.co.bensavit.beep.R;
+import il.co.bensavit.beep.services.TranscriptionCallback;
 import il.co.bensavit.beep.utils.FileUtils;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+@RunWith(RobolectricTestRunner.class)
+@Config(application = Application.class)
 public class TranscribeWithGeminiUseCaseTest {
 
   @Rule
   public final TemporaryFolder tempFolder = new TemporaryFolder();
 
+  private Context context;
+  private File audioFile;
+  private FakeGateway gateway;
+  private TranscribeWithGeminiUseCase useCase;
+
+  @Before
+  public void setUp() throws Exception {
+    context = RuntimeEnvironment.getApplication();
+    audioFile = tempFolder.newFile("sample.wav");
+    Files.write(audioFile.toPath(), "fake-wav-bytes".getBytes(StandardCharsets.UTF_8));
+    gateway = new FakeGateway();
+    useCase = new TranscribeWithGeminiUseCase(
+        gateway,
+        MoreExecutors::newDirectExecutorService,
+        Runnable::run);
+  }
+
   @Test
   public void fileCategoryDetection_correctlyCategorizesMediaImageAndTextFiles() throws Exception {
-    File audioFile = tempFolder.newFile("sample_audio.wav");
+    File wavFile = tempFolder.newFile("sample_audio.wav");
     File imageFile = tempFolder.newFile("sample_photo.jpg");
     File textFile = tempFolder.newFile("sample_text.txt");
 
-    assertTrue(FileUtils.isAudioVideoFile(audioFile.getName()));
-    assertFalse(FileUtils.isImageFile(audioFile.getName()));
-    assertFalse(FileUtils.isTextFile(audioFile.getName()));
+    assertTrue(FileUtils.isAudioVideoFile(wavFile.getName()));
+    assertFalse(FileUtils.isImageFile(wavFile.getName()));
+    assertFalse(FileUtils.isTextFile(wavFile.getName()));
 
     assertTrue(FileUtils.isImageFile(imageFile.getName()));
     assertFalse(FileUtils.isAudioVideoFile(imageFile.getName()));
@@ -33,5 +81,370 @@ public class TranscribeWithGeminiUseCaseTest {
     assertTrue(FileUtils.isTextFile(textFile.getName()));
     assertFalse(FileUtils.isAudioVideoFile(textFile.getName()));
     assertFalse(FileUtils.isImageFile(textFile.getName()));
+  }
+
+  @Test
+  public void autoMode_onlyAttemptsSelectableModelsInVersionOrder() {
+    gateway.cachedModels = Arrays.asList(
+        "gemini-2.0-flash",
+        "gemini-2.5-pro",
+        "other-provider-flash",
+        "auto",
+        "gemini-2.5-flash-lite",
+        "gemini-2.5-flash",
+        "gemini-flash-latest"
+    );
+    gateway.enqueueFailure("gemini-2.5-flash", new RuntimeException("429 Too Many Requests"));
+    gateway.enqueueFailure("gemini-2.5-flash-lite", new RuntimeException("503 Service Unavailable"));
+    gateway.enqueueFailure("gemini-2.0-flash", new RuntimeException("{\"error\": {\"code\": 500, \"status\": \"INTERNAL\"}}"));
+    gateway.enqueueSuccess("gemini-flash-latest", "Hello world");
+
+    RecordingCallback cb = execute("auto");
+
+    assertNull(cb.error);
+    assertTrue(cb.result.contains("Hello world"));
+    assertEquals(Arrays.asList(
+        "gemini-2.5-flash",
+        "gemini-2.5-flash-lite",
+        "gemini-2.0-flash",
+        "gemini-flash-latest"
+    ), gateway.attemptedModels);
+    assertEquals(0, gateway.fetchCount);
+  }
+
+  @Test
+  public void autoMode_isCaseInsensitive() {
+    gateway.cachedModels = Collections.singletonList("gemini-2.5-flash");
+    gateway.enqueueSuccess("gemini-2.5-flash", "Transcript");
+
+    RecordingCallback cb = execute("AUTO");
+
+    assertNull(cb.error);
+    assertEquals(Collections.singletonList("gemini-2.5-flash"), gateway.attemptedModels);
+  }
+
+  @Test
+  public void autoMode_on404_clearsCacheAndRefreshesOnce() {
+    gateway.cachedModels = Arrays.asList("gemini-3.0-flash", "gemini-2.0-flash");
+    gateway.fetchedModels = Arrays.asList("gemini-2.5-flash", "gemini-2.5-pro");
+    gateway.enqueueFailure("gemini-3.0-flash", new RuntimeException("{\"error\": {\"code\": 404, \"status\": \"NOT_FOUND\"}}"));
+    gateway.enqueueSuccess("gemini-2.5-flash", "Recovered");
+
+    RecordingCallback cb = execute("auto");
+
+    assertNull(cb.error);
+    assertTrue(cb.result.contains("Recovered"));
+    assertEquals(1, gateway.clearCacheCount);
+    assertEquals(1, gateway.fetchCount);
+    assertEquals(Arrays.asList("gemini-3.0-flash", "gemini-2.5-flash"), gateway.attemptedModels);
+  }
+
+  @Test
+  public void autoMode_doesNotFallbackOn400() {
+    gateway.cachedModels = Arrays.asList("gemini-2.5-flash", "gemini-2.0-flash");
+    gateway.enqueueFailure("gemini-2.5-flash", new RuntimeException("{\"error\": {\"code\": 400, \"message\": \"Bad request\"}}"));
+
+    RecordingCallback cb = execute("auto");
+
+    assertNotNull(cb.error);
+    assertEquals(Collections.singletonList("gemini-2.5-flash"), gateway.attemptedModels);
+    assertEquals(0, gateway.clearCacheCount);
+  }
+
+  @Test
+  public void autoMode_withNoSelectableModels_reportsNoSuitableModel() {
+    gateway.cachedModels = Arrays.asList("gemini-2.5-pro", "text-embedding-004");
+
+    RecordingCallback cb = execute("auto");
+
+    assertEquals(context.getString(R.string.error_no_suitable_model), cb.error);
+    assertTrue(gateway.attemptedModels.isEmpty());
+  }
+
+  @Test
+  public void explicitModel_fallsBackOnQuotaToSelectableModelsExcludingSelf() {
+    gateway.cachedModels = Arrays.asList("gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash");
+    gateway.enqueueFailure("models/gemini-2.5-flash", new RuntimeException("429 Too Many Requests"));
+    gateway.enqueueSuccess("gemini-2.0-flash", "Fallback transcript");
+
+    RecordingCallback cb = execute("models/gemini-2.5-flash");
+
+    assertNull(cb.error);
+    assertTrue(cb.result.contains("Fallback transcript"));
+    assertEquals(Arrays.asList("models/gemini-2.5-flash", "gemini-2.0-flash"), gateway.attemptedModels);
+    assertEquals(0, gateway.fetchCount);
+  }
+
+  @Test
+  public void explicitModel_fallsBackOn404_clearsCacheAndRefreshes() {
+    gateway.cachedModels = Collections.singletonList("gemini-1.5-flash");
+    gateway.fetchedModels = Arrays.asList("gemini-2.5-flash", "gemini-2.5-pro");
+    gateway.enqueueFailure("gemini-1.0-pro", new RuntimeException("{\"error\": {\"code\": 404, \"status\": \"NOT_FOUND\"}}"));
+    gateway.enqueueSuccess("gemini-2.5-flash", "Fresh fallback");
+
+    RecordingCallback cb = execute("gemini-1.0-pro");
+
+    assertNull(cb.error);
+    assertTrue(cb.result.contains("Fresh fallback"));
+    assertEquals(1, gateway.clearCacheCount);
+    assertEquals(1, gateway.fetchCount);
+    assertEquals(Arrays.asList("gemini-1.0-pro", "gemini-2.5-flash"), gateway.attemptedModels);
+  }
+
+  @Test
+  public void explicitModel_doesNotFallbackOn500() {
+    gateway.cachedModels = Arrays.asList("gemini-2.5-flash", "gemini-2.0-flash");
+    gateway.enqueueFailure("gemini-2.5-flash", new RuntimeException("{\"error\": {\"code\": 500, \"status\": \"INTERNAL\"}}"));
+
+    RecordingCallback cb = execute("gemini-2.5-flash");
+
+    assertNotNull(cb.error);
+    assertEquals(Collections.singletonList("gemini-2.5-flash"), gateway.attemptedModels);
+  }
+
+  @Test
+  public void summaryFailure_returnsTranscriptionOnlyWithoutFallback() {
+    gateway.summaryEnabled = true;
+    gateway.cachedModels = Arrays.asList("gemini-2.5-flash", "gemini-2.0-flash");
+    gateway.enqueueSuccess("gemini-2.5-flash", "Main transcript");
+    gateway.enqueueFailure("gemini-2.5-flash", new RuntimeException("429 Too Many Requests"));
+
+    RecordingCallback cb = execute("auto");
+
+    assertNull(cb.error);
+    assertTrue(cb.result.contains("Main transcript"));
+    assertFalse(cb.result.contains("Summary"));
+    assertEquals(Collections.singletonList("gemini-2.5-flash"), gateway.attemptedModels);
+  }
+
+  @Test
+  public void exhaustedFallbacks_terminatesWithoutRetryingSameModel() {
+    gateway.cachedModels = Arrays.asList("gemini-2.5-flash", "gemini-2.0-flash");
+    gateway.enqueueFailure("gemini-2.5-flash", new RuntimeException("429 Too Many Requests"));
+    gateway.enqueueFailure("gemini-2.0-flash", new RuntimeException("429 Still exhausted"));
+
+    RecordingCallback cb = execute("auto");
+
+    assertNotNull(cb.error);
+    assertTrue(cb.error.contains("429 Still exhausted"));
+    assertEquals(Arrays.asList("gemini-2.5-flash", "gemini-2.0-flash"), gateway.attemptedModels);
+  }
+
+  @Test
+  public void missingFile_reportsReadErrorWithoutCallingModel() {
+    gateway.cachedModels = Collections.singletonList("gemini-2.5-flash");
+    File missing = new File(tempFolder.getRoot(), "does_not_exist.wav");
+    RecordingCallback cb = new RecordingCallback();
+
+    useCase.execute(missing, "test-key", "auto", cb, context, "req-missing");
+
+    assertEquals(context.getString(R.string.error_failed_to_read_audio), cb.error);
+    assertTrue(gateway.attemptedModels.isEmpty());
+  }
+
+  @Test
+  public void chatSessionInitFailure_doesNotReportReadAudioError() {
+    gateway.cachedModels = Collections.singletonList("gemini-2.5-flash");
+    gateway.throwOnCreateSession = new IllegalStateException("SDK init boom");
+
+    RecordingCallback cb = execute("auto");
+
+    assertNotNull(cb.error);
+    assertNotEquals(context.getString(R.string.error_failed_to_read_audio), cb.error);
+    assertTrue(cb.error.contains("SDK init boom"));
+  }
+
+  @Test
+  public void explicitModel_on404_whenRefreshFails_fallsBackToCachedModels() {
+    gateway.cachedModels = Collections.singletonList("gemini-2.0-flash");
+    gateway.fetchError = "Network down";
+    gateway.enqueueFailure("gemini-1.0-pro", new RuntimeException("{\"error\": {\"code\": 404, \"status\": \"NOT_FOUND\"}}"));
+    gateway.enqueueSuccess("gemini-2.0-flash", "Cached fallback");
+
+    RecordingCallback cb = execute("gemini-1.0-pro");
+
+    assertNull(cb.error);
+    assertTrue(cb.result.contains("Cached fallback"));
+    assertEquals(1, gateway.clearCacheCount);
+    assertEquals(1, gateway.fetchCount);
+    assertEquals(Arrays.asList("gemini-1.0-pro", "gemini-2.0-flash"), gateway.attemptedModels);
+  }
+
+  @Test
+  public void autoMode_on404_whenRefreshFails_fallsBackToRemainingCachedModels() {
+    gateway.cachedModels = Arrays.asList("gemini-3.0-flash", "gemini-2.0-flash");
+    gateway.fetchError = "Network down";
+    gateway.enqueueFailure("gemini-3.0-flash", new RuntimeException("{\"error\": {\"code\": 404}}"));
+    gateway.enqueueSuccess("gemini-2.0-flash", "Recovered from cache");
+
+    RecordingCallback cb = execute("auto");
+
+    assertNull(cb.error);
+    assertTrue(cb.result.contains("Recovered from cache"));
+    assertEquals(1, gateway.clearCacheCount);
+    assertEquals(1, gateway.fetchCount);
+    assertEquals(Arrays.asList("gemini-3.0-flash", "gemini-2.0-flash"), gateway.attemptedModels);
+  }
+
+  @Test
+  public void autoMode_second404AfterFreshFetch_doesNotReclearCacheOrRefetch() {
+    gateway.cachedModels = Collections.singletonList("gemini-3.0-flash");
+    gateway.fetchedModels = Arrays.asList("gemini-2.5-flash", "gemini-2.0-flash");
+    gateway.enqueueFailure("gemini-3.0-flash", new RuntimeException("{\"error\": {\"code\": 404}}"));
+    gateway.enqueueFailure("gemini-2.5-flash", new RuntimeException("{\"error\": {\"code\": 404}}"));
+    gateway.enqueueSuccess("gemini-2.0-flash", "Third model succeeded");
+
+    RecordingCallback cb = execute("auto");
+
+    assertNull(cb.error);
+    assertTrue(cb.result.contains("Third model succeeded"));
+    assertEquals(1, gateway.clearCacheCount);
+    assertEquals(1, gateway.fetchCount);
+    assertEquals(Arrays.asList("gemini-3.0-flash", "gemini-2.5-flash", "gemini-2.0-flash"), gateway.attemptedModels);
+  }
+
+  @Test
+  public void autoMode_initialFetchFailureOrEmpty_reportsFetchingErrorOnMainExecutor() {
+    List<Runnable> mainTasks = new ArrayList<>();
+    TranscribeWithGeminiUseCase queuedUseCase = new TranscribeWithGeminiUseCase(
+        gateway,
+        MoreExecutors::newDirectExecutorService,
+        mainTasks::add);
+
+    gateway.fetchError = "Unauthorized";
+    RecordingCallback errCb = new RecordingCallback();
+    queuedUseCase.execute(audioFile, "test-key", "auto", errCb, context, "req-fetch-err");
+    assertNull(errCb.error);
+    mainTasks.forEach(Runnable::run);
+    assertEquals(context.getString(R.string.error_fetching_models, "Unauthorized"), errCb.error);
+
+    mainTasks.clear();
+    gateway.fetchError = null;
+    gateway.fetchedModels = Collections.emptyList();
+    RecordingCallback emptyCb = new RecordingCallback();
+    queuedUseCase.execute(audioFile, "test-key", "auto", emptyCb, context, "req-fetch-empty");
+    assertNull(emptyCb.error);
+    mainTasks.forEach(Runnable::run);
+    assertEquals(context.getString(R.string.error_fetching_models, "No models found"), emptyCb.error);
+  }
+
+  @Test
+  public void autoMode_deduplicatesCaseVariantModels() {
+    gateway.cachedModels = Arrays.asList("gemini-2.5-flash", "GEMINI-2.5-FLASH", "gemini-2.0-flash");
+    gateway.enqueueFailure("gemini-2.5-flash", new RuntimeException("429 Too Many Requests"));
+    gateway.enqueueSuccess("gemini-2.0-flash", "Done");
+
+    RecordingCallback cb = execute("auto");
+
+    assertNull(cb.error);
+    assertEquals(Arrays.asList("gemini-2.5-flash", "gemini-2.0-flash"), gateway.attemptedModels);
+  }
+
+  @Test
+  public void cancelledRequest_reportsCancellationWithoutCallingModel() {
+    gateway.cachedModels = Collections.singletonList("gemini-2.5-flash");
+    String requestId = "req-cancelled-" + System.nanoTime();
+    GeminiRequestManager.RequestHandle handle = GeminiRequestManager.INSTANCE.getOrStartRequest(requestId);
+    GeminiRequestManager.INSTANCE.addCancellationCallback(handle, () -> {});
+    GeminiRequestManager.INSTANCE.stopCurrentTranscription();
+
+    RecordingCallback cb = new RecordingCallback();
+    useCase.execute(audioFile, "test-key", "auto", cb, context, requestId);
+
+    assertEquals(context.getString(R.string.transcription_cancelled), cb.error);
+    assertTrue(gateway.attemptedModels.isEmpty());
+  }
+
+  private RecordingCallback execute(String selectedModel) {
+    RecordingCallback cb = new RecordingCallback();
+    useCase.execute(audioFile, "test-key", selectedModel, cb, context, "req-" + System.nanoTime());
+    return cb;
+  }
+
+  private static final class RecordingCallback implements TranscriptionCallback {
+    String result;
+    String error;
+
+    @Override
+    public void onSuccess(String result) {
+      this.result = result;
+    }
+
+    @Override
+    public void onError(String error) {
+      this.error = error;
+    }
+  }
+
+  private static final class FakeGateway implements TranscribeWithGeminiUseCase.GeminiGateway {
+    List<String> cachedModels = Collections.emptyList();
+    List<String> fetchedModels = Collections.emptyList();
+    String fetchError = null;
+    boolean summaryEnabled = false;
+    RuntimeException throwOnCreateSession = null;
+    int fetchCount = 0;
+    int clearCacheCount = 0;
+    final List<String> attemptedModels = new ArrayList<>();
+    private final Map<String, Queue<ListenableFuture<String>>> responses = new HashMap<>();
+
+    void enqueueSuccess(String modelId, String text) {
+      responses.computeIfAbsent(modelId, k -> new ArrayDeque<>()).add(Futures.immediateFuture(text));
+    }
+
+    void enqueueFailure(String modelId, Throwable t) {
+      responses.computeIfAbsent(modelId, k -> new ArrayDeque<>()).add(Futures.immediateFailedFuture(t));
+    }
+
+    @Override
+    public List<String> getCachedModels(String apiKey) {
+      return cachedModels;
+    }
+
+    @Override
+    public void clearModelCache(String apiKey) {
+      clearCacheCount++;
+      cachedModels = Collections.emptyList();
+    }
+
+    @Override
+    public void fetchGeminiModels(
+        String apiKey,
+        GeminiRequestManager.RequestHandle requestHandle,
+        Consumer<List<String>> onSuccess,
+        Consumer<String> onError
+    ) {
+      fetchCount++;
+      if (fetchError != null) {
+        onError.accept(fetchError);
+      } else {
+        cachedModels = fetchedModels;
+        onSuccess.accept(fetchedModels);
+      }
+    }
+
+    @Override
+    public TranscribeWithGeminiUseCase.ChatSession createChatSession(String modelId, String apiKey) {
+      attemptedModels.add(modelId);
+      if (throwOnCreateSession != null) {
+        throw throwOnCreateSession;
+      }
+      return content -> {
+        Queue<ListenableFuture<String>> queue = responses.get(modelId);
+        if (queue == null || queue.isEmpty()) {
+          return Futures.immediateFailedFuture(new AssertionError("No stubbed response for " + modelId));
+        }
+        return queue.poll();
+      };
+    }
+
+    @Override
+    public boolean isSummaryEnabled() {
+      return summaryEnabled;
+    }
+
+    @Override
+    public String getPrompt(Context context, TranscribeWithGeminiUseCase.PromptType type) {
+      return "prompt-" + type.name();
+    }
   }
 }
