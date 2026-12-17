@@ -63,6 +63,9 @@ public class SettingsManager {
     private final MutableLiveData<String> _language;
     public final LiveData<String> languageLiveData;
 
+    private final MutableLiveData<String> _uiLanguage;
+    public final LiveData<String> uiLanguageLiveData;
+
     private final MutableLiveData<Boolean> _isSortTasksNewestFirst;
     public final LiveData<Boolean> isSortTasksNewestFirstLiveData;
 
@@ -97,6 +100,9 @@ public class SettingsManager {
 
         this._language = new MutableLiveData<>(getLanguage());
         this.languageLiveData = this._language;
+
+        this._uiLanguage = new MutableLiveData<>(getUiLanguage());
+        this.uiLanguageLiveData = this._uiLanguage;
 
         this._isSortTasksNewestFirst = new MutableLiveData<>(isSortTasksNewestFirst());
         this.isSortTasksNewestFirstLiveData = this._isSortTasksNewestFirst;
@@ -281,7 +287,9 @@ public class SettingsManager {
     }
 
     public void setUiLanguage(String languageTag) {
-        AppLocaleManager.applyLocale(languageTag);
+        String normalized = AppLocaleManager.normalizeLanguageTag(languageTag);
+        AppLocaleManager.applyLocale(normalized);
+        publish(_uiLanguage, getUiLanguage());
     }
 
     public boolean isSortTasksNewestFirst() {

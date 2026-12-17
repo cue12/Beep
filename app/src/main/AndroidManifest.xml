@@ -52,7 +52,7 @@
     <!-- AppCompat App Locales Metadata Service for Pre-Android 13 Locale Storage -->
     <service
         android:name="androidx.appcompat.app.AppLocalesMetadataHolderService"
-        android:enabled="false"
+        android:enabled="true"
         android:exported="false">
       <meta-data
           android:name="autoStoreLocales"

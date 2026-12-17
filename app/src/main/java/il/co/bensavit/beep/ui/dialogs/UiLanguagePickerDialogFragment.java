@@ -48,9 +48,11 @@ public class UiLanguagePickerDialogFragment extends DialogFragment {
         return new MaterialAlertDialogBuilder(requireContext())
                 .setTitle(R.string.dialog_ui_language_title)
                 .setSingleChoiceItems(items, selectedIndex, (dialog, which) -> {
-                    if (which >= 0 && which < supportedLocales.size()) {
+                    if (isAdded() && which >= 0 && which < supportedLocales.size()) {
                         AppLocaleManager.AppLocale selectedLocale = supportedLocales.get(which);
-                        viewModel.setUiLanguage(selectedLocale.getTag());
+                        if (!selectedLocale.getTag().equalsIgnoreCase(currentTag)) {
+                            viewModel.setUiLanguage(selectedLocale.getTag());
+                        }
                     }
                     dismiss();
                 })

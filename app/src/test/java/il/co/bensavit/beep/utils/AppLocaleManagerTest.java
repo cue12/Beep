@@ -49,6 +49,19 @@ public class AppLocaleManagerTest {
     }
 
     @Test
+    public void normalizeLanguageTag_handlesLegacyIsoCodesRegionAndNull() {
+        assertEquals("he", AppLocaleManager.normalizeLanguageTag("iw"));
+        assertEquals("he-IL", AppLocaleManager.normalizeLanguageTag("iw-IL"));
+        assertEquals("he-IL", AppLocaleManager.normalizeLanguageTag("iw_IL"));
+        assertEquals("id", AppLocaleManager.normalizeLanguageTag("in"));
+        assertEquals("yi", AppLocaleManager.normalizeLanguageTag("ji"));
+        assertEquals("he", AppLocaleManager.normalizeLanguageTag("he"));
+        assertEquals("system", AppLocaleManager.normalizeLanguageTag(null));
+        assertEquals("system", AppLocaleManager.normalizeLanguageTag("system"));
+        assertEquals("es", AppLocaleManager.normalizeLanguageTag("es"));
+    }
+
+    @Test
     public void settingsManager_uiLanguage_defaultAndMutation() {
         Context context = RuntimeEnvironment.getApplication();
         SettingsManager settingsManager = new SettingsManager(context);
@@ -69,14 +82,26 @@ public class AppLocaleManagerTest {
     }
 
     @Test
+    public void settingsManager_persistsUiLanguageAndRestoresOnNewInstance() {
+        Context context = RuntimeEnvironment.getApplication();
+        SettingsManager settingsManager1 = new SettingsManager(context);
+
+        settingsManager1.setUiLanguage("he");
+        assertEquals("he", settingsManager1.getUiLanguage());
+
+        // Create new instance simulate process restart
+        SettingsManager settingsManager2 = new SettingsManager(context);
+        assertEquals("he", settingsManager2.getUiLanguage());
+    }
+
+    @Test
     public void settingsManager_readsLocaleChangedOutsideApp() {
         Context context = RuntimeEnvironment.getApplication();
         AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags("he-IL"));
 
         SettingsManager settingsManager = new SettingsManager(context);
 
-        assertEquals("he", settingsManager.getUiLanguage());
+        assertEquals("he-IL", settingsManager.getUiLanguage());
         assertEquals("he-IL", AppCompatDelegate.getApplicationLocales().get(0).toLanguageTag());
     }
 }
-

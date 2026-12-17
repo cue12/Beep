@@ -76,13 +76,18 @@ public final class AppLocaleManager {
 
     /**
      * Returns the list of UI languages supported by the application resources.
+     * Includes system default with contextual description of current system language.
      */
     @NonNull
     public static List<AppLocale> getSupportedLocales(@NonNull Context context) {
         List<AppLocale> locales = new ArrayList<>();
 
-        // Option 1: System Default
-        String systemDefaultLabel = context.getString(R.string.ui_language_system_default);
+        // Option 1: System Default with contextual language description
+        String systemDefaultBaseLabel = context.getString(R.string.ui_language_system_default);
+        String systemLanguageName = getSystemDefaultLocaleDisplayName();
+        String systemDefaultLabel = systemLanguageName != null && !systemLanguageName.isEmpty()
+                ? systemDefaultBaseLabel + " (" + systemLanguageName + ")"
+                : systemDefaultBaseLabel;
         locales.add(new AppLocale(TAG_SYSTEM_DEFAULT, systemDefaultLabel, true));
 
         // Option 2: English
@@ -104,17 +109,56 @@ public final class AppLocaleManager {
     }
 
     /**
+     * Returns the native display name of the current system default locale.
+     */
+    @Nullable
+    private static String getSystemDefaultLocaleDisplayName() {
+        try {
+            Locale systemLocale = Locale.getDefault();
+            String name = systemLocale.getDisplayLanguage(systemLocale);
+            if (name != null && !name.isEmpty()) {
+                int firstCodePoint = name.codePointAt(0);
+                return new String(Character.toChars(firstCodePoint)).toUpperCase(systemLocale) + name.substring(Character.charCount(firstCodePoint));
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    /**
      * Translates a BCP-47 language tag into its native display name (e.g. "English", "Español", "עברית").
      */
     @NonNull
     private static String getLocaleDisplayName(@NonNull String languageTag) {
-        Locale locale = Locale.forLanguageTag(languageTag);
-        String name = locale.getDisplayLanguage(locale);
-        if (!name.isEmpty()) {
-            // Capitalize first letter
-            return name.substring(0, 1).toUpperCase(locale) + name.substring(1);
-        }
+        try {
+            Locale locale = Locale.forLanguageTag(normalizeLanguageTag(languageTag));
+            String name = locale.getDisplayLanguage(locale);
+            if (name != null && !name.isEmpty()) {
+                int firstCodePoint = name.codePointAt(0);
+                return new String(Character.toChars(firstCodePoint)).toUpperCase(locale) + name.substring(Character.charCount(firstCodePoint));
+            }
+        } catch (Throwable ignored) {}
         return languageTag;
+    }
+
+    /**
+     * Normalizes language tags, mapping legacy ISO codes like "iw" to BCP-47 standard "he" while preserving sub-tags.
+     */
+    @NonNull
+    public static String normalizeLanguageTag(@Nullable String tag) {
+        if (tag == null || tag.trim().isEmpty() || TAG_SYSTEM_DEFAULT.equalsIgnoreCase(tag)) {
+            return TAG_SYSTEM_DEFAULT;
+        }
+        String normalized = tag.replace('_', '-');
+        String[] parts = normalized.split("-");
+        String lang = parts[0].toLowerCase(Locale.ROOT);
+        if ("iw".equalsIgnoreCase(lang)) {
+            parts[0] = TAG_HEBREW;
+        } else if ("in".equalsIgnoreCase(lang)) {
+            parts[0] = "id";
+        } else if ("ji".equalsIgnoreCase(lang)) {
+            parts[0] = "yi";
+        }
+        return String.join("-", parts);
     }
 
     /**
@@ -123,11 +167,12 @@ public final class AppLocaleManager {
      * @param languageTag Language tag ("system", "en", "es", "he", "de", "nl").
      */
     public static void applyLocale(@Nullable String languageTag) {
-        if (languageTag == null || TAG_SYSTEM_DEFAULT.equalsIgnoreCase(languageTag) || languageTag.trim().isEmpty()) {
+        String normalizedTag = normalizeLanguageTag(languageTag);
+        if (TAG_SYSTEM_DEFAULT.equalsIgnoreCase(normalizedTag)) {
             // Empty LocaleListCompat tells AppCompatDelegate to follow device system locale
             AppCompatDelegate.setApplicationLocales(LocaleListCompat.getEmptyLocaleList());
         } else {
-            AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags(languageTag));
+            AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags(normalizedTag));
         }
     }
 
@@ -149,10 +194,6 @@ public final class AppLocaleManager {
         if (tag.isEmpty() || "und".equalsIgnoreCase(tag)) {
             return TAG_SYSTEM_DEFAULT;
         }
-        String lang = tag.split("-")[0].toLowerCase(Locale.ROOT);
-        if (lang.isEmpty()) {
-            return TAG_SYSTEM_DEFAULT;
-        }
-        return lang;
+        return normalizeLanguageTag(tag);
     }
 }
