@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 
 import il.co.bensavit.beep.data.TaskEntry;
 import il.co.bensavit.beep.data.TaskRepository;
@@ -182,6 +183,14 @@ public class TaskExecutionCoordinator implements TaskStateListener {
         }
         notifiedCompletions.remove(taskKey);
         locallyInitiatedKeys.remove(taskKey);
+        TaskEntry entry = taskRepository.getTask(taskKey);
+        if (entry != null && entry.status == TaskStatus.RUNNING && entry.workId != null && !entry.workId.isEmpty()) {
+            try {
+                WorkManager.getInstance(appContext).cancelWorkById(UUID.fromString(entry.workId));
+            } catch (Exception ignored) {
+                // WorkManager is not initialized in unit tests or workId is invalid
+            }
+        }
         taskRepository.removeTask(taskKey);
     }
 

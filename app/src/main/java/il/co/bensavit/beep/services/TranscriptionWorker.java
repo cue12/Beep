@@ -137,6 +137,7 @@ public class TranscriptionWorker extends Worker {
 
         final String taskKey = getInputData().getString(KEY_TASK_KEY);
         final long startTime = System.currentTimeMillis();
+        final TaskRepository taskRepository = TaskRepository.getInstance(getApplicationContext());
         final AtomicReference<String> actualModelSelected = new AtomicReference<>();
         final AtomicReference<TaskOutcome> outcomeRef = new AtomicReference<>();
 
@@ -173,6 +174,12 @@ public class TranscriptionWorker extends Worker {
                 return finalizeWork(taskKey, startTime, new TaskOutcome(TaskStatus.CANCELLED, null, true), actualModelSelected.get());
             }
 
+            if (taskKey != null && taskRepository.getTask(taskKey) == null) {
+                Logger.taskW(taskKey, TAG, "Task entry no longer exists in repository. Aborting worker early.");
+                cancelActiveRequest();
+                return finalizeWork(taskKey, startTime, new TaskOutcome(TaskStatus.CANCELLED, "Task removed", true), actualModelSelected.get());
+            }
+
             App app = (App) getApplicationContext();
             SettingsManager settingsManager = app.getSettingsManager();
             final int timeoutMinutes = settingsManager.getTranscriptionTimeoutMinutes();
@@ -189,7 +196,7 @@ public class TranscriptionWorker extends Worker {
                     String selectedModel = actualModelSelected.get();
                     if (taskKey != null) {
                         try {
-                            TaskRepository.getInstance(getApplicationContext()).updateTaskProgress(taskKey, message, selectedModel);
+                            taskRepository.updateTaskProgress(taskKey, message, selectedModel);
                         } catch (Exception e) {
                             Logger.w(TAG, "Failed to update task repository progress: " + e.getMessage());
                         }

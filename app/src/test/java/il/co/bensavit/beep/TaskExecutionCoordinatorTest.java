@@ -232,6 +232,25 @@ public class TaskExecutionCoordinatorTest {
         assertEquals(originalWorkId, repository.getTask(taskKey).workId);
     }
 
+    @Test
+    public void removeTask_handlesNonExistentTaskGracefully() {
+        coordinator.removeTask("non_existent_key_123");
+        assertNull(repository.getTask("non_existent_key_123"));
+    }
+
+    @Test
+    public void removeTask_removesTaskEntryFromRepository() {
+        File file = new File("/storage/remove_test.wav");
+        String taskKey = coordinator.startTask(file, "en", false, "ggml-base.bin");
+        assertNotNull(taskKey);
+        TaskEntry entry = repository.getTask(taskKey);
+        assertNotNull(entry);
+
+        // Remove task should remove entry from repository safely
+        coordinator.removeTask(taskKey);
+        assertNull(repository.getTask(taskKey));
+    }
+
     private Context createTestContext() {
         Map<String, Object> prefsMap = new HashMap<>();
         SharedPreferences mockPrefs = new SharedPreferences() {
