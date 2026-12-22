@@ -341,15 +341,18 @@ graph TD
        * *HTML Warning Fallback:* If Google Drive returns an HTML anti-virus / size warning page, `ModelRepository` emits `onHtmlConfirmationRequired()`, pauses its execution thread using a `CountDownLatch`, and posts `driveConfirmationRequest`.
        * `MainActivity` dismisses the progress dialog and opens `DriveWebDownloadDialogFragment`. The embedded `WebView` loads the warning page. Once the user clicks confirm or the redirect URL (`confirm=`) is intercepted, `CookieManager` captures session cookies and calls `MainViewModel.onDriveUrlResolved()`.
        * `ModelRepository` receives the resolved URL/cookies, unblocks its thread latch, and enqueues the download via `DriveDownloadManagerHelper.enqueueDirectDownload()`.
-  5. **Background Progress Polling & Directory Guarantee:**
+  5. **Background Progress Polling, Comprehensive Failure Logging & Directory Guarantee:**
      * `ModelRepository.waitForDownloadManager()` polls `DownloadManager` status every 500ms on a background `ExecutorService` thread, posting 0-100% progress updates to `downloadProgress` LiveData.
      * Guarantees parent directory creation (`dstFile.getParentFile().mkdirs()`) to prevent `FileNotFoundException`.
-  6. **Stream Copy & SHA-1 Checksum Validation:**
+     * Logs explicit diagnostic error details on failure, including enqueue failures (`downloadId == -1`), `DownloadManager` failure reason codes (`COLUMN_REASON`), missing content URIs, and stream copy IOExceptions.
+  6. **Stream Copy, SHA-1 Checksum Validation & Valid File Preservation:**
      * Upon `STATUS_SUCCESSFUL`, streams content from system `DownloadManager` content URI (`content://`) into `files/models/{modelName}`.
-     * Runs full SHA-1 hash calculation (`performFullVerification()`). If SHA-1 fails, renames the destination file to `{modelName}_CORRUPTED`, removes the system download entry, and alerts the UI.
-  7. **Native Context Initialization:**
+     * Runs full SHA-1 hash calculation (`performFullVerification()`). If SHA-1 fails, logs expected vs. actual computed hashes, renames destination file to `{modelName}_CORRUPTED`, removes the system download entry, and alerts the UI.
+  7. **Native Context Initialization & UDF Failure Handling:**
      * On successful download and SHA-1 verification, `LocalWhisper.INSTANCE` sets the new model path and calls `init(application)`.
      * Frees previous C++ native heap memory, allocates new model memory, and updates the toolbar subtitle (e.g., `Model: Whisper Base`).
+     * If native initialization throws an exception (e.g., low memory/OOM), `ModelRepository` logs the exception while **preserving intact, SHA-1 verified model files on disk** (preventing deletion of valid 500MB downloads).
+     * UDF typed completion callbacks (`onComplete(boolean success)` / `Consumer<Boolean>`) notify `ModelDownloadManager` and `ModelPickerAndDownloader`. `onModelReady` is triggered **only** on explicit success; errors properly trigger `onError` and dismiss loading states.
 
 ```mermaid
 graph TD

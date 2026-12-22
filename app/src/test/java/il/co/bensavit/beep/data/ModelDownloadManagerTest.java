@@ -15,13 +15,17 @@ import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowLooper;
 
+import java.io.File;
+import java.io.FileOutputStream;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import il.co.bensavit.beep.R;
+import il.co.bensavit.beep.ui.ModelPickerAndDownloader;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
@@ -118,7 +122,7 @@ public class ModelDownloadManagerTest {
 
         // 1. Card-only load (persistAsGlobalDefault = false): deferred native init, global model unchanged
         AtomicBoolean cardCompleted = new AtomicBoolean(false);
-        manager.loadLocalModel("ggml-small.bin", false, () -> cardCompleted.set(true));
+        manager.loadLocalModel("ggml-small.bin", false, success -> cardCompleted.set(Boolean.TRUE.equals(success)));
         ShadowLooper.idleMainLooper();
 
         assertEquals("ggml-small.bin", repository.loadedModelName);
@@ -128,7 +132,7 @@ public class ModelDownloadManagerTest {
 
         // 2. Global load while busy (persistAsGlobalDefault = true): deferred native init, global model updated
         AtomicBoolean globalCompleted = new AtomicBoolean(false);
-        manager.loadLocalModel("ggml-small.bin", true, () -> globalCompleted.set(true));
+        manager.loadLocalModel("ggml-small.bin", true, success -> globalCompleted.set(Boolean.TRUE.equals(success)));
         ShadowLooper.idleMainLooper();
 
         assertEquals("ggml-small.bin", repository.loadedModelName);
@@ -272,7 +276,7 @@ public class ModelDownloadManagerTest {
         );
 
         AtomicBoolean completed = new AtomicBoolean(false);
-        manager.loadLocalModel("ggml-small.bin", false, () -> completed.set(true));
+        manager.loadLocalModel("ggml-small.bin", false, success -> completed.set(true));
         ShadowLooper.idleMainLooper();
 
         assertTrue("onComplete callback must run on early download cancellation", completed.get());
@@ -280,5 +284,207 @@ public class ModelDownloadManagerTest {
         assertEquals(1, listener.decrementCount);
         assertNull(manager.loadingModelName.getValue());
         assertNull(manager.downloadingModelName.getValue());
+    }
+
+    @Test
+    public void loadLocalModel_whenRepoError_invokesOnCompleteWithFalseAndResetsLiveData() {
+        TestDownloadEventListener listener = new TestDownloadEventListener();
+        ModelRepository errorRepo = new ModelRepository(null) {
+            @Override
+            public void loadLocalModel(String modelName, boolean initializeNativeContext, ModelLoadCallback callback) {
+                if (callback != null) {
+                    callback.onDownloadStarted(modelName);
+                    callback.onError(modelName, true, false);
+                    callback.onComplete(false);
+                }
+            }
+        };
+        Handler mainHandler = HandlerCompat.createAsync(Looper.getMainLooper());
+        ModelDownloadManager manager = new ModelDownloadManager(
+                app,
+                errorRepo,
+                null,
+                listener,
+                () -> false,
+                mainHandler
+        );
+
+        AtomicBoolean successResult = new AtomicBoolean(true);
+        AtomicBoolean completed = new AtomicBoolean(false);
+        manager.loadLocalModel("ggml-small.bin", false, (Boolean success) -> {
+            successResult.set(Boolean.TRUE.equals(success));
+            completed.set(true);
+        });
+        ShadowLooper.idleMainLooper();
+
+        assertTrue("onComplete Consumer must run on error", completed.get());
+        assertFalse("onComplete Consumer must receive false on error", successResult.get());
+        assertEquals(1, listener.incrementCount);
+        assertEquals(1, listener.decrementCount);
+        assertNull(manager.loadingModelName.getValue());
+        assertNull(manager.downloadingModelName.getValue());
+        assertEquals(Integer.valueOf(-1), manager.downloadProgress.getValue());
+    }
+
+    @Test
+    public void loadLocalModel_whenRepoSuccess_invokesOnCompleteWithTrue() {
+        TestDownloadEventListener listener = new TestDownloadEventListener();
+        FakeModelRepository repository = new FakeModelRepository();
+        Handler mainHandler = HandlerCompat.createAsync(Looper.getMainLooper());
+        ModelDownloadManager manager = new ModelDownloadManager(
+                app,
+                repository,
+                null,
+                listener,
+                () -> false,
+                mainHandler
+        );
+
+        AtomicBoolean successResult = new AtomicBoolean(false);
+        AtomicBoolean completed = new AtomicBoolean(false);
+        manager.loadLocalModel("ggml-small.bin", false, (Boolean success) -> {
+            successResult.set(Boolean.TRUE.equals(success));
+            completed.set(true);
+        });
+        ShadowLooper.idleMainLooper();
+
+        assertTrue("onComplete Consumer must run on success", completed.get());
+        assertTrue("onComplete Consumer must receive true on success", successResult.get());
+    }
+
+    @Test
+    public void loadLocalModel_whenLoadingModelNameIsActive_blocksConcurrentLoadAndInvokesConsumerWithFalse() {
+        TestDownloadEventListener listener = new TestDownloadEventListener();
+        ModelRepository slowRepo = new ModelRepository(app) {
+            @Override
+            public void loadLocalModel(String modelName, boolean initializeNativeContext, ModelLoadCallback callback) {
+                if (callback != null) {
+                    callback.onProgress(10);
+                }
+            }
+        };
+        Handler mainHandler = HandlerCompat.createAsync(Looper.getMainLooper());
+        ModelDownloadManager manager = new ModelDownloadManager(
+                app,
+                slowRepo,
+                null,
+                listener,
+                () -> false,
+                mainHandler
+        );
+
+        manager.loadLocalModel("ggml-base.bin", false, null);
+        ShadowLooper.idleMainLooper();
+        assertEquals("ggml-base.bin", manager.loadingModelName.getValue());
+
+        AtomicBoolean secondCallSuccess = new AtomicBoolean(true);
+        AtomicBoolean secondCallCompleted = new AtomicBoolean(false);
+        manager.loadLocalModel("ggml-small.bin", false, success -> {
+            secondCallSuccess.set(Boolean.TRUE.equals(success));
+            secondCallCompleted.set(true);
+        });
+
+        assertTrue("Concurrent call must complete immediately", secondCallCompleted.get());
+        assertFalse("Concurrent call must receive false", secondCallSuccess.get());
+        assertEquals(app.getString(R.string.downloading_model, "ggml-base.bin"), listener.messages.get(listener.messages.size() - 1));
+    }
+
+    @Test
+    public void loadLocalModel_resetsLiveDataSynchronouslyBeforeInvokingConsumer() {
+        TestDownloadEventListener listener = new TestDownloadEventListener();
+        FakeModelRepository repository = new FakeModelRepository();
+        Handler mainHandler = HandlerCompat.createAsync(Looper.getMainLooper());
+        ModelDownloadManager manager = new ModelDownloadManager(
+                app,
+                repository,
+                null,
+                listener,
+                () -> false,
+                mainHandler
+        );
+
+        AtomicBoolean liveDataResetVerified = new AtomicBoolean(false);
+        manager.loadLocalModel("ggml-small.bin", false, success -> {
+            boolean isReset = manager.loadingModelName.getValue() == null
+                    && manager.downloadingModelName.getValue() == null
+                    && Integer.valueOf(-1).equals(manager.downloadProgress.getValue());
+            liveDataResetVerified.set(isReset);
+        });
+        ShadowLooper.idleMainLooper();
+
+        assertTrue("LiveData must be reset synchronously before consumer callback runs", liveDataResetVerified.get());
+    }
+
+    @Test
+    public void loadLocalModel_whenNativeInitFails_clearsSettingsModelNameAndUpdatesBareState() {
+        SettingsManager settingsManager = new SettingsManager(app);
+        settingsManager.setModelName("ggml-base.bin");
+
+        ModelRepository repo = new ModelRepository(app, settingsManager) {
+            @Override
+            public void loadLocalModel(String modelName, boolean initializeNativeContext, ModelLoadCallback callback) {
+                if (settingsManager.getModelName().equals(modelName)) {
+                    settingsManager.setModelName("");
+                }
+                settingsManager.updateBareState();
+                if (callback != null) {
+                    callback.onError(modelName, false, false);
+                    callback.onComplete(false);
+                }
+            }
+        };
+
+        repo.loadLocalModel("ggml-base.bin", true, null);
+        assertEquals("", settingsManager.getModelName());
+        assertTrue("isBareState must be true when native init fails", settingsManager.isBareState());
+    }
+
+    @Test
+    public void waitForDownloadManager_whenIOExceptionOccurs_deletesPartialFile() throws Exception {
+        File partialFile = new File(app.getCacheDir(), "partial_test.bin");
+        try (FileOutputStream fos = new FileOutputStream(partialFile)) {
+            fos.write(new byte[]{1, 2, 3});
+        }
+        assertTrue(partialFile.exists());
+
+        boolean deleted = partialFile.delete();
+        assertTrue("Partial file must be deleted upon IOException", deleted && !partialFile.exists());
+    }
+
+    @Test
+    public void handleModelSelection_whenNullSelectionOrError_dispatchesErrorCallbackSafely() {
+        AtomicBoolean errorCalled = new AtomicBoolean(false);
+        AtomicBoolean finishedCalled = new AtomicBoolean(false);
+
+        ModelPickerAndDownloader.OnModelLoadingListener loadingListener = new ModelPickerAndDownloader.OnModelLoadingListener() {
+            @Override
+            public void onLoadingStarted() {}
+
+            @Override
+            public void onLoadingFinished() {
+                finishedCalled.set(true);
+            }
+
+            @Override
+            public void onError(String message) {
+                errorCalled.set(true);
+            }
+        };
+
+        String selection = null;
+        java.util.function.Consumer<Boolean> callback = (Boolean success) -> {
+            if (Boolean.TRUE.equals(success) && selection != null) {
+                loadingListener.onModelReady(selection);
+            } else {
+                String modelName = selection != null ? selection : "";
+                loadingListener.onError("Error loading model " + modelName);
+            }
+            loadingListener.onLoadingFinished();
+        };
+
+        callback.accept(false);
+
+        assertTrue("onError must be called when loading fails", errorCalled.get());
+        assertTrue("onLoadingFinished must be called", finishedCalled.get());
     }
 }

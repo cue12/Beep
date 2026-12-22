@@ -126,10 +126,13 @@ public final class ModelPickerAndDownloader {
             listener.onLoadingStarted();
         }
 
-        viewModel.loadLocalModel(selection, applyToGlobalSettings, () -> {
+        viewModel.loadLocalModel(selection, applyToGlobalSettings, (Boolean success) -> {
             if (listener != null) {
-                if (selection != null) {
+                if (Boolean.TRUE.equals(success) && selection != null) {
                     listener.onModelReady(selection);
+                } else {
+                    String modelName = selection != null ? selection : "";
+                    listener.onError(activity.getString(R.string.error_loading_model, modelName));
                 }
                 listener.onLoadingFinished();
             }

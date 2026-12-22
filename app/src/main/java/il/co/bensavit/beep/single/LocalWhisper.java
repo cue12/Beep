@@ -100,11 +100,9 @@ public class LocalWhisper {
       try {
         // Initialize WhisperContext which triggers JNI model loading
         whisperContext = WhisperContext.createContextFromFile(realModelFilePath);
-        Logger.i("LocalWhisper", "Native Whisper context successfully initialized.");
-      } catch (Exception e) {
-        Logger.e("LocalWhisper", "Failed to create Whisper context from file: " + realModelFilePath, e);
-        // If it failed to load, the file might be corrupted (e.g. HTML instead of binary)
-        // We might want to delete it, but let's be cautious for now.
+        Logger.i("LocalWhisper", "Native Whisper context successfully initialized for: " + realModelFilePath);
+      } catch (Throwable e) {
+        Logger.e("LocalWhisper", "Failed to create Whisper context from file: " + realModelFilePath + " (size: " + modelFile.length() + " bytes)", e);
         throw e;
       }
     } else {

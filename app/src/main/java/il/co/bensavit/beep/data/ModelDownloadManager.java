@@ -139,30 +139,36 @@ public class ModelDownloadManager {
         return formatArgs.length > 0 ? String.format(fallback, formatArgs) : fallback;
     }
 
-    public void loadLocalModel(@NonNull String modelName, @Nullable Runnable onComplete) {
-        loadLocalModel(modelName, true, onComplete);
+    public void loadLocalModel(@NonNull String modelName, @Nullable java.util.function.Consumer<Boolean> onCompleteConsumer) {
+        loadLocalModel(modelName, true, onCompleteConsumer);
     }
 
     public void loadLocalModel(
             @NonNull String modelName,
             boolean persistAsGlobalDefault,
-            @Nullable Runnable onComplete
+            @Nullable java.util.function.Consumer<Boolean> onCompleteConsumer
     ) {
         String activeDownload = _downloadingModelName.getValue();
-        if (activeDownload != null) {
+        String activeLoading = _loadingModelName.getValue();
+        String inProgressModel = activeDownload != null ? activeDownload : activeLoading;
+        if (inProgressModel != null) {
             eventListener.showUserMessage(getStringSafely(
                     R.string.downloading_model,
                     "Downloading model %s...",
-                    activeDownload
+                    inProgressModel
             ));
-            if (onComplete != null) {
-                onComplete.run();
+            if (onCompleteConsumer != null) {
+                onCompleteConsumer.accept(false);
             }
             return;
         }
 
         final boolean initializeNativeNow = persistAsGlobalDefault && !isTranscriptionRunningSupplier.getAsBoolean();
-        _loadingModelName.postValue(modelName);
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            _loadingModelName.setValue(modelName);
+        } else {
+            _loadingModelName.postValue(modelName);
+        }
         eventListener.incrementProgress();
         modelRepository.loadLocalModel(modelName, initializeNativeNow, new ModelRepository.ModelLoadCallback() {
             @Override
@@ -194,6 +200,8 @@ public class ModelDownloadManager {
             @Override
             public void onError(String modelName, boolean isDownloadError, boolean alreadyExists) {
                 _loadingModelName.postValue(null);
+                _downloadingModelName.postValue(null);
+                _downloadProgress.postValue(-1);
                 if (alreadyExists) {
                     Logger.e(TAG, getStringSafely(R.string.model_already_exists, "Model already exists: %s", modelName));
                 } else if (isDownloadError) {
@@ -238,12 +246,21 @@ public class ModelDownloadManager {
             }
 
             @Override
-            public void onComplete() {
-                _loadingModelName.postValue(null);
+            public void onComplete(boolean success) {
                 mainHandler.post(() -> {
+                    _loadingModelName.setValue(null);
+                    _downloadingModelName.setValue(null);
+                    _downloadProgress.setValue(-1);
                     eventListener.decrementProgress();
-                    if (onComplete != null) onComplete.run();
+                    if (onCompleteConsumer != null) {
+                        onCompleteConsumer.accept(success);
+                    }
                 });
+            }
+
+            @Override
+            public void onComplete() {
+                onComplete(true);
             }
         });
     }

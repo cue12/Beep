@@ -117,6 +117,18 @@ public class AudioRecordDialogSetupTest {
             currentModelRepository = new ModelRepository(app.app, currentSettingsManager, executor);
             currentSharedHistoryStorage = new SharedHistoryStorage(app.app, executor);
         }
+
+        public static void resetForTest(@NonNull App app) {
+            StorageUtils.ensureDirectoriesExist(app);
+            currentSettingsManager = new SettingsManager(app);
+            currentSettingsManager.setGeminiSelected(false);
+            currentSettingsManager.setGeminiApiKey("");
+            currentSettingsManager.setGeminiModelName("auto");
+            currentSettingsManager.setModelName("");
+            currentExecutorService = MoreExecutors.newDirectExecutorService();
+            currentModelRepository = new ModelRepository(app, currentSettingsManager, currentExecutorService);
+            currentSharedHistoryStorage = new SharedHistoryStorage(app, currentExecutorService);
+        }
     }
 
     private static final class ApplicationContextHolder {
@@ -147,6 +159,7 @@ public class AudioRecordDialogSetupTest {
     @Before
     public void setUp() {
         app = (TestApp) RuntimeEnvironment.getApplication();
+        TestApp.resetForTest(app);
         settingsManager = app.getSettingsManager();
         taskRepository = TaskRepository.getInstance(app);
         taskRepository.clearAllTasks();
@@ -1119,7 +1132,10 @@ public class AudioRecordDialogSetupTest {
             fragmentManager.executePendingTransactions();
             Shadows.shadowOf(Looper.getMainLooper()).idle();
         }
-        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        fragmentManager.executePendingTransactions();
+        for (int i = 0; i < 5; i++) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+        }
 
         assertEquals("Card-scoped model picker must not overwrite global default modelName", "", settingsManager.getModelName());
         assertTrue(dialog.getDialog() == null || !dialog.getDialog().isShowing());

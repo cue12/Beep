@@ -101,6 +101,14 @@ public class HistoryFilePickerTest {
         public SharedHistoryStorage getSharedHistoryStorage() {
             return currentSharedHistoryStorage;
         }
+
+        static void resetForTest(@NonNull App app) {
+            StorageUtils.ensureDirectoriesExist(app);
+            currentSettingsManager = new SettingsManager(app);
+            currentExecutorService = MoreExecutors.newDirectExecutorService();
+            currentModelRepository = new ModelRepository(app, currentSettingsManager, currentExecutorService);
+            currentSharedHistoryStorage = new SharedHistoryStorage(app, currentExecutorService);
+        }
     }
 
     public static class TestActivity extends AppCompatActivity {
@@ -121,6 +129,7 @@ public class HistoryFilePickerTest {
     @Before
     public void setUp() {
         TestApp app = (TestApp) RuntimeEnvironment.getApplication();
+        TestApp.resetForTest(app);
         taskRepository = TaskRepository.getInstance(app);
         taskRepository.clearAllTasks();
     }

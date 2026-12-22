@@ -81,7 +81,8 @@ public class ConfigurationLockUiTest {
 
     @Before
     public void setUp() {
-        App app = (App) RuntimeEnvironment.getApplication();
+        AudioRecordDialogSetupTest.TestApp app = (AudioRecordDialogSetupTest.TestApp) RuntimeEnvironment.getApplication();
+        AudioRecordDialogSetupTest.TestApp.resetForTest(app);
         settingsManager = app.getSettingsManager();
         settingsManager.setTutorialShown(true);
         settingsManager.setGeminiSelected(false);

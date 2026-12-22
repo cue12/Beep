@@ -190,6 +190,10 @@ public class ModelRepository {
 
         void onSuccess(String modelName);
 
+        default void onComplete(boolean success) {
+            onComplete();
+        }
+
         void onComplete();
     }
 
@@ -222,6 +226,7 @@ public class ModelRepository {
 
     public void loadLocalModel(String modelName, boolean initializeNativeContext, ModelLoadCallback callback) {
         executorService.execute(() -> {
+            boolean loadSuccess = false;
             String selectedModel = StorageUtils.MODELS_DIR + "/" + modelName;
             ModelInfo modelInfo = REMOTE_MODEL_IDS.get(modelName);
 
@@ -272,7 +277,7 @@ public class ModelRepository {
                                 Thread.currentThread().interrupt();
                                 if (callback != null) {
                                     callback.onDownloadFinished();
-                                    callback.onComplete();
+                                    callback.onComplete(false);
                                 }
                                 return;
                             }
@@ -287,7 +292,7 @@ public class ModelRepository {
                                     if (!downloadCancelled.get()) {
                                         callback.onError(modelName, true, false);
                                     }
-                                    callback.onComplete();
+                                    callback.onComplete(false);
                                 }
                                 return;
                             }
@@ -306,7 +311,7 @@ public class ModelRepository {
                         cancelDownload();
                         if (callback != null) {
                             callback.onDownloadFinished();
-                            callback.onComplete();
+                            callback.onComplete(false);
                         }
                         return;
                     }
@@ -317,7 +322,7 @@ public class ModelRepository {
                             if (!downloadCancelled.get()) {
                                 callback.onError(modelName, true, false);
                             }
-                            callback.onComplete();
+                            callback.onComplete(false);
                         }
                         currentDownloadId = -1;
                         return;
@@ -334,14 +339,22 @@ public class ModelRepository {
                     LocalWhisper.INSTANCE.init(application);
                     Logger.i(TAG, "Local model loaded successfully: " + modelName);
                     updateBareState();
+                    loadSuccess = true;
                     if (callback != null) callback.onSuccess(modelName);
                 } catch (Throwable e) {
-                    Logger.e(TAG, "Error loading model: " + modelName, e);
+                    Logger.e(TAG, "Error initializing native Whisper context for model: " + modelName, e);
                     File modelFile = new File(StorageUtils.getModelsDir(application), modelName);
-                    if (modelFile.exists()) {
+                    // Only delete modelFile if it fails SHA verification or is empty! Do NOT delete a valid, SHA-verified file.
+                    if (modelFile.exists() && (!performFullVerification(modelName, modelFile) || modelFile.length() == 0)) {
+                        Logger.w(TAG, "Deleting invalid/corrupted model file after init failure: " + modelFile.getAbsolutePath());
                         if (!modelFile.delete()) {
-                            Logger.w(TAG, "Failed to delete corrupted/unreadable model file: " + modelFile.getAbsolutePath());
+                            Logger.w(TAG, "Failed to delete corrupted model file: " + modelFile.getAbsolutePath());
                         }
+                    } else if (modelFile.exists()) {
+                        Logger.w(TAG, "Native initialization failed, but model file is intact and verified on disk: " + modelFile.getAbsolutePath() + " (size: " + modelFile.length() + " bytes)");
+                    }
+                    if (settingsManager != null && modelName.equals(settingsManager.getModelName())) {
+                        settingsManager.setModelName("");
                     }
                     updateBareState();
                     if (callback != null) callback.onError(modelName, false, false);
@@ -350,6 +363,7 @@ public class ModelRepository {
                 if (modelInfo == null || verifyModel(application, modelName)) {
                     Logger.i(TAG, "Verified local model on disk (deferred native JNI init): " + modelName);
                     updateBareState();
+                    loadSuccess = true;
                     if (callback != null) callback.onSuccess(modelName);
                 } else {
                     Logger.e(TAG, "Model file missing or invalid after deferred verification: " + modelName);
@@ -358,7 +372,7 @@ public class ModelRepository {
                 }
             }
 
-            if (callback != null) callback.onComplete();
+            if (callback != null) callback.onComplete(loadSuccess);
         });
     }
 
@@ -421,7 +435,15 @@ public class ModelRepository {
     }
 
     private boolean waitForDownloadManager(long downloadId, String modelName, File dstFile, ModelLoadCallback callback) {
+        if (downloadId == -1) {
+            Logger.e(TAG, "Cannot wait for download of " + modelName + ": DownloadManager enqueue failed (downloadId = -1)");
+            return false;
+        }
         DownloadManager manager = (DownloadManager) application.getSystemService(Context.DOWNLOAD_SERVICE);
+        if (manager == null) {
+            Logger.e(TAG, "Cannot wait for download of " + modelName + ": DownloadManager service is null");
+            return false;
+        }
         while (!downloadCancelled.get()) {
             DownloadManager.Query query = new DownloadManager.Query();
             query.setFilterById(downloadId);
@@ -451,28 +473,42 @@ public class ModelRepository {
                                             out.write(buf, 0, len);
                                         }
                                     } catch (IOException e) {
-                                        Logger.e(TAG, "Failed to copy downloaded file from " + uriString, e);
-                                        manager.remove(downloadId);
+                                        Logger.e(TAG, "Failed to copy downloaded file from " + uriString + " to " + dstFile.getAbsolutePath(), e);
+                                        if (dstFile.exists() && !dstFile.delete()) {
+                                            Logger.w(TAG, "Failed to delete partial downloaded model file: " + dstFile.getAbsolutePath());
+                                        }
+                                        try { manager.remove(downloadId); } catch (Throwable ignored) {}
                                         return false;
                                     }
 
-                                    Logger.i(TAG, "Successfully copied downloaded model to: " + dstFile.getAbsolutePath());
+                                    Logger.i(TAG, "Successfully copied downloaded model to: " + dstFile.getAbsolutePath() + " (size: " + dstFile.length() + " bytes)");
                                     // Verify SHA once upon downloading
-                                    if (!performFullVerification(modelName, dstFile)) {
-                                        Logger.e(TAG, "SHA verification failed for: " + modelName);
+                                    String expectedSha = getExpectedSHA(modelName);
+                                    String actualSha = ModelUtils.getFileSha1(dstFile);
+                                    if (expectedSha != null && !expectedSha.equalsIgnoreCase(actualSha)) {
+                                        Logger.e(TAG, "SHA-1 verification failed for model " + modelName + ". Expected: " + expectedSha + ", Actual: " + actualSha);
                                         File corruptedFile = new File(dstFile.getParent(), dstFile.getName() + SUFFIX_CORRUPTED);
                                         if (dstFile.renameTo(corruptedFile)) {
                                             Logger.i(TAG, "Renamed corrupted file to: " + corruptedFile.getName());
                                         }
-                                        manager.remove(downloadId);
+                                        try { manager.remove(downloadId); } catch (Throwable ignored) {}
                                         return false;
                                     }
-                                    manager.remove(downloadId);
+                                    try { manager.remove(downloadId); } catch (Throwable ignored) {}
                                     return true;
+                                } else {
+                                    Logger.e(TAG, "DownloadManager status SUCCESSFUL for " + modelName + ", but COLUMN_LOCAL_URI string was null");
                                 }
+                            } else {
+                                Logger.e(TAG, "DownloadManager status SUCCESSFUL for " + modelName + ", but COLUMN_LOCAL_URI index was -1");
                             }
+                            try { manager.remove(downloadId); } catch (Throwable ignored) {}
                             return false;
                         } else if (status == DownloadManager.STATUS_FAILED) {
+                            int reasonIdx = cursor.getColumnIndex(DownloadManager.COLUMN_REASON);
+                            int reasonCode = (reasonIdx != -1) ? cursor.getInt(reasonIdx) : -1;
+                            Logger.e(TAG, "DownloadManager failed for model " + modelName + " (downloadId: " + downloadId + ", reason code: " + reasonCode + ")");
+                            try { manager.remove(downloadId); } catch (Throwable ignored) {}
                             return false;
                         } else {
                             int downloadedIdx = cursor.getColumnIndex(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR);
@@ -488,16 +524,22 @@ public class ModelRepository {
                         }
                     }
                 } else {
+                    Logger.e(TAG, "DownloadManager query returned empty cursor for downloadId: " + downloadId);
                     return false;
                 }
+            } catch (Throwable t) {
+                Logger.e(TAG, "Error querying DownloadManager for downloadId: " + downloadId, t);
+                return false;
             }
             try {
                 Thread.sleep(500);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
+                Logger.w(TAG, "Download poll thread interrupted for model: " + modelName);
                 return false;
             }
         }
+        Logger.i(TAG, "Download wait cancelled for model: " + modelName);
         return false;
     }
 }

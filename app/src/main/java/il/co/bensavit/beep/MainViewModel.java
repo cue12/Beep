@@ -38,7 +38,6 @@ import il.co.bensavit.beep.ui.TaskUiStateCoordinator;
 import il.co.bensavit.beep.ui.UiMessageManager;
 import il.co.bensavit.beep.ui.adapter.TaskCardUiState;
 import il.co.bensavit.beep.utils.FileUtils;
-import il.co.bensavit.beep.utils.Logger;
 
 /**
  * Presentation ViewModel Facade coordinating application settings, model downloading,
@@ -456,11 +455,11 @@ public class MainViewModel extends AndroidViewModel {
     }
 
     // Model Download Delegation
-    public void loadLocalModel(String modelName, Runnable onComplete) {
+    public void loadLocalModel(String modelName, java.util.function.Consumer<Boolean> onComplete) {
         modelDownloadManager.loadLocalModel(modelName, onComplete);
     }
 
-    public void loadLocalModel(String modelName, boolean persistAsGlobalDefault, Runnable onComplete) {
+    public void loadLocalModel(String modelName, boolean persistAsGlobalDefault, java.util.function.Consumer<Boolean> onComplete) {
         modelDownloadManager.loadLocalModel(modelName, persistAsGlobalDefault, onComplete);
     }
 
