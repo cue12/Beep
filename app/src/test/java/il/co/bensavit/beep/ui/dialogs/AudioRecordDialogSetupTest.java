@@ -43,7 +43,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.AbstractExecutorService;
 import java.util.concurrent.ArrayBlockingQueue;
-import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -1116,28 +1115,13 @@ public class AudioRecordDialogSetupTest {
         }
         assertTrue("Expected ggml-base.bin in model picker", baseIndex >= 0);
 
-        CountDownLatch backgroundIdle = new CountDownLatch(1);
         modelList.performItemClick(modelList.getAdapter().getView(baseIndex, null, modelList), baseIndex, baseIndex);
-        long deadlineMs = System.currentTimeMillis() + 3000L;
-        while ((dialog.getDialog() != null && dialog.getDialog().isShowing())
-                && System.currentTimeMillis() < deadlineMs) {
-            try {
-                if (backgroundIdle.await(10L, TimeUnit.MILLISECONDS)) {
-                    break;
-                }
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                break;
-            }
-            fragmentManager.executePendingTransactions();
-            Shadows.shadowOf(Looper.getMainLooper()).idle();
-        }
         fragmentManager.executePendingTransactions();
         for (int i = 0; i < 10; i++) {
-            try { Thread.sleep(20L); } catch (InterruptedException ignored) {}
-            fragmentManager.executePendingTransactions();
             Shadows.shadowOf(Looper.getMainLooper()).idle();
+            fragmentManager.executePendingTransactions();
         }
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
 
         assertEquals("Card-scoped model picker must not overwrite global default modelName", "", settingsManager.getModelName());
         assertTrue(dialog.getDialog() == null || !dialog.getDialog().isShowing());

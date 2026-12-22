@@ -191,12 +191,14 @@ Let op: het Tiny-model heeft de laagste kwaliteit en is NIET bedoeld voor echte 
     <string name="tutorial_history_title">Geschiedenis</string>
     <string name="tutorial_history_desc">Bekijk eerdere transcripties of een voorbeeldbericht.</string>
     <string name="dialog_task_options_title">Taakopties</string>
+    <string name="option_copy_all_text">Kopieer alle tekst naar klembord</string>
     <string name="option_play_audio">Audio afspelen</string>
     <string name="option_translate">Vertalen / delen om te vertalen</string>
     <string name="option_resend_task">Taak opnieuw verzenden / herstellen</string>
     <string name="option_view_task_log">Taaklogboek bekijken</string>
     <string name="option_rename_file">Naam van audiobestand wijzigen</string>
     <string name="option_remove_task">Taak verwijderen</string>
+    <string name="no_text_to_copy">Geen tekst beschikbaar om te kopiëren</string>
     <string name="dialog_task_log_title">Taaklogboek: %1$s</string>
     <string name="no_task_logs">Er zijn nog geen logboekberichten voor deze taak.</string>
     <string name="dialog_resend_title">Transcriptietaak opnieuw verzenden</string>

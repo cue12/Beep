@@ -179,7 +179,7 @@ This document contains the standard end-to-end manual QA test scenarios for veri
 
 - [ ] **TC-CRD-02: Finished Card Long-Press Task Options**
   - **Steps:** Long-press on a task card that has reached its final state (`SUCCEEDED`, `FAILED`, `CANCELLED`).
-  - **Expected Result:** A Task Options dialog opens with options: "Translate / Share for Translation", "Resend / Recover Task", "Rename Audio File", and "Remove Task".
+  - **Expected Result:** A Task Options dialog opens with options: "Copy all text to clipboard", "Play Audio", "Translate / Share for Translation", "Resend / Recover Task", "View Task Log", "Rename Audio File", and "Remove Task".
 
 - [ ] **TC-CRD-03: Translate Option**
   - **Steps:** Select "Translate / Share for Translation" from the Task Options dialog.

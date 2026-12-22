@@ -181,12 +181,14 @@
     <string name="tutorial_history_title">History</string>
     <string name="tutorial_history_desc">View your past transcriptions or a sample message.</string>
     <string name="dialog_task_options_title">Task Options</string>
+    <string name="option_copy_all_text">Copy all text to clipboard</string>
     <string name="option_play_audio">Play Audio</string>
     <string name="option_translate">Translate / Share for Translation</string>
     <string name="option_resend_task">Resend / Recover Task</string>
     <string name="option_view_task_log">View Task Log</string>
     <string name="option_rename_file">Rename Audio File</string>
     <string name="option_remove_task">Remove Task</string>
+    <string name="no_text_to_copy">No text available to copy</string>
     <string name="dialog_task_log_title">Task Log: %1$s</string>
     <string name="no_task_logs">No log messages recorded for this task yet.</string>
     <string name="dialog_resend_title">Resend Transcription Task</string>

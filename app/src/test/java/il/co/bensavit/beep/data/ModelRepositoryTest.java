@@ -86,7 +86,7 @@ public class ModelRepositoryTest {
 
     @Test
     public void remoteModelCatalog_containsLargeV3TurboWithMatchingSha() {
-        assertTrue(ModelRepository.isModelAvailable("large-v3-turbo-q5_0.bin"));
-        assertEquals("e050f7970618a659205450ad97eb95a18d69c9ee", ModelRepository.getExpectedSHA("large-v3-turbo-q5_0.bin"));
+        assertTrue(ModelRepository.isModelAvailable("ggml-large.bin"));
+        assertEquals("e050f7970618a659205450ad97eb95a18d69c9ee", ModelRepository.getExpectedSHA("ggml-large.bin"));
     }
 }

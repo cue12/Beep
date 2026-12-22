@@ -191,12 +191,14 @@ Hinweis: Das Tiny-Modell bietet die niedrigste Qualität und sollte NICHT für e
     <string name="tutorial_history_title">Verlauf</string>
     <string name="tutorial_history_desc">Sieh dir frühere Transkriptionen oder eine Beispielnachricht an.</string>
     <string name="dialog_task_options_title">Aufgabenoptionen</string>
+    <string name="option_copy_all_text">Gesamten Text in die Zwischenablage kopieren</string>
     <string name="option_play_audio">Audio abspielen</string>
     <string name="option_translate">Übersetzen / zum Übersetzen teilen</string>
     <string name="option_resend_task">Aufgabe erneut senden / wiederherstellen</string>
     <string name="option_view_task_log">Aufgabenprotokoll anzeigen</string>
     <string name="option_rename_file">Audiodatei umbenennen</string>
     <string name="option_remove_task">Aufgabe entfernen</string>
+    <string name="no_text_to_copy">Kein Text zum Kopieren verfügbar</string>
     <string name="dialog_task_log_title">Aufgabenprotokoll: %1$s</string>
     <string name="no_task_logs">Für diese Aufgabe wurden noch keine Protokollmeldungen aufgezeichnet.</string>
     <string name="dialog_resend_title">Transkriptionsaufgabe erneut senden</string>

@@ -131,9 +131,12 @@ Responsible for handling user interactions, rendering system state, managing the
     * `GeminiConfigDialogFragment`: Gemini API key entry and model configuration interface.
     * `DownloadProgressDialogFragment`: Progress modal observing `MainViewModel.downloadProgress` (0-100%) and rendering a `LinearProgressIndicator` with download cancellation controls.
     * `DriveWebDownloadDialogFragment`: Embedded JavaScript- and cookie-enabled `WebView` modal used for resolving Google Drive anti-virus warning pages. Captures HTTP session cookies (`CookieManager`) and dispatches direct download links to `MainViewModel.onDriveUrlResolved()`.
-    * `Task Options Dialog (showTaskOptionsDialog)`: Contextual options dialog presented when long-pressing a task card in a final state (`SUCCEEDED`, `FAILED`, `CANCELLED`). Offers:
+    * **[TaskOptionsBottomSheetDialogFragment](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/ui/dialogs/TaskOptionsBottomSheetDialogFragment.java)**: Contextual bottom-sheet options dialog presented when long-pressing a task card. Uses XML layout `dialog_task_options_bottom_sheet.xml` with vector icons, destructive red action styling, and Fragment Result API event dispatching (`REQUEST_KEY = "request_key_task_options"`). Adheres to SSOT (stateless argument bundling), SRP (view-only presentation), and UDF (emits action results up to `MainActivity`). Offers:
+      * **Copy all text to clipboard**: Copies all output text (Summary, Description, and Transcription) to the system clipboard.
+      * **Play Audio**: Plays the task's source audio file.
       * **Translate / Share for Translation**: Shares transcription text with installed translation apps (Google Translate, DeepL, Microsoft Translator, etc.) or system share chooser.
       * **Resend / Recover Task**: Re-enqueues transcription for the audio file with option to switch models or retry execution.
+      * **View Task Log**: Displays execution log entries for the specific task.
       * **Rename File**: Renames the task's source audio file.
       * **Remove Task**: Removes the task entry from memory and `TaskRepository`.
   * **Visual Customizations**: Custom animated drawables (`ShimmerDrawable`, `BackdropDrawable`, `BackgroundAnimator`).

@@ -35,7 +35,7 @@ public class TaskResultParserTest {
     }
 
     @Test
-    public void parse_transcriptionAndSummaryPayload_prefersTranscriptionForPrimaryText() {
+    public void parse_transcriptionAndSummaryPayload_prefersTranscriptionForPrimaryText_andCombinesAllText() {
         String json = "{\n  \"Transcription\": \"Full audio speech content\",\n  \"Summary\": \"Short recap\"\n}";
         TaskResultParser.ParsedTaskResult result = TaskResultParser.parse(json);
 
@@ -45,6 +45,7 @@ public class TaskResultParserTest {
         assertEquals("Full audio speech content", result.transcriptionText);
         assertEquals("Short recap", result.summaryText);
         assertEquals("Full audio speech content", result.getPrimaryText());
+        assertEquals("Short recap\n\nFull audio speech content", result.getAllText());
     }
 
     @Test
@@ -57,5 +58,6 @@ public class TaskResultParserTest {
         assertFalse(result.hasSummary());
         assertFalse(result.hasTranscription());
         assertEquals(plain, result.getPrimaryText());
+        assertEquals(plain, result.getAllText());
     }
 }

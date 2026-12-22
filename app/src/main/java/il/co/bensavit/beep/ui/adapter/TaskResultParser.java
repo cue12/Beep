@@ -96,6 +96,31 @@ public final class TaskResultParser {
             return plainResultText;
         }
 
+        /**
+         * Returns all plain text contained in the result (concatenating Summary, Description, and Transcription if structured).
+         */
+        @NonNull
+        public String getAllText() {
+            if (isStructured) {
+                StringBuilder sb = new StringBuilder();
+                if (!summaryText.isEmpty()) {
+                    sb.append(summaryText);
+                }
+                if (!descriptionText.isEmpty()) {
+                    if (sb.length() > 0) sb.append("\n\n");
+                    sb.append(descriptionText);
+                }
+                if (!transcriptionText.isEmpty()) {
+                    if (sb.length() > 0) sb.append("\n\n");
+                    sb.append(transcriptionText);
+                }
+                if (sb.length() > 0) {
+                    return sb.toString();
+                }
+            }
+            return plainResultText;
+        }
+
         @Override
         public boolean equals(Object o) {
             if (this == o) return true;

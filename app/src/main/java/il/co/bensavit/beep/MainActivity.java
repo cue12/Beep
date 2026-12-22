@@ -68,6 +68,7 @@ import il.co.bensavit.beep.ui.dialogs.GeminiConfigDialogFragment;
 import il.co.bensavit.beep.ui.dialogs.LogWindowDialogFragment;
 import il.co.bensavit.beep.ui.dialogs.ModelLoadingDialogFragment;
 import il.co.bensavit.beep.ui.dialogs.PendingSharedModelTaskDialogFragment;
+import il.co.bensavit.beep.ui.dialogs.TaskOptionsBottomSheetDialogFragment;
 import il.co.bensavit.beep.ui.dialogs.TranscriptionOptionsDialogFragment;
 import il.co.bensavit.beep.utils.FileUtils;
 import il.co.bensavit.beep.utils.InAppUpdateManager;
@@ -667,6 +668,21 @@ public class MainActivity extends AppCompatActivity {
                 }
             }
         });
+        getSupportFragmentManager().setFragmentResultListener(
+                TaskOptionsBottomSheetDialogFragment.REQUEST_KEY,
+                this,
+                (requestKey, result) -> {
+                    String taskKey = result.getString(TaskOptionsBottomSheetDialogFragment.ARG_TASK_KEY);
+                    if (taskKey != null && taskAdapter != null) {
+                        for (TaskCardUiState item : taskAdapter.getCurrentList()) {
+                            if (Objects.equals(item.taskKey, taskKey)) {
+                                handleTaskOptionsResult(item, result);
+                                break;
+                            }
+                        }
+                    }
+                }
+        );
     }
 
     @Override
@@ -1055,62 +1071,83 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void showTaskOptionsDialog(@NonNull TaskCardUiState item) {
-        String[] options = new String[]{
-                getString(R.string.option_play_audio),
-                getString(R.string.option_translate),
-                getString(R.string.option_resend_task),
-                getString(R.string.option_view_task_log),
-                getString(R.string.option_rename_file),
-                getString(R.string.option_remove_task)
-        };
+        TaskOptionsBottomSheetDialogFragment.newInstance(item)
+                .show(getSupportFragmentManager(), "TaskOptionsBottomSheetDialogFragment");
+    }
 
-        new MaterialAlertDialogBuilder(this)
-                .setTitle(R.string.dialog_task_options_title)
-                .setItems(options, (dialog, which) -> {
-                    if (which == 0) {
-                        if (item.file != null) {
-                            showAudioRecordDialog(item.file);
-                        }
-                    } else if (which == 1) {
-                        shareTextForTranslation(item);
-                    } else if (which == 2) {
-                        showResendTaskDialog(item);
-                    } else if (which == 3) {
-                        showTaskLogDialog(item);
-                    } else if (which == 4) {
-                        if (item.isRunning() || (item.file != null && viewModel.isFileBeingTranscribed(item.file))) {
-                            showSnackbar(getString(R.string.cannot_change_settings_while_transcribing));
-                            return;
-                        }
-                        if (item.file != null) {
-                            FileUtils.showRenameDialog(
-                                    MainActivity.this,
-                                    item.file,
-                                    (oldFile, targetFile) -> {
-                                        if (item.isRunning() || viewModel.isFileBeingTranscribed(oldFile)) {
-                                            showSnackbar(getString(R.string.cannot_change_settings_while_transcribing));
-                                            return false;
-                                        }
-                                        return true;
-                                    },
-                                    newFile -> viewModel.updateTaskEntryFile(item.taskKey, newFile)
-                            );
-                        }
-                    } else if (which == 5) {
-                        if (item.isRunning()) {
-                            new MaterialAlertDialogBuilder(MainActivity.this)
-                                    .setTitle(R.string.dialog_cancel_and_remove_task_title)
-                                    .setMessage(getString(R.string.dialog_cancel_and_remove_task_message, item.fileName))
-                                    .setPositiveButton(R.string.remove, (d, w) -> viewModel.removeTaskEntry(item.taskKey))
-                                    .setNegativeButton(R.string.button_cancel, null)
-                                    .show();
-                        } else {
-                            viewModel.removeTaskEntry(item.taskKey);
-                        }
-                    }
-                })
-                .setNegativeButton(R.string.button_cancel, null)
-                .show();
+    private void handleTaskOptionsResult(@NonNull TaskCardUiState item, @NonNull Bundle result) {
+        String action = result.getString(TaskOptionsBottomSheetDialogFragment.RESULT_ACTION);
+        if (action == null) {
+            return;
+        }
+
+        switch (action) {
+            case TaskOptionsBottomSheetDialogFragment.ACTION_COPY_TEXT:
+                copyAllTaskTextToClipboard(item);
+                break;
+            case TaskOptionsBottomSheetDialogFragment.ACTION_PLAY_AUDIO:
+                if (item.file != null) {
+                    showAudioRecordDialog(item.file);
+                }
+                break;
+            case TaskOptionsBottomSheetDialogFragment.ACTION_TRANSLATE:
+                shareTextForTranslation(item);
+                break;
+            case TaskOptionsBottomSheetDialogFragment.ACTION_RESEND_TASK:
+                showResendTaskDialog(item);
+                break;
+            case TaskOptionsBottomSheetDialogFragment.ACTION_VIEW_LOG:
+                showTaskLogDialog(item);
+                break;
+            case TaskOptionsBottomSheetDialogFragment.ACTION_RENAME_FILE:
+                if (item.isRunning() || (item.file != null && viewModel.isFileBeingTranscribed(item.file))) {
+                    showSnackbar(getString(R.string.cannot_change_settings_while_transcribing));
+                    return;
+                }
+                if (item.file != null) {
+                    FileUtils.showRenameDialog(
+                            MainActivity.this,
+                            item.file,
+                            (oldFile, targetFile) -> {
+                                if (item.isRunning() || viewModel.isFileBeingTranscribed(oldFile)) {
+                                    showSnackbar(getString(R.string.cannot_change_settings_while_transcribing));
+                                    return false;
+                                }
+                                return true;
+                            },
+                            newFile -> viewModel.updateTaskEntryFile(item.taskKey, newFile)
+                    );
+                }
+                break;
+            case TaskOptionsBottomSheetDialogFragment.ACTION_REMOVE_TASK:
+                if (item.isRunning()) {
+                    new MaterialAlertDialogBuilder(MainActivity.this)
+                            .setTitle(R.string.dialog_cancel_and_remove_task_title)
+                            .setMessage(getString(R.string.dialog_cancel_and_remove_task_message, item.fileName))
+                            .setPositiveButton(R.string.remove, (d, w) -> viewModel.removeTaskEntry(item.taskKey))
+                            .setNegativeButton(R.string.button_cancel, null)
+                            .show();
+                } else {
+                    viewModel.removeTaskEntry(item.taskKey);
+                }
+                break;
+        }
+    }
+
+    private void copyAllTaskTextToClipboard(@NonNull TaskCardUiState item) {
+        if (!item.hasSucceededResult()) {
+            showSnackbar(getString(R.string.no_text_to_copy));
+            return;
+        }
+        String cleanText = item.parsedResult.getAllText().trim();
+        if (cleanText.isEmpty()) {
+            showSnackbar(getString(R.string.no_text_to_copy));
+            return;
+        }
+        if (cleanText.contains("<") && HTML_TAG_PATTERN.matcher(cleanText).find()) {
+            cleanText = HtmlCompat.fromHtml(cleanText, HtmlCompat.FROM_HTML_MODE_LEGACY).toString().trim();
+        }
+        copyTranscriptionToClipboard(cleanText);
     }
 
     private void showTaskLogDialog(@NonNull TaskCardUiState item) {
