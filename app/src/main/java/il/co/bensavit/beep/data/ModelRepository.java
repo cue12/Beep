@@ -10,13 +10,18 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import il.co.bensavit.beep.app.App;
@@ -119,6 +124,7 @@ public class ModelRepository {
         put("ggml-tiny.en.bin", ModelInfo.oci("ggml-tiny.en.bin", "c78c86eb1a8faa21b369bcd33207cc90d64ae9df"));
         put("ggml-base.bin", ModelInfo.oci("ggml-base.bin", "465707469ff3a37a2b9b8d8f89f2f99de7299dac"));
         put("ggml-small.bin", ModelInfo.oci("ggml-small.bin", "55356645c2b361a969dfd0ef2c5a50d530afd8d5"));
+        put("large-v3-turbo-q5_0.bin", ModelInfo.oci("large-v3-turbo-q5_0.bin", "e050f7970618a659205450ad97eb95a18d69c9ee"));
 
         // Google Drive host support is also fully available:
         // put("ggml-medium.bin", ModelInfo.drive("1ejXxgcByOOivap4v6h-O9R47mbKHvgx4", "fd9727b6e1217c2f614f9b698455c4ffd82463b4"));
@@ -453,14 +459,17 @@ public class ModelRepository {
                             if (callback != null) {
                                 callback.onHtmlConfirmationRequired(modelName, resolvedInfo.url);
                             }
-                            java.util.concurrent.CountDownLatch latch;
+                            CountDownLatch latch;
                             synchronized (pendingResolutionLock) {
                                 pendingResolvedInfo = null;
-                                latch = new java.util.concurrent.CountDownLatch(1);
+                                latch = new CountDownLatch(1);
                                 pendingLatch = latch;
                             }
+                            boolean timedOut = false;
                             try {
-                                latch.await();
+                                if (!latch.await(30, TimeUnit.SECONDS)) {
+                                    timedOut = true;
+                                }
                             } catch (InterruptedException e) {
                                 Thread.currentThread().interrupt();
                                 if (callback != null) {
@@ -474,7 +483,7 @@ public class ModelRepository {
                                 resolved = pendingResolvedInfo;
                                 pendingLatch = null;
                             }
-                            if (downloadCancelled.get() || resolved == null) {
+                            if (timedOut || downloadCancelled.get() || resolved == null) {
                                 if (callback != null) {
                                     callback.onDownloadFinished();
                                     if (!downloadCancelled.get()) {
@@ -653,11 +662,17 @@ public class ModelRepository {
                                             Logger.w(TAG, "Failed to create directory: " + parentDir.getAbsolutePath());
                                         }
                                     }
-                                    try (java.io.InputStream in = application.getContentResolver().openInputStream(uri);
-                                         java.io.OutputStream out = new java.io.FileOutputStream(dstFile)) {
+                                    try (InputStream in = application.getContentResolver().openInputStream(uri);
+                                         OutputStream out = new FileOutputStream(dstFile)) {
+                                        if (in == null) {
+                                            throw new IOException("Failed to open input stream for URI: " + uriString);
+                                        }
                                         byte[] buf = new byte[8192];
                                         int len;
                                         while ((len = in.read(buf)) > 0) {
+                                            if (downloadCancelled.get()) {
+                                                throw new IOException("Download cancelled by user");
+                                            }
                                             out.write(buf, 0, len);
                                         }
                                     } catch (IOException e) {

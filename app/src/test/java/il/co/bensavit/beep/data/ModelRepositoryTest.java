@@ -3,6 +3,10 @@ package il.co.bensavit.beep.data;
 import android.app.Application;
 import android.net.Uri;
 
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -11,6 +15,8 @@ import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 
 @RunWith(RobolectricTestRunner.class)
 @Config(application = Application.class)
@@ -41,9 +47,9 @@ public class ModelRepositoryTest {
     @Test
     public void loadLocalModel_whenDeferredInitAndFileDoesNotExist_failsVerification() throws Exception {
         ModelRepository repository = new ModelRepository(app);
-        java.util.concurrent.atomic.AtomicBoolean successResult = new java.util.concurrent.atomic.AtomicBoolean(true);
-        java.util.concurrent.atomic.AtomicBoolean errorResult = new java.util.concurrent.atomic.AtomicBoolean(false);
-        java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+        AtomicBoolean successResult = new AtomicBoolean(true);
+        AtomicBoolean errorResult = new AtomicBoolean(false);
+        CountDownLatch latch = new CountDownLatch(1);
 
         repository.loadLocalModel("non_existent_model.bin", false, new ModelRepository.ModelLoadCallback() {
             @Override
@@ -73,8 +79,14 @@ public class ModelRepositoryTest {
             public void onComplete() {}
         });
 
-        org.junit.Assert.assertTrue("Callback should complete within timeout", latch.await(5, java.util.concurrent.TimeUnit.SECONDS));
-        org.junit.Assert.assertFalse("loadLocalModel with deferred native init must fail when model file does not exist", successResult.get());
-        org.junit.Assert.assertTrue("onError must be called when model file does not exist", errorResult.get());
+        assertTrue("Callback should complete within timeout", latch.await(5, TimeUnit.SECONDS));
+        assertFalse("loadLocalModel with deferred native init must fail when model file does not exist", successResult.get());
+        assertTrue("onError must be called when model file does not exist", errorResult.get());
+    }
+
+    @Test
+    public void remoteModelCatalog_containsLargeV3TurboWithMatchingSha() {
+        assertTrue(ModelRepository.isModelAvailable("large-v3-turbo-q5_0.bin"));
+        assertEquals("e050f7970618a659205450ad97eb95a18d69c9ee", ModelRepository.getExpectedSHA("large-v3-turbo-q5_0.bin"));
     }
 }
