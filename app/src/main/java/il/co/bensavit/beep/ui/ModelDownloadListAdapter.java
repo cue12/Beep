@@ -52,7 +52,15 @@ public class ModelDownloadListAdapter extends ArrayAdapter<String> {
 
     private void updateDisplayItems() {
         displayItems.clear();
+        displayItems.add(ModelPickerAndDownloader.ACTION_IMPORT_LOCAL_MODEL);
         displayItems.addAll(localModels);
+        if (downloadedModels != null) {
+            for (String downloaded : downloadedModels) {
+                if (!displayItems.contains(downloaded) && !downloaded.endsWith(il.co.bensavit.beep.data.ModelRepository.SUFFIX_CORRUPTED)) {
+                    displayItems.add(downloaded);
+                }
+            }
+        }
     }
 
     @Override
@@ -68,8 +76,10 @@ public class ModelDownloadListAdapter extends ArrayAdapter<String> {
     @Override
     public boolean isEnabled(int position) {
         String model = getItem(position);
-        // Disable models that don't have a download ID yet
-        return il.co.bensavit.beep.data.ModelRepository.isModelAvailable(model);
+        if (ModelPickerAndDownloader.ACTION_IMPORT_LOCAL_MODEL.equals(model)) {
+            return true;
+        }
+        return il.co.bensavit.beep.data.ModelRepository.isModelAvailable(model) || (downloadedModels != null && downloadedModels.contains(model));
     }
 
     @Override
@@ -87,6 +97,18 @@ public class ModelDownloadListAdapter extends ArrayAdapter<String> {
         TextView statusTv = view.findViewById(R.id.text_model_status);
         ImageView statusIv = view.findViewById(R.id.image_model_status);
         View deleteBtn = view.findViewById(R.id.button_delete_model);
+
+        if (ModelPickerAndDownloader.ACTION_IMPORT_LOCAL_MODEL.equals(item)) {
+            nameTv.setText(R.string.action_import_local_model);
+            nameTv.setPaintFlags(nameTv.getPaintFlags() & (~Paint.STRIKE_THRU_TEXT_FLAG));
+            nameTv.setAlpha(1.0f);
+            statusTv.setText(R.string.import_local_model_subtitle);
+            statusIv.setVisibility(View.VISIBLE);
+            statusIv.setImageResource(android.R.drawable.ic_input_add);
+            statusIv.clearColorFilter();
+            deleteBtn.setVisibility(View.GONE);
+            return view;
+        }
 
         nameTv.setText(ModelUtils.formatModelDisplayName(getContext(), item));
         nameTv.setPaintFlags(nameTv.getPaintFlags() & (~Paint.STRIKE_THRU_TEXT_FLAG));

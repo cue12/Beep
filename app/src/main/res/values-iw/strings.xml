@@ -50,6 +50,8 @@
     <string name="button_close">סגור</string>
     <string name="button_cancel">ביטול</string>
     <string name="dialog_download_model_title">בחר / הורד מודל אופליין</string>
+    <string name="action_import_local_model">ייבא קובץ מקומי...</string>
+    <string name="import_local_model_subtitle">בחר קובץ מודל .bin מאחסון המכשיר</string>
     <string name="dialog_logs_title">יומני אפליקציה</string>
     <string name="history_title">היסטוריית תמלולים (%1$d)</string>
     <string name="sort_by_date">מיין לפי תאריך</string>
@@ -128,6 +130,9 @@
     <string name="model_status_online">אונליין</string>
     <string name="model_status_with_size">%1$s • %2$s</string>
     <string name="model_loaded_ready">מודל %1$s מוכן.</string>
+    <string name="importing_local_model">מייבא מודל מקומי %1$s...</string>
+    <string name="error_importing_model">שגיאה בייבוא קובץ המודל %1$s.</string>
+    <string name="model_imported_successfully">מודל %1$s יובא בהצלחה.</string>
     <string name="error_loading_model">שגיאה בטעינת המודל: %1$s</string>
     <string name="model_already_exists">המודל %1$s כבר קיים.</string>
     <string name="mode_selector_title">מצב</string>
@@ -235,5 +240,6 @@
     <string name="expand_all_tasks">הרחב הכל</string>
     <string name="minimize_other_tasks">מזער כרטיסים אחרים</string>
     <string name="cannot_delete_model_in_use">לא ניתן למחוק את המודל %1$s בזמן שהוא בשימוש במשימה פעילה או בתור.</string>
+    <string name="cannot_import_model_in_use">לא ניתן לייבא את המודל %1$s בזמן שהוא בשימוש במשימה פעילה או בתור.</string>
     <string name="model_queued_for_next_task">המודל %1$s מוכן וייטען עבור המשימה הבאה.</string>
 </resources>

@@ -54,6 +54,8 @@ BELANGRIJK: Privacy kan niet worden gegarandeerd wanneer je de onlinemodus gebru
     <string name="button_close">Sluiten</string>
     <string name="button_cancel">Annuleren</string>
     <string name="dialog_download_model_title">Offlinemodel selecteren / downloaden</string>
+    <string name="action_import_local_model">Lokaal bestand importeren...</string>
+    <string name="import_local_model_subtitle">Selecteer .bin-modelbestand uit apparaatopslag</string>
     <string name="dialog_logs_title">Applicatielogboeken</string>
     <string name="history_title">Transcriptiegeschiedenis (%1$d)</string>
     <string name="sort_by_date">Sorteren op datum</string>
@@ -134,6 +136,9 @@ BELANGRIJK: Privacy kan niet worden gegarandeerd wanneer je de onlinemodus gebru
     <string name="model_status_online">Online</string>
     <string name="model_status_with_size">%1$s • %2$s</string>
     <string name="model_loaded_ready">Model %1$s is gereed.</string>
+    <string name="importing_local_model">Lokaal model %1$s importeren...</string>
+    <string name="error_importing_model">Fout bij het importeren van modelbestand %1$s.</string>
+    <string name="model_imported_successfully">Model %1$s succesvol geïmporteerd.</string>
     <string name="error_loading_model">Model laden mislukt: %1$s</string>
     <string name="model_already_exists">Model %1$s bestaat al.</string>
     <string name="mode_selector_title">Modus</string>
@@ -256,5 +261,6 @@ Je kunt deze zelfstudie later opnieuw starten via \'Zelfstudie starten\' in het 
     <string name="expand_all_tasks">Alles uitvouwen</string>
     <string name="minimize_other_tasks">Andere kaarten minimaliseren</string>
     <string name="cannot_delete_model_in_use">Kan model %1$s niet verwijderen terwijl het wordt gebruikt door een actieve of wachtende taak.</string>
+    <string name="cannot_import_model_in_use">Kan model %1$s niet importeren terwijl het wordt gebruikt door een actieve of wachtende taak.</string>
     <string name="model_queued_for_next_task">Model %1$s is gereed en wordt geladen voor de volgende taak.</string>
 </resources>

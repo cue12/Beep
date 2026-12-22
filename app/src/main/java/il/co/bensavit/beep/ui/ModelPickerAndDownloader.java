@@ -36,6 +36,8 @@ import il.co.bensavit.beep.utils.StorageUtils;
  */
 public final class ModelPickerAndDownloader {
 
+    public static final String ACTION_IMPORT_LOCAL_MODEL = "action_import_local_model";
+
     // Remote models that can be downloaded/selected
     private static final List<String> REMOTE_MODELS = ModelRepository.getRemoteModelNames();
 
@@ -55,6 +57,8 @@ public final class ModelPickerAndDownloader {
         default void onSetupCancelled() {}
 
         default void onGeminiConfigured() {}
+
+        default void onImportLocalModelRequested() {}
     }
 
     public static void show(
@@ -109,6 +113,19 @@ public final class ModelPickerAndDownloader {
             boolean applyToGlobalSettings,
             @Nullable OnModelLoadingListener listener
     ) {
+        if (ACTION_IMPORT_LOCAL_MODEL.equals(selection)) {
+            if (activity instanceof il.co.bensavit.beep.MainActivity mainActivity) {
+                mainActivity.launchLocalModelPicker(applyToGlobalSettings, selectedModelName -> {
+                    if (listener != null) {
+                        listener.onModelReady(selectedModelName);
+                    }
+                });
+            }
+            if (listener != null) {
+                listener.onImportLocalModelRequested();
+            }
+            return;
+        }
         String currentLang = settingsViewModel.getLanguage();
         if (ModelUtils.isLanguageConflicting(activity, selection, currentLang)) {
             String modelDisplayName = ModelUtils.formatModelDisplayName(activity, selection);

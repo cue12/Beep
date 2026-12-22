@@ -463,6 +463,14 @@ public class MainViewModel extends AndroidViewModel {
         modelDownloadManager.loadLocalModel(modelName, persistAsGlobalDefault, onComplete);
     }
 
+    public void importLocalModel(android.net.Uri uri, java.util.function.Consumer<Boolean> onComplete) {
+        modelDownloadManager.importLocalModelFromUri(uri, onComplete);
+    }
+
+    public void importLocalModel(android.net.Uri uri, boolean persistAsGlobalDefault, java.util.function.Consumer<Boolean> onComplete) {
+        modelDownloadManager.importLocalModelFromUri(uri, persistAsGlobalDefault, onComplete);
+    }
+
     public void cancelDownload() {
         modelDownloadManager.cancelDownload();
     }

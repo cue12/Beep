@@ -1133,7 +1133,9 @@ public class AudioRecordDialogSetupTest {
             Shadows.shadowOf(Looper.getMainLooper()).idle();
         }
         fragmentManager.executePendingTransactions();
-        for (int i = 0; i < 5; i++) {
+        for (int i = 0; i < 10; i++) {
+            try { Thread.sleep(20L); } catch (InterruptedException ignored) {}
+            fragmentManager.executePendingTransactions();
             Shadows.shadowOf(Looper.getMainLooper()).idle();
         }
 

@@ -34,6 +34,14 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.Consumer;
+import java.util.regex.Pattern;
+
+import java.io.File;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Objects;
 import java.util.regex.Pattern;
 
 import il.co.bensavit.beep.data.AppExecutionState;
@@ -103,6 +111,31 @@ public class MainActivity extends AppCompatActivity {
                     Logger.e(TAG, "In-app update flow failed or cancelled. Result code: " + result.getResultCode());
                 }
             });
+
+    private boolean pendingImportPersistAsGlobalDefault = true;
+    @Nullable
+    private Consumer<String> pendingImportOnModelReadyCallback = null;
+
+    private final ActivityResultLauncher<String[]> localModelPickerLauncher =
+            registerForActivityResult(new ActivityResultContracts.OpenDocument(), uri -> {
+                Consumer<String> callback = pendingImportOnModelReadyCallback;
+                pendingImportOnModelReadyCallback = null;
+                if (uri != null) {
+                    viewModel.importLocalModel(uri, pendingImportPersistAsGlobalDefault, success -> {
+                        updateModelSubtitle();
+                        if (Boolean.TRUE.equals(success) && callback != null) {
+                            String fileName = ModelRepository.resolveFileNameFromUri(this, uri);
+                            callback.accept(fileName);
+                        }
+                    });
+                }
+            });
+
+    public void launchLocalModelPicker(boolean persistAsGlobalDefault, @Nullable Consumer<String> onModelReadyCallback) {
+        this.pendingImportPersistAsGlobalDefault = persistAsGlobalDefault;
+        this.pendingImportOnModelReadyCallback = onModelReadyCallback;
+        localModelPickerLauncher.launch(new String[]{"*/*"});
+    }
 
     private final BackgroundAnimator backgroundAnimator = new BackgroundAnimator();
     private ShimmerDrawable cardShimmer;

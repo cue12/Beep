@@ -298,7 +298,21 @@ graph TD
 
 ---
 
-### Scenario 4: Engine Mode Switching & Dynamic Theming Flow
+### Scenario 4: Offline Model Local File Import via Storage Access Framework (SAF)
+* **Precondition:** Application is open. User triggers model downloader dialog (`ModelPickerAndDownloader`) from the top toolbar or menu.
+* **Trigger:** User taps **"Import Local File..."** button in `ModelPickerAndDownloader`.
+* **Flow:**
+  1. `ModelPickerAndDownloader` delegates positive action to `MainActivity.launchLocalModelPicker()`.
+  2. `MainActivity` launches SAF `ActivityResultContracts.OpenDocument()` picker with `*/*` MIME filter (Scoped Storage compliant, zero runtime storage permissions).
+  3. User selects a `.bin` Whisper model file from `Downloads/`, external storage, or SD card.
+  4. `MainActivity` forwards SAF `Uri` to `MainViewModel.importLocalModel()`, delegating to `ModelDownloadManager.importLocalModelFromUri()`.
+  5. `ModelDownloadManager` updates reactive `LiveData` (`loadingModelName`, `downloadProgress`) and calls `ModelRepository.importModelFromUri()` on background `ExecutorService` thread.
+  6. `ModelRepository` resolves display filename via `ContentResolver`, sanitizes `.bin` extension, streams chunked file copy (64KB buffer) into private app storage (`StorageUtils.getModelsDir()`), and verifies SHA-1 checksum against standard catalog hashes if matching a catalog model.
+  7. Upon successful import and verification, `LocalWhisper` initializes native C++ context with the imported model, updates `SettingsManager` if selected as global default, and notifies UI via LiveData.
+
+---
+
+### Scenario 5: Engine Mode Switching & Dynamic Theming Flow
 * **Trigger:** User clicks the `MaterialButtonToggleGroup` on the top toolbar (`button_offline` vs `button_online`).
 * **Flow:**
   1. **User Interaction:** Selects either **Offline** (C++ GGML Whisper) or **Online** (Google Gemini AI Cloud).

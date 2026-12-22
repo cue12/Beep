@@ -50,6 +50,8 @@
     <string name="button_close">Cerrar</string>
     <string name="button_cancel">Cancelar</string>
     <string name="dialog_download_model_title">Seleccionar / Descargar modelo offline</string>
+    <string name="action_import_local_model">Importar archivo local...</string>
+    <string name="import_local_model_subtitle">Seleccionar archivo de modelo .bin del almacenamiento</string>
     <string name="dialog_logs_title">Registros de la aplicación</string>
     <string name="history_title">Historial de transcripciones (%1$d)</string>
     <string name="sort_by_date">Ordenar por fecha</string>
@@ -128,6 +130,9 @@
     <string name="model_status_online">En línea</string>
     <string name="model_status_with_size">%1$s • %2$s</string>
     <string name="model_loaded_ready">El modelo %1$s está listo.</string>
+    <string name="importing_local_model">Importando modelo local %1$s...</string>
+    <string name="error_importing_model">Error al importar el archivo de modelo %1$s.</string>
+    <string name="model_imported_successfully">Modelo %1$s importado con éxito.</string>
     <string name="error_loading_model">Error al cargar el modelo: %1$s</string>
     <string name="model_already_exists">El modelo %1$s ya existe.</string>
     <string name="mode_selector_title">Modo</string>
@@ -235,5 +240,6 @@
     <string name="expand_all_tasks">Expandir todo</string>
     <string name="minimize_other_tasks">Minimizar otras tarjetas</string>
     <string name="cannot_delete_model_in_use">No se puede eliminar el modelo %1$s mientras está en uso por una tarea activa o en cola.</string>
+    <string name="cannot_import_model_in_use">No se puede importar el modelo %1$s mientras está en uso por una tarea activa o en cola.</string>
     <string name="model_queued_for_next_task">El modelo %1$s está listo y se cargará para la próxima tarea.</string>
 </resources>

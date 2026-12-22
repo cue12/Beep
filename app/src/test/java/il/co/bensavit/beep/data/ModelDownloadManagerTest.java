@@ -62,6 +62,7 @@ public class ModelDownloadManagerTest {
         String deletedModelName = null;
         String loadedModelName = null;
         Boolean lastInitializeNativeContext = null;
+        String importedModelUri = null;
 
         FakeModelRepository() {
             super(null);
@@ -73,6 +74,17 @@ public class ModelDownloadManagerTest {
             this.lastInitializeNativeContext = initializeNativeContext;
             if (callback != null) {
                 callback.onSuccess(modelName);
+                callback.onComplete();
+            }
+        }
+
+        @Override
+        public void importModelFromUri(android.net.Uri uri, String customTargetFileName, boolean initializeNativeContext, ModelLoadCallback callback) {
+            this.importedModelUri = uri.toString();
+            this.loadedModelName = customTargetFileName != null ? customTargetFileName : resolveFileNameFromUri(RuntimeEnvironment.getApplication(), uri);
+            this.lastInitializeNativeContext = initializeNativeContext;
+            if (callback != null) {
+                callback.onSuccess(this.loadedModelName);
                 callback.onComplete();
             }
         }
@@ -172,6 +184,68 @@ public class ModelDownloadManagerTest {
         ShadowLooper.idleMainLooper();
         assertEquals(Boolean.TRUE, repository.lastInitializeNativeContext);
         assertEquals("ggml-small.bin", settingsManager.getModelName());
+    }
+
+    @Test
+    public void importLocalModelFromUri_importsModelAndUpdatesState() {
+        SettingsManager settingsManager = new SettingsManager(app);
+        TestDownloadEventListener listener = new TestDownloadEventListener();
+        FakeModelRepository repository = new FakeModelRepository();
+        Handler mainHandler = HandlerCompat.createAsync(Looper.getMainLooper());
+
+        ModelDownloadManager manager = new ModelDownloadManager(
+                app,
+                repository,
+                settingsManager,
+                listener,
+                () -> false,
+                model -> false,
+                mainHandler
+        );
+
+        android.net.Uri fakeUri = android.net.Uri.parse("content://media/external/downloads/100");
+        AtomicBoolean completed = new AtomicBoolean(false);
+        manager.importLocalModelFromUri(fakeUri, true, success -> completed.set(Boolean.TRUE.equals(success)));
+        ShadowLooper.idleMainLooper();
+
+        assertTrue(completed.get());
+        assertEquals("content://media/external/downloads/100", repository.importedModelUri);
+        assertEquals(1, listener.incrementCount);
+        assertEquals(1, listener.decrementCount);
+    }
+
+    @Test
+    public void importLocalModelFromUri_whenModelInUse_blocksImportAndShowsUserMessage() {
+        SettingsManager settingsManager = new SettingsManager(app);
+        TestDownloadEventListener listener = new TestDownloadEventListener();
+        FakeModelRepository repository = new FakeModelRepository();
+        Handler mainHandler = HandlerCompat.createAsync(Looper.getMainLooper());
+
+        ModelDownloadManager manager = new ModelDownloadManager(
+                app,
+                repository,
+                settingsManager,
+                listener,
+                () -> true,
+                "my_in_use_model.bin"::equals,
+                mainHandler
+        );
+
+        android.net.Uri fakeUri = android.net.Uri.parse("content://media/external/downloads/my_in_use_model.bin");
+        AtomicBoolean completed = new AtomicBoolean(false);
+        AtomicBoolean importResult = new AtomicBoolean(true);
+
+        manager.importLocalModelFromUri(fakeUri, true, success -> {
+            completed.set(true);
+            importResult.set(Boolean.TRUE.equals(success));
+        });
+        ShadowLooper.idleMainLooper();
+
+        assertTrue(completed.get());
+        assertFalse("importLocalModelFromUri must fail when model is in use", importResult.get());
+        assertNull("Repository import must not be invoked when model is in use", repository.importedModelUri);
+        assertEquals(1, listener.messages.size());
+        assertEquals(app.getString(R.string.cannot_import_model_in_use, "my_in_use_model.bin"), listener.messages.get(0));
     }
 
     @Test

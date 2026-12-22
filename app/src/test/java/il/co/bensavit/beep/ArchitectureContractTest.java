@@ -148,4 +148,11 @@ public class ArchitectureContractTest {
             );
         }
     }
+
+    @Test
+    public void testModelRepositoryExposesLocalImportContract() throws NoSuchMethodException {
+        Class<il.co.bensavit.beep.data.ModelRepository> clazz = il.co.bensavit.beep.data.ModelRepository.class;
+        assertNotNull(clazz.getMethod("importModelFromUri", android.net.Uri.class, il.co.bensavit.beep.data.ModelRepository.ModelLoadCallback.class));
+        assertNotNull(clazz.getMethod("resolveFileNameFromUri", android.content.Context.class, android.net.Uri.class));
+    }
 }

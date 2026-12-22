@@ -265,6 +265,113 @@ public class ModelDownloadManager {
         });
     }
 
+    public void importLocalModelFromUri(@NonNull android.net.Uri uri, @Nullable java.util.function.Consumer<Boolean> onCompleteConsumer) {
+        importLocalModelFromUri(uri, true, onCompleteConsumer);
+    }
+
+    public void importLocalModelFromUri(
+            @NonNull android.net.Uri uri,
+            boolean persistAsGlobalDefault,
+            @Nullable java.util.function.Consumer<Boolean> onCompleteConsumer
+    ) {
+        String activeDownload = _downloadingModelName.getValue();
+        String activeLoading = _loadingModelName.getValue();
+        String inProgressModel = activeDownload != null ? activeDownload : activeLoading;
+        if (inProgressModel != null) {
+            eventListener.showUserMessage(getStringSafely(
+                    R.string.downloading_model,
+                    "Downloading model %s...",
+                    inProgressModel
+            ));
+            if (onCompleteConsumer != null) {
+                onCompleteConsumer.accept(false);
+            }
+            return;
+        }
+
+        final String initialModelName = ModelRepository.resolveFileNameFromUri(context, uri);
+
+        if (isModelInUsePredicate.test(initialModelName)) {
+            eventListener.showUserMessage(getStringSafely(
+                    R.string.cannot_import_model_in_use,
+                    "Cannot import model %s while it is in use by an active or queued task.",
+                    initialModelName
+            ));
+            if (onCompleteConsumer != null) {
+                onCompleteConsumer.accept(false);
+            }
+            return;
+        }
+
+        final boolean initializeNativeNow = persistAsGlobalDefault && !isTranscriptionRunningSupplier.getAsBoolean();
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            _loadingModelName.setValue(initialModelName);
+        } else {
+            _loadingModelName.postValue(initialModelName);
+        }
+        eventListener.incrementProgress();
+
+        modelRepository.importModelFromUri(uri, null, initializeNativeNow, new ModelRepository.ModelLoadCallback() {
+            @Override
+            public void onProgress(int progress) {
+                _downloadProgress.postValue(progress);
+            }
+
+            @Override
+            public void onDownloadStarted(String modelName) {
+                _loadingModelName.postValue(null);
+                _downloadProgress.postValue(0);
+                _downloadingModelName.postValue(modelName);
+            }
+
+            @Override
+            public void onDownloadFinished() {
+                _loadingModelName.postValue(initialModelName);
+                _downloadingModelName.postValue(null);
+                _downloadProgress.postValue(-1);
+            }
+
+            @Override
+            public void onError(String modelName, boolean isDownloadError, boolean alreadyExists) {
+                _loadingModelName.postValue(null);
+                _downloadingModelName.postValue(null);
+                _downloadProgress.postValue(-1);
+                Logger.e(TAG, getStringSafely(R.string.error_importing_model, "Failed to import model file %s", modelName));
+                eventListener.showUserMessage(getStringSafely(R.string.error_importing_model, "Failed to import model file %s", modelName));
+            }
+
+            @Override
+            public void onSuccess(String modelName) {
+                if (persistAsGlobalDefault && settingsManager != null) {
+                    settingsManager.setModelName(modelName);
+                }
+                eventListener.showUserMessage(getStringSafely(
+                        R.string.model_imported_successfully,
+                        "Model %s imported successfully.",
+                        modelName
+                ));
+            }
+
+            @Override
+            public void onComplete(boolean success) {
+                mainHandler.post(() -> {
+                    _loadingModelName.setValue(null);
+                    _downloadingModelName.setValue(null);
+                    _downloadProgress.setValue(-1);
+                    eventListener.decrementProgress();
+                    if (onCompleteConsumer != null) {
+                        onCompleteConsumer.accept(success);
+                    }
+                });
+            }
+
+            @Override
+            public void onComplete() {
+                onComplete(true);
+            }
+        });
+    }
+
     public void cancelDownload() {
         _driveConfirmationRequest.postValue(null);
         _downloadingModelName.postValue(null);

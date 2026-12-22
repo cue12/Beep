@@ -220,6 +220,194 @@ public class ModelRepository {
         }
     }
 
+    public static String resolveFileNameFromUri(Context context, Uri uri) {
+        String fileName = null;
+        if (uri != null && "content".equals(uri.getScheme())) {
+            try (Cursor cursor = context.getContentResolver().query(uri, null, null, null, null)) {
+                if (cursor != null && cursor.moveToFirst()) {
+                    int nameIndex = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME);
+                    if (nameIndex != -1) {
+                        fileName = cursor.getString(nameIndex);
+                    }
+                }
+            } catch (Throwable t) {
+                Logger.w(TAG, "Failed to resolve display name from ContentResolver for URI: " + uri + " - " + t.getMessage());
+            }
+        }
+        if ((fileName == null || fileName.trim().isEmpty()) && uri != null) {
+            fileName = uri.getLastPathSegment();
+        }
+        if (fileName == null || fileName.trim().isEmpty()) {
+            fileName = "imported_model.bin";
+        }
+        try {
+            fileName = java.net.URLDecoder.decode(fileName, java.nio.charset.StandardCharsets.UTF_8.name());
+        } catch (Throwable ignored) {
+        }
+        if (fileName.contains("/")) {
+            fileName = fileName.substring(fileName.lastIndexOf('/') + 1);
+        }
+        if (fileName.contains("\\")) {
+            fileName = fileName.substring(fileName.lastIndexOf('\\') + 1);
+        }
+        fileName = fileName.replaceAll("[\\\\/:*?\"<>|]", "_");
+        if (!fileName.toLowerCase().endsWith(".bin")) {
+            fileName = fileName + ".bin";
+        }
+        return fileName;
+    }
+
+    public void importModelFromUri(@NonNull Uri uri, ModelLoadCallback callback) {
+        importModelFromUri(uri, null, true, callback);
+    }
+
+    public void importModelFromUri(@NonNull Uri uri, boolean initializeNativeContext, ModelLoadCallback callback) {
+        importModelFromUri(uri, null, initializeNativeContext, callback);
+    }
+
+    public void importModelFromUri(
+            @NonNull Uri uri,
+            @Nullable String customTargetFileName,
+            boolean initializeNativeContext,
+            ModelLoadCallback callback
+    ) {
+        executorService.execute(() -> {
+            boolean importSuccess = false;
+            String modelName = (customTargetFileName != null && !customTargetFileName.trim().isEmpty())
+                    ? customTargetFileName.trim()
+                    : resolveFileNameFromUri(application, uri);
+
+            if (!modelName.toLowerCase().endsWith(".bin")) {
+                modelName = modelName + ".bin";
+            }
+
+            File modelsDir = StorageUtils.getModelsDir(application);
+            if (!modelsDir.exists() && !modelsDir.mkdirs()) {
+                Logger.w(TAG, "Failed to create models directory: " + modelsDir.getAbsolutePath());
+            }
+
+            File dstFile = new File(modelsDir, modelName);
+            File corruptedFile = new File(modelsDir, modelName + SUFFIX_CORRUPTED);
+
+            if (corruptedFile.exists()) {
+                corruptedFile.delete();
+            }
+
+            downloadCancelled.set(false);
+            if (callback != null) {
+                callback.onDownloadStarted(modelName);
+                callback.onProgress(0);
+            }
+
+            long totalBytes = -1;
+            try (android.content.res.AssetFileDescriptor afd = application.getContentResolver().openAssetFileDescriptor(uri, "r")) {
+                if (afd != null) {
+                    totalBytes = afd.getLength();
+                }
+            } catch (Throwable ignored) {
+            }
+
+            try (java.io.InputStream in = application.getContentResolver().openInputStream(uri);
+                 java.io.OutputStream out = new java.io.FileOutputStream(dstFile)) {
+                if (in == null) {
+                    throw new IOException("Failed to open input stream for URI: " + uri);
+                }
+                byte[] buf = new byte[65536];
+                int len;
+                long bytesReadSoFar = 0;
+                while ((len = in.read(buf)) > 0) {
+                    if (downloadCancelled.get()) {
+                        throw new IOException("Import cancelled by user");
+                    }
+                    out.write(buf, 0, len);
+                    bytesReadSoFar += len;
+                    if (totalBytes > 0 && callback != null) {
+                        int progress = (int) (bytesReadSoFar * 100L / totalBytes);
+                        callback.onProgress(Math.min(progress, 100));
+                    }
+                }
+                out.flush();
+            } catch (Throwable t) {
+                Logger.e(TAG, "Error streaming local model file from URI: " + uri, t);
+                if (dstFile.exists()) {
+                    dstFile.delete();
+                }
+                if (callback != null) {
+                    callback.onDownloadFinished();
+                    callback.onError(modelName, true, false);
+                    callback.onComplete(false);
+                }
+                return;
+            }
+
+            if (callback != null) {
+                callback.onDownloadFinished();
+            }
+
+            if (!dstFile.exists() || dstFile.length() == 0) {
+                Logger.e(TAG, "Imported file is empty or does not exist: " + dstFile.getAbsolutePath());
+                if (dstFile.exists()) {
+                    dstFile.delete();
+                }
+                if (callback != null) {
+                    callback.onError(modelName, true, false);
+                    callback.onComplete(false);
+                }
+                return;
+            }
+
+            String expectedSha = getExpectedSHA(modelName);
+            if (expectedSha != null) {
+                String actualSha = ModelUtils.getFileSha1(dstFile);
+                if (!expectedSha.equalsIgnoreCase(actualSha)) {
+                    Logger.e(TAG, "SHA-1 verification failed for imported model " + modelName + ". Expected: " + expectedSha + ", Actual: " + actualSha);
+                    if (dstFile.renameTo(corruptedFile)) {
+                        Logger.i(TAG, "Renamed corrupted imported model to: " + corruptedFile.getName());
+                    } else {
+                        dstFile.delete();
+                    }
+                    if (callback != null) {
+                        callback.onError(modelName, true, false);
+                        callback.onComplete(false);
+                    }
+                    return;
+                }
+            }
+
+            String selectedModel = StorageUtils.MODELS_DIR + "/" + modelName;
+            if (initializeNativeContext) {
+                try {
+                    Logger.i(TAG, "Initializing native Whisper context for imported model: " + modelName);
+                    LocalWhisper.INSTANCE.setModelPath(selectedModel);
+                    LocalWhisper.INSTANCE.init(application);
+                    Logger.i(TAG, "Imported local model loaded successfully: " + modelName);
+                    updateBareState();
+                    importSuccess = true;
+                    if (callback != null) callback.onSuccess(modelName);
+                } catch (Throwable e) {
+                    Logger.e(TAG, "Error initializing native Whisper context for imported model: " + modelName, e);
+                    if (!performFullVerification(modelName, dstFile) || dstFile.length() == 0) {
+                        if (dstFile.exists()) {
+                            dstFile.delete();
+                        }
+                    }
+                    if (settingsManager != null && modelName.equals(settingsManager.getModelName())) {
+                        settingsManager.setModelName("");
+                    }
+                    updateBareState();
+                    if (callback != null) callback.onError(modelName, false, false);
+                }
+            } else {
+                Logger.i(TAG, "Verified imported local model on disk (deferred native JNI init): " + modelName);
+                updateBareState();
+                importSuccess = true;
+                if (callback != null) callback.onSuccess(modelName);
+            }
+
+            if (callback != null) callback.onComplete(importSuccess);
+        });
+    }
+
     public void loadLocalModel(String modelName, ModelLoadCallback callback) {
         loadLocalModel(modelName, true, callback);
     }
@@ -360,7 +548,7 @@ public class ModelRepository {
                     if (callback != null) callback.onError(modelName, false, false);
                 }
             } else {
-                if (modelInfo == null || verifyModel(application, modelName)) {
+                if (verifyModel(application, modelName)) {
                     Logger.i(TAG, "Verified local model on disk (deferred native JNI init): " + modelName);
                     updateBareState();
                     loadSuccess = true;
