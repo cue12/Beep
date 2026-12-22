@@ -150,7 +150,7 @@ Acts as the operational core, routing requests between offline C++ inference and
 * **[WhisperService](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/services/WhisperService.java)** (Singleton Facade & Task Routing SSOT):
   * Central engine router delegating offline native transcription and online Gemini cloud transcription to focused single-purpose components.
   * **[WavHeaderValidator](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/utils/WavHeaderValidator.java)**: Pure functional component with zero side effects for binary WAV header inspection (validates 16kHz mono 16-bit PCM format).
-  * **[TranscriptionResultFormatter](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/services/TranscriptionResultFormatter.java)**: Pure functional component with zero side effects for segment concatenation (`List<WhisperSegment> -> String`).
+  * **[TranscriptionResultFormatter](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/services/TranscriptionResultFormatter.java)**: Pure functional component with zero side effects for segment and token formatting (`List<WhisperSegment> -> String`, `List<WhisperToken> -> String`), supporting plain text (`formatSegments`) and confidence-colored HTML (`formatColoredTokens`, `formatColoredSegments` matching `whisper-cli -pc`).
   * **[AudioPreparer](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/audio/AudioPreparer.java)**: Encapsulates audio inspection, format conversion via `AudioConverter`, and temporary WAV cache file lifecycle cleanup.
   * **[TranscriptionRequestTracker](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/services/TranscriptionRequestTracker.java)**: Thread-safe manager for request ID sets, cancellation flags, active counters, and callback wrapping.
   * **[NativeWhisperExecutor](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/services/NativeWhisperExecutor.java)**: Encapsulates native JNI inference execution, thread priority configuration (`Process.setThreadPriority`), progress updates, and OOM exception handling.
@@ -179,7 +179,7 @@ Acts as the operational core, routing requests between offline C++ inference and
 Provides low-level interaction with hardware-accelerated binary libraries and the native GGML Whisper C++ engine.
 
 * **[WhisperLib](file:///D:/Android/Projects/Beep/app/src/main/java/com/whispercpp/java/whisper/WhisperLib.java)**:
-  * Java JNI library loader and native interface.
+  * Java JNI library loader and native interface. Exposes `getTextSegmentTokens(contextPtr, index)` returning structured `WhisperToken[]` arrays directly from C.
   * Executes dynamic ABI detection (`CpuInfo`, `WhisperUtils`) to load optimal prebuilt binaries:
     * `libwhisper_vfpv4.so` (ARMv7 with VFPv4 acceleration)
     * `libwhisper_v8fp16_va.so` (ARM64 with FP16 vector arithmetic)
@@ -187,7 +187,7 @@ Provides low-level interaction with hardware-accelerated binary libraries and th
 * **[WhisperContext](file:///D:/Android/Projects/Beep/app/src/main/java/com/whispercpp/java/whisper/WhisperContext.java)**:
   * Java wrapper holding a native C memory pointer (`long contextPtr`) to the C++ `whisper_context`.
 * **JNI Bridge (`app/src/main/jni/whisper/jni.c`) & `whisper-core`**:
-  * C JNI bridge handling native callbacks (`onNewSegment`, `onProgress`), raw audio buffer copies (`float[] audioData`), multi-threaded CPU matrix multiplication, and GGML tensor evaluation.
+  * C JNI bridge handling native callbacks (`onNewSegment`, `onProgress`), raw audio buffer copies (`float[] audioData`), multi-threaded CPU matrix multiplication, structured `WhisperToken` instantiation, and GGML tensor evaluation.
 
 ---
 
@@ -334,8 +334,8 @@ graph TD
 * **Trigger:** User selects "Download / Switch Model" from menu, clicks the model status subtitle, or picks a model from a card-level action.
 * **Flow:**
   1. **Deferred Native Loading & Targeted Deletion Guard:**
-     * `ModelDownloadManager.loadLocalModel(modelName, persistAsGlobalDefault, onComplete)` supports downloading and verifying `.bin` files **even while another transcription is running** (blocking only overlapping downloads).
-     * `initializeNativeNow = persistAsGlobalDefault && !isExecutionBusy()`. When `false` (mid-run or card-only selection), `ModelRepository.loadLocalModel(modelName, /* initializeNativeContext = */ false, callback)` verifies/downloads the `.bin` file on disk **without** touching or releasing the active native `WhisperContext`. `LocalWhisperEngine` cleanly swaps models between serial queue tasks.
+     * Changing or switching global offline models is strictly prohibited while an offline transaction is active (an offline transcription task is running in `TaskRepository` or native `WhisperService` is busy) or a share event is active in offline mode (`AppExecutionState` in shared URI preparation or a pending shared model task event is active in offline mode). `ModelPickerAndDownloader` and `ModelDownloadManager` block global model switching and notify the user via a Toast (`R.string.cannot_change_offline_model_while_active`).
+     * `ModelDownloadManager.loadLocalModel(modelName, persistAsGlobalDefault, onComplete)` supports downloading and verifying `.bin` files when no active offline transaction or share event is in progress.
      * Deleting a downloaded model via `ModelDownloadManager.deleteDownloadedModel(modelName)` is blocked **only** when `isOfflineModelInUse(modelName)` reports that an active/queued offline task or busy `LocalWhisper` instance is using that exact file; unused models can be deleted mid-run.
   2. **Dialog Display & Model List Adapter:**
      * `ModelPickerAndDownloader.show(..., applyToGlobalSettings, listener)` displays available models via `ModelDownloadListAdapter`.
@@ -493,6 +493,7 @@ Application execution is governed by a global Single Source of Truth (SSOT) 3-st
 * **Mutual Exclusion Principles & Guardrails:**
   * **Recording Guardrail:** Toolbar **Record Audio** and [`PcmWavRecorder`](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/audio/PcmWavRecorder.java) capture cannot be started while transcription inference or file preparation is active (`AppExecutionState.TRANSCRIBING`).
   * **Transcription Guardrail:** New shared URI preparations or transcription executions are blocked or queued while live microphone audio capture is active (`AppExecutionState.RECORDING`) in [`AudioRecordDialogFragment`](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/ui/dialogs/AudioRecordDialogFragment.java).
+  * **Offline Model Immutability Guardrail:** Changing or switching offline models is strictly prohibited while an offline transaction is active (`TaskRepository.hasRunningOfflineTask() == true` or `WhisperService.isBusy() == true`) or a share event is active in offline mode (`!settingsManager.isGeminiSelected()` with active shared URI preparation or pending shared model task). Attempting to switch offline models under these active states is blocked across [`ModelPickerAndDownloader`](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/ui/ModelPickerAndDownloader.java), [`ModelDownloadManager`](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/data/ModelDownloadManager.java), and [`SettingsViewModel`](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/SettingsViewModel.java), and a Toast notifies the user that changing offline models is not allowed.
   * **Configuration Immutability Guardrail:** Whenever `MainViewModel.isExecutionBusy` is `true` (`AppExecutionState != IDLE` or `TaskRepository.hasRunningTask() == true`), all engine and system configuration parameters in [`SettingsManager`](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/data/SettingsManager.java) (mode, offline/online model selection, Gemini API key, audio language, summary/timeout/vibration/auto-copy options, UI locale, tutorial reset) and model file mutations in [`ModelDownloadManager`](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/data/ModelDownloadManager.java) are locked at both the UI layer ([`MainActivity`](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/MainActivity.java) & configuration dialogs) and [`SettingsViewModel`](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/SettingsViewModel.java). Pure presentation controls (task sorting, card expand/collapse, read-only audio playback, and Resend with the current locked model) remain available. Because configuration cannot drift mid-batch, [`NativeWhisperExecutor`](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/services/NativeWhisperExecutor.java) executes without re-querying `SettingsManager`, [`TaskUiStateCoordinator`](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/ui/TaskUiStateCoordinator.java) observes only `TaskRepository` and sort order, and API keys remain exclusively inside `EncryptedSharedPreferences` rather than WorkManager SQLite `Data`.
 
 ---
@@ -570,7 +571,8 @@ sequenceDiagram
 | **`il.co.bensavit.beep.app.App`** | Multiple Threads | Application Singleton | Application Host & Executor Pool | Stateful | Android Application lifecycle |
 | **`il.co.bensavit.beep.audio.AudioPreparer`** | Background Thread | Not a Singleton (Helper) | Audio Converter & Cache Helper | Stateless | Background Executor |
 | **`il.co.bensavit.beep.audio.PcmWavRecorder`** | Main + Capture Thread | Not a Singleton (Recorder) | Direct 16kHz PCM WAV Recorder | Stateful | Synchronized lifecycle lock & atomics |
-| **`il.co.bensavit.beep.bean.WhisperSegment`** | Thread-Safe / Data | Not a Singleton (Data Model) | Audio Segment Data Model | Immutable | Read-only value object |
+| **`il.co.bensavit.beep.bean.WhisperSegment`** | Thread-Safe / Data | Not a Singleton (Data Model) | Audio Segment Data Model with Confidence Colors | Immutable | Read-only value object |
+| **`il.co.bensavit.beep.bean.WhisperToken`** | Thread-Safe / Data | Not a Singleton (Data Model) | Audio Token Data Model with Confidence Color Hex | Immutable | Read-only value object |
 | **`il.co.bensavit.beep.data.TaskExecutionConfig`** | Thread-Safe / Immutable | Not a Singleton (Per-Task Snapshot) | Self-Contained Task Execution & Completion Config | Immutable | Final fields, JSON serialization & log redaction |
 | **`il.co.bensavit.beep.data.TaskEntry`** | Main Thread / Guarded by Repository | Not a Singleton (Data Model) | Encrypted Task Data Entity | Stateful | Guarded by TaskRepository synchronized access |
 | **`il.co.bensavit.beep.data.HistoryItem`** | Thread-Safe / Data | Not a Singleton (Data Model) | Audio File History Item | Immutable | Read-only value object |

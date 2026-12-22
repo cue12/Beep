@@ -3,6 +3,8 @@ package com.whispercpp.java.whisper;
 import android.os.Build;
 import android.util.Log;
 
+import il.co.bensavit.beep.bean.WhisperToken;
+
 /**
  * Static JNI library loader and native interface wrapper for prebuilt binary libraries (`libwhisper.so`, `libwhisper_vfpv4.so`, `libwhisper_v8fp16_va.so`).
  *
@@ -127,6 +129,14 @@ public class WhisperLib {
    * @return The text of the segment.
    */
   public static native String getTextSegment(long contextPtr, int index);
+
+  /**
+   * JNI call to get structured token data for a specific segment.
+   * @param contextPtr The pointer to the native whisper_context.
+   * @param index The index of the segment.
+   * @return Array of WhisperToken objects for the segment.
+   */
+  public static native WhisperToken[] getTextSegmentTokens(long contextPtr, int index);
 
   /**
    * JNI call to get the start time of a specific segment.

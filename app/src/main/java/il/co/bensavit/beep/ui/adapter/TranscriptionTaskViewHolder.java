@@ -197,6 +197,7 @@ public class TranscriptionTaskViewHolder extends RecyclerView.ViewHolder {
                     copyText = text.toString();
                 }
             }
+            copyText = TaskResultParser.stripHtml(copyText);
             if (!copyText.isEmpty()) {
                 actionListener.onCopyTextRequested(copyText);
             }

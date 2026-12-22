@@ -16,10 +16,27 @@
 #define LOGW(...) __android_log_print(ANDROID_LOG_WARN,     TAG, __VA_ARGS__)
 
 JavaVM * g_vm = NULL;
+jclass g_token_class = NULL;
 
 JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM * vm, void * reserved) {
+    UNUSED(reserved);
     LOGI("JNI_OnLoad called");
     g_vm = vm;
+
+    JNIEnv *env = NULL;
+    if ((*vm)->GetEnv(vm, (void **)&env, JNI_VERSION_1_6) == JNI_OK) {
+        jclass local_cls = (*env)->FindClass(env, "il/co/bensavit/beep/bean/WhisperToken");
+        if (local_cls) {
+            g_token_class = (jclass) (*env)->NewGlobalRef(env, local_cls);
+            (*env)->DeleteLocalRef(env, local_cls);
+        } else {
+            if ((*env)->ExceptionCheck(env)) {
+                (*env)->ExceptionClear(env);
+            }
+            LOGW("Failed to find WhisperToken class in JNI_OnLoad");
+        }
+    }
+
     return JNI_VERSION_1_6;
 }
 
@@ -31,10 +48,99 @@ static inline int max(int a, int b) {
     return (a > b) ? a : b;
 }
 
+/**
+ * Safely converts a standard UTF-8 C-string to a Java jstring using UTF-16 code units (NewString).
+ * Handles 4-byte UTF-8 sequences (emojis, non-BMP characters) by converting them into UTF-16 surrogate pairs,
+ * and replaces malformed/invalid UTF-8 byte sequences with U+FFFD (the Unicode replacement character)
+ * without triggering JNI Modified UTF-8 CheckJNI aborts or crashes.
+ */
+static jstring to_jstring_utf8(JNIEnv *env, const char *utf8) {
+    if (!utf8) {
+        return (*env)->NewStringUTF(env, "");
+    }
+
+    size_t len = strlen(utf8);
+    if (len == 0) {
+        return (*env)->NewStringUTF(env, "");
+    }
+
+    // Maximum UTF-16 length is 2 * len (for 4-byte sequences creating 2 jchars)
+    jchar *u16_buf = (jchar *) malloc(len * sizeof(jchar) * 2);
+    if (!u16_buf) {
+        jstring str = (*env)->NewStringUTF(env, utf8);
+        if ((*env)->ExceptionCheck(env)) {
+            (*env)->ExceptionClear(env);
+            return (*env)->NewStringUTF(env, "");
+        }
+        return str;
+    }
+
+    size_t u16_len = 0;
+    size_t i = 0;
+    while (i < len) {
+        unsigned char c = (unsigned char) utf8[i];
+        if (c < 0x80) { // ASCII
+            u16_buf[u16_len++] = (jchar) c;
+            i++;
+        } else if ((c & 0xE0) == 0xC0) { // 2-byte sequence (U+0080..U+07FF)
+            if (i + 1 < len && (utf8[i+1] & 0xC0) == 0x80) {
+                uint32_t cp = ((c & 0x1F) << 6) | (utf8[i+1] & 0x3F);
+                if (cp >= 0x80) {
+                    u16_buf[u16_len++] = (jchar) cp;
+                } else {
+                    u16_buf[u16_len++] = 0xFFFD; // Overlong 2-byte sequence is invalid in UTF-8
+                }
+                i += 2;
+            } else {
+                u16_buf[u16_len++] = 0xFFFD; // Invalid continuation byte
+                i++;
+            }
+        } else if ((c & 0xF0) == 0xE0) { // 3-byte sequence (U+0800..U+FFFF)
+            if (i + 2 < len && (utf8[i+1] & 0xC0) == 0x80 && (utf8[i+2] & 0xC0) == 0x80) {
+                uint32_t cp = ((c & 0x0F) << 12) | ((utf8[i+1] & 0x3F) << 6) | (utf8[i+2] & 0x3F);
+                if (cp < 0x800 || (cp >= 0xD800 && cp <= 0xDFFF)) {
+                    u16_buf[u16_len++] = 0xFFFD; // Overlong sequence or surrogate range is invalid in UTF-8
+                } else {
+                    u16_buf[u16_len++] = (jchar) cp;
+                }
+                i += 3;
+            } else {
+                u16_buf[u16_len++] = 0xFFFD;
+                i++;
+            }
+        } else if ((c & 0xF8) == 0xF0) { // 4-byte sequence (U+10000..U+10FFFF, e.g. Emojis)
+            if (i + 3 < len && (utf8[i+1] & 0xC0) == 0x80 && (utf8[i+2] & 0xC0) == 0x80 && (utf8[i+3] & 0xC0) == 0x80) {
+                uint32_t cp = ((c & 0x07) << 18) | ((utf8[i+1] & 0x3F) << 12) | ((utf8[i+2] & 0x3F) << 6) | (utf8[i+3] & 0x3F);
+                if (cp >= 0x10000 && cp <= 0x10FFFF) {
+                    cp -= 0x10000;
+                    u16_buf[u16_len++] = (jchar) (0xD800 + (cp >> 10));
+                    u16_buf[u16_len++] = (jchar) (0xDC00 + (cp & 0x3FF));
+                } else {
+                    u16_buf[u16_len++] = 0xFFFD;
+                }
+                i += 4;
+            } else {
+                u16_buf[u16_len++] = 0xFFFD;
+                i++;
+            }
+        } else {
+            u16_buf[u16_len++] = 0xFFFD;
+            i++;
+        }
+    }
+
+    jstring res = (*env)->NewString(env, u16_buf, (jsize) u16_len);
+    free(u16_buf);
+    if (!res && (*env)->ExceptionCheck(env)) {
+        (*env)->ExceptionClear(env);
+        return (*env)->NewStringUTF(env, "");
+    }
+    return res;
+}
+
 struct input_stream_context {
     size_t offset;
     JNIEnv * env;
-    jobject thiz;
     jobject input_stream;
 
     jmethodID mid_available;
@@ -43,42 +149,51 @@ struct input_stream_context {
 
 size_t inputStreamRead(void * ctx, void * output, size_t read_size) {
     struct input_stream_context* is = (struct input_stream_context*)ctx;
+    if (!is || !is->input_stream || read_size == 0) {
+        return 0;
+    }
 
-    jint avail_size = (*is->env)->CallIntMethod(is->env, is->input_stream, is->mid_available);
-    jint size_to_copy = read_size < avail_size ? (jint)read_size : avail_size;
+    jbyteArray byte_array = (*is->env)->NewByteArray(is->env, (jsize) read_size);
+    if (!byte_array) {
+        return 0;
+    }
 
-    jbyteArray byte_array = (*is->env)->NewByteArray(is->env, size_to_copy);
-
-    jint n_read = (*is->env)->CallIntMethod(is->env, is->input_stream, is->mid_read, byte_array, 0, size_to_copy);
-
-    if (size_to_copy != read_size || size_to_copy != n_read) {
-        LOGI("Insufficient Read: Req=%zu, ToCopy=%d, Available=%d", read_size, size_to_copy, n_read);
+    jint n_read = (*is->env)->CallIntMethod(is->env, is->input_stream, is->mid_read, byte_array, 0, (jsize) read_size);
+    if (n_read <= 0) {
+        (*is->env)->DeleteLocalRef(is->env, byte_array);
+        return 0;
     }
 
     jbyte* byte_array_elements = (*is->env)->GetByteArrayElements(is->env, byte_array, NULL);
-    memcpy(output, byte_array_elements, size_to_copy);
+    memcpy(output, byte_array_elements, n_read);
     (*is->env)->ReleaseByteArrayElements(is->env, byte_array, byte_array_elements, JNI_ABORT);
 
     (*is->env)->DeleteLocalRef(is->env, byte_array);
 
-    is->offset += size_to_copy;
+    is->offset += n_read;
 
-    return size_to_copy;
+    return (size_t) n_read;
 }
+
 bool inputStreamEof(void * ctx) {
     struct input_stream_context* is = (struct input_stream_context*)ctx;
 
     jint result = (*is->env)->CallIntMethod(is->env, is->input_stream, is->mid_available);
     return result <= 0;
 }
-void inputStreamClose(void * ctx) {
 
+void inputStreamClose(void * ctx) {
+    UNUSED(ctx);
 }
 
 JNIEXPORT jlong JNICALL
 Java_com_whispercpp_java_whisper_WhisperLib_initContextFromInputStream(
         JNIEnv *env, jobject thiz, jobject input_stream) {
     UNUSED(thiz);
+    if (!input_stream) {
+        LOGW("input_stream is NULL in initContextFromInputStream");
+        return 0;
+    }
 
     struct whisper_context *context = NULL;
     struct whisper_model_loader loader = {};
@@ -86,7 +201,6 @@ Java_com_whispercpp_java_whisper_WhisperLib_initContextFromInputStream(
 
     inp_ctx.offset = 0;
     inp_ctx.env = env;
-    inp_ctx.thiz = thiz;
     inp_ctx.input_stream = input_stream;
 
     jclass cls = (*env)->GetObjectClass(env, input_stream);
@@ -101,6 +215,7 @@ Java_com_whispercpp_java_whisper_WhisperLib_initContextFromInputStream(
     loader.eof(loader.context);
 
     context = whisper_init(&loader);
+    (*env)->DeleteLocalRef(env, cls);
     return (jlong) context;
 }
 
@@ -143,8 +258,18 @@ JNIEXPORT jlong JNICALL
 Java_com_whispercpp_java_whisper_WhisperLib_initContextFromAsset(
         JNIEnv *env, jobject thiz, jobject assetManager, jstring asset_path_str) {
     UNUSED(thiz);
+    if (!assetManager || !asset_path_str) {
+        LOGW("assetManager or asset_path_str is NULL in initContextFromAsset");
+        return 0;
+    }
     struct whisper_context *context = NULL;
     const char *asset_path_chars = (*env)->GetStringUTFChars(env, asset_path_str, NULL);
+    if (!asset_path_chars) {
+        if ((*env)->ExceptionCheck(env)) {
+            (*env)->ExceptionClear(env);
+        }
+        return 0;
+    }
     context = whisper_init_from_asset(env, assetManager, asset_path_chars);
     (*env)->ReleaseStringUTFChars(env, asset_path_str, asset_path_chars);
     return (jlong) context;
@@ -154,8 +279,18 @@ JNIEXPORT jlong JNICALL
 Java_com_whispercpp_java_whisper_WhisperLib_initContext(
         JNIEnv *env, jobject thiz, jstring model_path_str) {
     UNUSED(thiz);
+    if (!model_path_str) {
+        LOGW("model_path_str is NULL in initContext");
+        return 0;
+    }
     struct whisper_context *context = NULL;
     const char *model_path_chars = (*env)->GetStringUTFChars(env, model_path_str, NULL);
+    if (!model_path_chars) {
+        if ((*env)->ExceptionCheck(env)) {
+            (*env)->ExceptionClear(env);
+        }
+        return 0;
+    }
     context = whisper_init_from_file(model_path_chars);
     (*env)->ReleaseStringUTFChars(env, model_path_str, model_path_chars);
     return (jlong) context;
@@ -167,7 +302,9 @@ Java_com_whispercpp_java_whisper_WhisperLib_freeContext(
     UNUSED(env);
     UNUSED(thiz);
     struct whisper_context *context = (struct whisper_context *) context_ptr;
-    whisper_free(context);
+    if (context) {
+        whisper_free(context);
+    }
 }
 
 struct whisper_callback_data {
@@ -177,6 +314,7 @@ struct whisper_callback_data {
 };
 
 void cb_new_segment(struct whisper_context * ctx, struct whisper_state * state, int n_new, void * user_data) {
+    UNUSED(state);
     struct whisper_callback_data * data = (struct whisper_callback_data *) user_data;
     if (!data || !data->callback || !data->mid_new_segment) {
         return;
@@ -201,7 +339,7 @@ void cb_new_segment(struct whisper_context * ctx, struct whisper_state * state, 
     for (int i = start_i; i < n_segments; i++) {
         const char * text = whisper_full_get_segment_text(ctx, i);
         LOGI("cb_new_segment: segment %d: %s", i, text ? text : "(null)");
-        jstring jtext = (*env)->NewStringUTF(env, text ? text : "");
+        jstring jtext = to_jstring_utf8(env, text);
         if (jtext != NULL) {
             (*env)->CallVoidMethod(env, data->callback, data->mid_new_segment, jtext);
             (*env)->DeleteLocalRef(env, jtext);
@@ -223,6 +361,8 @@ void cb_new_segment(struct whisper_context * ctx, struct whisper_state * state, 
 }
 
 void cb_progress(struct whisper_context * ctx, struct whisper_state * state, int progress, void * user_data) {
+    UNUSED(ctx);
+    UNUSED(state);
     struct whisper_callback_data * data = (struct whisper_callback_data *) user_data;
     if (!data || !data->callback || !data->mid_progress) {
         return;
@@ -270,6 +410,9 @@ Java_com_whispercpp_java_whisper_WhisperLib_fullTranscribe(
     jfloat *audio_data_arr = (*env)->GetFloatArrayElements(env, audio_data, NULL);
     if (!audio_data_arr) {
         LOGW("Failed to get float array elements in fullTranscribe");
+        if ((*env)->ExceptionCheck(env)) {
+            (*env)->ExceptionClear(env);
+        }
         return;
     }
     const jsize audio_data_length = (*env)->GetArrayLength(env, audio_data);
@@ -277,6 +420,9 @@ Java_com_whispercpp_java_whisper_WhisperLib_fullTranscribe(
     const char *language_chars = (*env)->GetStringUTFChars(env, language_str, NULL);
     if (!language_chars) {
         LOGW("Failed to get language string chars in fullTranscribe");
+        if ((*env)->ExceptionCheck(env)) {
+            (*env)->ExceptionClear(env);
+        }
         (*env)->ReleaseFloatArrayElements(env, audio_data, audio_data_arr, JNI_ABORT);
         return;
     }
@@ -314,7 +460,6 @@ Java_com_whispercpp_java_whisper_WhisperLib_fullTranscribe(
         LOGI("Callback object is NULL");
     }
 
-    // The below adapted from the Objective-C iOS sample
     struct whisper_full_params params = whisper_full_default_params(WHISPER_SAMPLING_GREEDY);
     params.print_realtime = true;
     params.print_progress = false;
@@ -377,6 +522,9 @@ Java_com_whispercpp_java_whisper_WhisperLib_fullTranscribeFile(
 
     if (!file_path_chars || !language_chars) {
         LOGW("Failed to get UTF string chars from JNI");
+        if ((*env)->ExceptionCheck(env)) {
+            (*env)->ExceptionClear(env);
+        }
         if (file_path_chars) (*env)->ReleaseStringUTFChars(env, file_path_str, file_path_chars);
         if (language_chars) (*env)->ReleaseStringUTFChars(env, language_str, language_chars);
         return -1;
@@ -480,8 +628,6 @@ Java_com_whispercpp_java_whisper_WhisperLib_fullTranscribeFile(
         return -1;
     }
 
-    // Limit maximum total sample count to prevent native OOM / heap exhaustion crash
-    // (e.g. max 45 minutes @ 16kHz = 43.2 million samples / ~172MB native RAM)
     if (num_samples > 16000 * 60 * 45) {
         LOGW("Audio file too long for in-memory native transcription: num_samples=%d", num_samples);
         fclose(f);
@@ -642,7 +788,6 @@ Java_com_whispercpp_java_whisper_WhisperLib_getTextSegmentCount(
     return whisper_full_n_segments(context);
 }
 
-
 JNIEXPORT jstring JNICALL
 Java_com_whispercpp_java_whisper_WhisperLib_getTextSegment(
         JNIEnv *env, jobject thiz, jlong context_ptr, jint index) {
@@ -653,12 +798,114 @@ Java_com_whispercpp_java_whisper_WhisperLib_getTextSegment(
         return (*env)->NewStringUTF(env, "");
     }
     const char *text = whisper_full_get_segment_text(context, index);
-    jstring string = (*env)->NewStringUTF(env, text ? text : "");
-    return string;
+    return to_jstring_utf8(env, text);
+}
+
+JNIEXPORT jobjectArray JNICALL
+Java_com_whispercpp_java_whisper_WhisperLib_getTextSegmentTokens(
+        JNIEnv *env, jobject thiz, jlong context_ptr, jint index) {
+    UNUSED(thiz);
+    struct whisper_context *context = (struct whisper_context *) context_ptr;
+
+    if (!g_token_class) {
+        LOGW("g_token_class is NULL in getTextSegmentTokens");
+        return NULL;
+    }
+
+    if (!context) {
+        LOGW("Whisper context pointer is NULL in getTextSegmentTokens");
+        return (*env)->NewObjectArray(env, 0, g_token_class, NULL);
+    }
+
+    int n_tokens = whisper_full_n_tokens(context, index);
+    if (n_tokens <= 0) {
+        return (*env)->NewObjectArray(env, 0, g_token_class, NULL);
+    }
+
+    whisper_token eot = whisper_token_eot(context);
+
+    int valid_count = 0;
+    for (int i = 0; i < n_tokens; i++) {
+        whisper_token_data token_data = whisper_full_get_token_data(context, index, i);
+        if (token_data.id >= eot) {
+            continue;
+        }
+        const char *text = whisper_full_get_token_text(context, index, i);
+        if (!text || text[0] == '\0') {
+            continue;
+        }
+        valid_count++;
+    }
+
+    jmethodID token_ctor = (*env)->GetMethodID(env, g_token_class, "<init>", "(Ljava/lang/String;FJJ)V");
+    if (!token_ctor) {
+        LOGW("Failed to find WhisperToken constructor in JNI");
+        if ((*env)->ExceptionCheck(env)) {
+            (*env)->ExceptionClear(env);
+        }
+        return NULL;
+    }
+
+    jobjectArray result = (*env)->NewObjectArray(env, valid_count, g_token_class, NULL);
+    if (!result) {
+        LOGW("Failed to allocate WhisperToken array in JNI");
+        if ((*env)->ExceptionCheck(env)) {
+            (*env)->ExceptionClear(env);
+        }
+        return NULL;
+    }
+
+    int idx = 0;
+    for (int i = 0; i < n_tokens && idx < valid_count; i++) {
+        whisper_token_data token_data = whisper_full_get_token_data(context, index, i);
+        if (token_data.id >= eot) {
+            continue;
+        }
+        const char *text = whisper_full_get_token_text(context, index, i);
+        if (!text || text[0] == '\0') {
+            continue;
+        }
+
+        jstring text_str = to_jstring_utf8(env, text);
+        if (!text_str) {
+            if ((*env)->ExceptionCheck(env)) {
+                (*env)->ExceptionClear(env);
+            }
+            continue;
+        }
+
+        jobject token_obj = (*env)->NewObject(env, g_token_class, token_ctor,
+                                             text_str,
+                                             (jfloat) token_data.p,
+                                             (jlong) token_data.t0,
+                                             (jlong) token_data.t1);
+        (*env)->DeleteLocalRef(env, text_str);
+
+        if (token_obj) {
+            (*env)->SetObjectArrayElement(env, result, idx++, token_obj);
+            (*env)->DeleteLocalRef(env, token_obj);
+        }
+    }
+
+    if (idx < valid_count) {
+        jobjectArray trimmed_result = (*env)->NewObjectArray(env, idx, g_token_class, NULL);
+        if (trimmed_result) {
+            for (int i = 0; i < idx; i++) {
+                jobject item = (*env)->GetObjectArrayElement(env, result, i);
+                (*env)->SetObjectArrayElement(env, trimmed_result, i, item);
+                (*env)->DeleteLocalRef(env, item);
+            }
+            (*env)->DeleteLocalRef(env, result);
+            return trimmed_result;
+        }
+    }
+
+    return result;
 }
 
 JNIEXPORT jlong JNICALL
 Java_com_whispercpp_java_whisper_WhisperLib_getTextSegmentT0(JNIEnv *env, jobject thiz,jlong context_ptr, jint index) {
+    UNUSED(env);
     UNUSED(thiz);
     struct whisper_context *context = (struct whisper_context *) context_ptr;
     if (!context) {
@@ -671,6 +918,7 @@ Java_com_whispercpp_java_whisper_WhisperLib_getTextSegmentT0(JNIEnv *env, jobjec
 
 JNIEXPORT jlong JNICALL
 Java_com_whispercpp_java_whisper_WhisperLib_getTextSegmentT1(JNIEnv *env, jobject thiz,jlong context_ptr, jint index) {
+    UNUSED(env);
     UNUSED(thiz);
     struct whisper_context *context = (struct whisper_context *) context_ptr;
     if (!context) {
@@ -687,8 +935,7 @@ Java_com_whispercpp_java_whisper_WhisperLib_getSystemInfo(
 ) {
     UNUSED(thiz);
     const char *sysinfo = whisper_print_system_info();
-    jstring string = (*env)->NewStringUTF(env, sysinfo);
-    return string;
+    return to_jstring_utf8(env, sysinfo);
 }
 
 JNIEXPORT jstring JNICALL
@@ -696,9 +943,7 @@ Java_com_whispercpp_java_whisper_WhisperLib_benchMemcpy(JNIEnv *env, jobject thi
                                                                       jint n_threads) {
     UNUSED(thiz);
     const char *bench_ggml_memcpy = whisper_bench_memcpy_str(n_threads);
-    jstring string = (*env)->NewStringUTF(env, bench_ggml_memcpy);
-
-    return string;
+    return to_jstring_utf8(env, bench_ggml_memcpy);
 }
 
 JNIEXPORT jstring JNICALL
@@ -706,8 +951,5 @@ Java_com_whispercpp_java_whisper_WhisperLib_benchGgmlMulMat(JNIEnv *env, jobject
                                                                           jint n_threads) {
     UNUSED(thiz);
     const char *bench_ggml_mul_mat = whisper_bench_ggml_mul_mat_str(n_threads);
-    jstring string = (*env)->NewStringUTF(env, bench_ggml_mul_mat);
-
-    return string;
+    return to_jstring_utf8(env, bench_ggml_mul_mat);
 }
-

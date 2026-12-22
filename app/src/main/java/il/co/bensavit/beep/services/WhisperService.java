@@ -64,6 +64,10 @@ public class WhisperService {
   }
 
   public String transcribeSample(File sampleFile, String language, TranscriptionCallback callback, Context context, String requestId, boolean runAsync) {
+    return transcribeSample(sampleFile, language, true, callback, context, requestId, runAsync);
+  }
+
+  public String transcribeSample(File sampleFile, String language, boolean confidenceColoringEnabled, TranscriptionCallback callback, Context context, String requestId, boolean runAsync) {
     boolean executeAsync = runAsync;
     if (!executeAsync && Looper.myLooper() == Looper.getMainLooper()) {
       Logger.w(TAG, "transcribeSample: Synchronous execution requested on Main Thread! Forcing runAsync=true to prevent ANR.");
@@ -74,7 +78,7 @@ public class WhisperService {
     final String finalRequestId = requestTracker.startRequest(requestId);
     TranscriptionCallback wrappedCallback = requestTracker.wrapCallback(callback, finalRequestId);
 
-    Runnable task = () -> nativeExecutor.executeTranscription(sampleFile, language, wrappedCallback, context, finalRequestId, requestTracker);
+    Runnable task = () -> nativeExecutor.executeTranscription(sampleFile, language, confidenceColoringEnabled, wrappedCallback, context, finalRequestId, requestTracker);
 
     if (finalExecuteAsync) {
       try {

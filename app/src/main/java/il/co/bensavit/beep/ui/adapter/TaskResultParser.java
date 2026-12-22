@@ -3,12 +3,13 @@ package il.co.bensavit.beep.ui.adapter;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import org.jsoup.parser.Parser;
+
 import java.util.Objects;
 
 /**
  * Pure functional parser extracting structured {@code Summary} and {@code Transcription}
  * sections from raw JSON transcription results, with graceful fallback to plain text.
- * Contains zero Android framework dependencies for direct JVM unit testing.
  *
  * <p><b>Architecture Metadata:</b></p>
  * <ul>
@@ -25,6 +26,24 @@ public final class TaskResultParser {
     public static final String KEY_DESCRIPTION = "Description";
 
     private TaskResultParser() {}
+
+    /**
+     * Strips HTML formatting tags (such as <font color="...">...</font>) to extract pure plain text.
+     */
+    @NonNull
+    public static String stripHtml(@Nullable String input) {
+        if (input == null || input.isEmpty()) {
+            return "";
+        }
+        if (!input.contains("<") && !input.contains("&")) {
+            return input;
+        }
+        String prepared = input.replaceAll("(?i)&lt;(/?(?:font|b|i|u|em|strong|div|span|p|br|a|h[1-6]|ul|ol|li|code|pre|table|tr|td|th|blockquote|hr|img|sub|sup|del|mark)\\b(?:(?!&lt;|&gt;)[\\s\\S])*?)&gt;", "<$1>");
+        prepared = prepared.replaceAll("(?s)<!--.*?-->", "");
+        prepared = prepared.replaceAll("(?i)</?br\\b[^>]*>", "\n");
+        prepared = prepared.replaceAll("(?i)</?(?:font|b|i|u|em|strong|div|span|p|br|a|h[1-6]|ul|ol|li|code|pre|table|tr|td|th|blockquote|hr|img|sub|sup|del|mark)\\b(?:[^\"'>]|\"[^\"]*\"|'[^']*')*>", "");
+        return Parser.unescapeEntities(prepared, false);
+    }
 
     /**
      * Immutable parsed result distinguishing structured summary/transcription/description payloads from plain text.
@@ -84,16 +103,16 @@ public final class TaskResultParser {
         public String getPrimaryText() {
             if (isStructured) {
                 if (!transcriptionText.isEmpty()) {
-                    return transcriptionText;
+                    return stripHtml(transcriptionText);
                 }
                 if (!descriptionText.isEmpty()) {
-                    return descriptionText;
+                    return stripHtml(descriptionText);
                 }
                 if (!summaryText.isEmpty()) {
-                    return summaryText;
+                    return stripHtml(summaryText);
                 }
             }
-            return plainResultText;
+            return stripHtml(plainResultText);
         }
 
         /**
@@ -104,21 +123,21 @@ public final class TaskResultParser {
             if (isStructured) {
                 StringBuilder sb = new StringBuilder();
                 if (!summaryText.isEmpty()) {
-                    sb.append(summaryText);
+                    sb.append(stripHtml(summaryText));
                 }
                 if (!descriptionText.isEmpty()) {
                     if (sb.length() > 0) sb.append("\n\n");
-                    sb.append(descriptionText);
+                    sb.append(stripHtml(descriptionText));
                 }
                 if (!transcriptionText.isEmpty()) {
                     if (sb.length() > 0) sb.append("\n\n");
-                    sb.append(transcriptionText);
+                    sb.append(stripHtml(transcriptionText));
                 }
                 if (sb.length() > 0) {
                     return sb.toString();
                 }
             }
-            return plainResultText;
+            return stripHtml(plainResultText);
         }
 
         @Override

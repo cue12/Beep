@@ -233,6 +233,7 @@ Du kannst dieses Tutorial jederzeit über „Tutorial starten“ im Hauptmenü e
     <string name="cannot_clear_running_tasks">Aufgaben können während der Verarbeitung nicht gelöscht werden.</string>
     <string name="cannot_resend_running_task">Eine aktuell verarbeitete Aufgabe kann nicht erneut gesendet werden.</string>
     <string name="cannot_change_settings_while_transcribing">Einstellungen können während einer laufenden Transkription nicht geändert werden.</string>
+    <string name="cannot_change_offline_model_while_active">Das Offline-Modell kann nicht geändert werden, während eine Offline-Transaktion oder ein Freigabe-Ereignis aktiv ist.</string>
     <string name="check_for_updates">Nach Updates suchen</string>
     <string name="update_checking">Suche nach Updates…</string>
     <string name="update_latest">Du verwendest die neueste Version von Beep!</string>

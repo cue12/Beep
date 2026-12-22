@@ -233,6 +233,7 @@ Je kunt deze zelfstudie later opnieuw starten via \'Zelfstudie starten\' in het 
     <string name="cannot_clear_running_tasks">Wissen is niet mogelijk zolang er taken actief zijn.</string>
     <string name="cannot_resend_running_task">Een actieve taak kan niet opnieuw worden verzonden.</string>
     <string name="cannot_change_settings_while_transcribing">Instellingen kunnen niet worden gewijzigd terwijl er een transcriptie actief is.</string>
+    <string name="cannot_change_offline_model_while_active">Offlinemodel kan niet worden gewijzigd terwijl er een offlinetransactie of delingsevenement actief is.</string>
     <string name="check_for_updates">Controleren op updates</string>
     <string name="update_checking">Controleren op updates…</string>
     <string name="update_latest">Je gebruikt de nieuwste versie van Beep!</string>

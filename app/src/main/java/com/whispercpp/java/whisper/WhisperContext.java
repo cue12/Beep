@@ -3,8 +3,11 @@ package com.whispercpp.java.whisper;
 import android.util.Log;
 
 import il.co.bensavit.beep.bean.WhisperSegment;
+import il.co.bensavit.beep.bean.WhisperToken;
 
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
@@ -96,8 +99,15 @@ public class WhisperContext implements AutoCloseable {
         for (int i = 0; i < textCount; i++) {
           long start = WhisperLib.getTextSegmentT0(currentPtr, i);
           String sentence = WhisperLib.getTextSegment(currentPtr, i);
+          WhisperToken[] tokenArray = null;
+          try {
+            tokenArray = WhisperLib.getTextSegmentTokens(currentPtr, i);
+          } catch (Throwable t) {
+            Log.w(LOG_TAG, "Failed to retrieve segment tokens from JNI", t);
+          }
+          List<WhisperToken> tokens = (tokenArray != null) ? Arrays.asList(tokenArray) : Collections.emptyList();
           long end = WhisperLib.getTextSegmentT1(currentPtr, i);
-          segments.add(new WhisperSegment(start, end, sentence));
+          segments.add(new WhisperSegment(start, end, sentence, tokens));
         }
         return segments;
       }
@@ -159,8 +169,15 @@ public class WhisperContext implements AutoCloseable {
         for (int i = 0; i < textCount; i++) {
           long start = WhisperLib.getTextSegmentT0(currentPtr, i);
           String sentence = WhisperLib.getTextSegment(currentPtr, i);
+          WhisperToken[] tokenArray = null;
+          try {
+            tokenArray = WhisperLib.getTextSegmentTokens(currentPtr, i);
+          } catch (Throwable t) {
+            Log.w(LOG_TAG, "Failed to retrieve segment tokens from JNI", t);
+          }
+          List<WhisperToken> tokens = (tokenArray != null) ? Arrays.asList(tokenArray) : Collections.emptyList();
           long end = WhisperLib.getTextSegmentT1(currentPtr, i);
-          segments.add(new WhisperSegment(start, end, sentence));
+          segments.add(new WhisperSegment(start, end, sentence, tokens));
         }
         return segments;
       }
@@ -237,5 +254,9 @@ public class WhisperContext implements AutoCloseable {
       }
       return new WhisperContext(ptr);
     }
+  }
+
+  public static WhisperContext createForTesting(long ptr) {
+    return new WhisperContext(ptr);
   }
 }

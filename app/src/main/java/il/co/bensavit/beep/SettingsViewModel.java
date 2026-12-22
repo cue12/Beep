@@ -154,6 +154,9 @@ public class SettingsViewModel extends AndroidViewModel {
     }
 
     public void setCurrentModelName(String modelName) {
+        if (isConfigurationLocked()) {
+            return;
+        }
         settingsManager.setModelName(modelName);
     }
 

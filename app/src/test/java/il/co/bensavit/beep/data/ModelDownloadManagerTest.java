@@ -142,19 +142,44 @@ public class ModelDownloadManagerTest {
         assertEquals("Global default must not change for card-only load", "ggml-base.bin", settingsManager.getModelName());
         assertTrue(cardCompleted.get());
 
-        // 2. Global load while busy (persistAsGlobalDefault = true): deferred native init, global model updated
-        AtomicBoolean globalCompleted = new AtomicBoolean(false);
+        // 2. Global load while busy/active (persistAsGlobalDefault = true): blocked, global model unchanged
+        AtomicBoolean globalCompleted = new AtomicBoolean(true);
         manager.loadLocalModel("ggml-small.bin", true, success -> globalCompleted.set(Boolean.TRUE.equals(success)));
         ShadowLooper.idleMainLooper();
 
-        assertEquals("ggml-small.bin", repository.loadedModelName);
-        assertEquals(Boolean.FALSE, repository.lastInitializeNativeContext);
-        assertEquals("Global default must update when persistAsGlobalDefault=true", "ggml-small.bin", settingsManager.getModelName());
-        assertTrue(globalCompleted.get());
+        assertFalse("Global default must NOT change when transaction or share event is active", globalCompleted.get());
+        assertEquals("Global model must remain unchanged", "ggml-base.bin", settingsManager.getModelName());
         assertEquals(
-                app.getString(R.string.model_queued_for_next_task, "ggml-small.bin"),
+                app.getString(R.string.cannot_change_offline_model_while_active),
                 listener.messages.get(listener.messages.size() - 1)
         );
+    }
+
+    @Test
+    public void loadLocalModel_whenOfflineTransactionOrShareEventActive_blocksGlobalModelChangeAndShowsUserMessage() {
+        SettingsManager settingsManager = new SettingsManager(app);
+        settingsManager.setModelName("ggml-base.bin");
+        TestDownloadEventListener listener = new TestDownloadEventListener();
+        FakeModelRepository repository = new FakeModelRepository();
+        Handler mainHandler = HandlerCompat.createAsync(Looper.getMainLooper());
+
+        ModelDownloadManager manager = new ModelDownloadManager(
+                app,
+                repository,
+                settingsManager,
+                listener,
+                () -> true,
+                "ggml-base.bin"::equals,
+                mainHandler
+        );
+
+        AtomicBoolean completed = new AtomicBoolean(true);
+        manager.loadLocalModel("ggml-medium.bin", true, success -> completed.set(Boolean.TRUE.equals(success)));
+        ShadowLooper.idleMainLooper();
+
+        assertFalse("Changing offline model during active transaction or share event must return false", completed.get());
+        assertEquals("Global model must remain ggml-base.bin", "ggml-base.bin", settingsManager.getModelName());
+        assertTrue("User message must be shown", listener.messages.contains(app.getString(R.string.cannot_change_offline_model_while_active)));
     }
 
     @Test

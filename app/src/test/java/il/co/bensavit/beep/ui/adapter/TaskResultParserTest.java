@@ -60,4 +60,90 @@ public class TaskResultParserTest {
         assertEquals(plain, result.getPrimaryText());
         assertEquals(plain, result.getAllText());
     }
+
+    @Test
+    public void stripHtml_removesHtmlFontTags() {
+        String htmlInput = "<font color=\"#4CAF50\">Hello </font><font color=\"#E53935\">world</font>";
+        assertEquals("Hello world", TaskResultParser.stripHtml(htmlInput));
+    }
+
+    @Test
+    public void getPrimaryText_stripsHtmlTagsFromColoredOutput() {
+        String coloredOutput = "<font color=\"#4CAF50\">Confidence </font><font color=\"#FFB300\">test</font>";
+        TaskResultParser.ParsedTaskResult result = TaskResultParser.parse(coloredOutput);
+
+        assertEquals("Confidence test", result.getPrimaryText());
+    }
+
+    @Test
+    public void stripHtml_plainTextComparison_preservesAngleBrackets() {
+        String input = "a < b and c > d";
+        assertEquals("a < b and c > d", TaskResultParser.stripHtml(input));
+    }
+
+    @Test
+    public void stripHtml_unescapesHtmlEntities() {
+        String input = "&quot;Hello &amp; World&quot; &lt;test&gt;";
+        assertEquals("\"Hello & World\" <test>", TaskResultParser.stripHtml(input));
+    }
+
+    @Test
+    public void stripHtml_preservesNewlinesInMultilineText() {
+        String input = "<font color=\"#4CAF50\">First line</font>\nSecond line &amp; &quot;third line&quot;";
+        assertEquals("First line\nSecond line & \"third line\"", TaskResultParser.stripHtml(input));
+    }
+
+    @Test
+    public void stripHtml_entityEncodedHtmlTags_stripsTagsToPlainText() {
+        String input = "&lt;font color=\"#4CAF50\"&gt;Text&lt;/font&gt;";
+        assertEquals("Text", TaskResultParser.stripHtml(input));
+    }
+
+    @Test
+    public void stripHtml_multilineHtmlTags_stripsMultilineTags() {
+        String input = "<font\n  color=\"#4CAF50\">Text</font>";
+        assertEquals("Text", TaskResultParser.stripHtml(input));
+    }
+
+    @Test
+    public void stripHtml_htmlComments_removesComments() {
+        String input = "<!-- HTML comment -->Text<!-- another comment -->";
+        assertEquals("Text", TaskResultParser.stripHtml(input));
+    }
+
+    @Test
+    public void stripHtml_encodedScriptTags_preservesInnerText() {
+        String input = "&lt;script&gt;console.log('Hello');&lt;/script&gt;";
+        assertEquals("<script>console.log('Hello');</script>", TaskResultParser.stripHtml(input));
+    }
+
+    @Test
+    public void stripHtml_encodedTagWithAmpersandInAttribute_stripsTagSafely() {
+        String input = "&lt;a href=\"http://example.com?a=1&amp;b=2\"&gt;Link Text&lt;/a&gt;";
+        assertEquals("Link Text", TaskResultParser.stripHtml(input));
+    }
+
+    @Test
+    public void stripHtml_preservesBracketedTextLikeIntAndFilename() {
+        String input = "In C++, use std::vector<int> and <filename> for dynamic arrays.";
+        assertEquals("In C++, use std::vector<int> and <filename> for dynamic arrays.", TaskResultParser.stripHtml(input));
+    }
+
+    @Test
+    public void stripHtml_closingBreakTags_stripsClosingBreakTags() {
+        String input = "Hello<br>world</br>&lt;br&gt;again&lt;/br&gt;";
+        assertEquals("Hello\nworld\n\nagain\n", TaskResultParser.stripHtml(input));
+    }
+
+    @Test
+    public void stripHtml_textWithGreaterThanSign_preservesTextAccurately() {
+        String input = "Result is &lt;font color=\"red\"&gt;active&lt;/font&gt; when count &gt; 5 and val > 2";
+        assertEquals("Result is active when count > 5 and val > 2", TaskResultParser.stripHtml(input));
+    }
+
+    @Test
+    public void stripHtml_encodedTagWithGreaterThanInAttribute_stripsTagWithoutLeakingHtml() {
+        String input = "&lt;font data-info=\"val > 5\" color=\"red\"&gt;Sample text&lt;/font&gt;";
+        assertEquals("Sample text", TaskResultParser.stripHtml(input));
+    }
 }

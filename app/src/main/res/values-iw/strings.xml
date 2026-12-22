@@ -206,6 +206,7 @@
     <string name="cannot_clear_running_tasks">לא ניתן לנקות בזמן שמשימות פועלות.</string>
     <string name="cannot_resend_running_task">לא ניתן לשלוח מחדש משימה שפעילה כעת.</string>
     <string name="cannot_change_settings_while_transcribing">לא ניתן לשנות הגדרות בזמן שתמלול פעיל.</string>
+    <string name="cannot_change_offline_model_while_active">לא ניתן לשנות מודל אופליין כאשר עסקה אופליין או אירוע שיתוף פעילים.</string>
     <string name="check_for_updates">בדוק עדכונים</string>
     <string name="update_checking">בודק עדכונים...</string>
     <string name="update_latest">אתה משתמש בגרסה העדכנית ביותר של Beep!</string>

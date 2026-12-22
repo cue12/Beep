@@ -250,7 +250,7 @@ public class SettingsViewModelTest {
         ShadowLooper.idleMainLooper();
 
         assertTrue(settingsManager.isGeminiSelected());
-        assertEquals("ggml-large.bin", settingsManager.getModelName());
+        assertEquals("ggml-base.bin", settingsManager.getModelName());
         assertEquals("mid-run-key", settingsManager.getGeminiApiKey());
         assertEquals("gemini-2.5-pro", settingsManager.getGeminiModelName());
         assertEquals("he", settingsManager.getLanguage());

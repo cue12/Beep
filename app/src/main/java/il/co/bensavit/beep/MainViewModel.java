@@ -107,7 +107,7 @@ public class MainViewModel extends AndroidViewModel {
     public static class PendingSharedModelTaskEvent {
         public final String taskKey;
         public final File file;
-        private boolean handled = false;
+        private volatile boolean handled = false;
 
         public PendingSharedModelTaskEvent(String taskKey, File file) {
             this.taskKey = taskKey;
@@ -130,6 +130,11 @@ public class MainViewModel extends AndroidViewModel {
         PendingSharedModelTaskEvent event = _pendingSharedModelTaskEvent.getValue();
         if (event != null) {
             event.markHandled();
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                _pendingSharedModelTaskEvent.setValue(event);
+            } else {
+                _pendingSharedModelTaskEvent.postValue(event);
+            }
         }
     }
 
@@ -189,7 +194,7 @@ public class MainViewModel extends AndroidViewModel {
                         executionStateTracker.decrementProgress();
                     }
                 },
-                this::isExecutionBusy,
+                this::isOfflineTransactionOrShareEventActive,
                 this::isOfflineModelInUse,
                 this.mainHandler
         );
@@ -248,6 +253,7 @@ public class MainViewModel extends AndroidViewModel {
         refreshExecutionBusyState();
         _isExecutionBusy.addSource(this.appExecutionState, state -> refreshExecutionBusyState());
         _isExecutionBusy.addSource(this.taskRepository.isAnyTaskRunningLiveData, running -> refreshExecutionBusyState());
+        _isExecutionBusy.addSource(this._pendingSharedModelTaskEvent, event -> refreshExecutionBusyState());
 
         tasksExecutionStateObserver = tasks -> {
             taskExecutionCoordinator.reconcileRunningTasks(tasks);
@@ -269,7 +275,9 @@ public class MainViewModel extends AndroidViewModel {
     }
 
     public boolean isExecutionBusy() {
-        return getExecutionState() != AppExecutionState.IDLE || hasRunningTranscriptionTask();
+        return getExecutionState() != AppExecutionState.IDLE
+                || hasRunningTranscriptionTask()
+                || isOfflineTransactionOrShareEventActive();
     }
 
     public boolean isBareState() {
@@ -345,6 +353,18 @@ public class MainViewModel extends AndroidViewModel {
     private void clearInFlightImportFiles(@Nullable Uri uri, @Nullable File preparedFile) {
         sharedMediaImporter.clearFileInFlight(FileUtils.getFileFromUri(uri));
         sharedMediaImporter.clearFileInFlight(preparedFile);
+    }
+
+    public boolean isOfflineTransactionOrShareEventActive() {
+        boolean offlineTaskRunning = taskRepository.hasRunningOfflineTask() || whisperService.isBusy();
+        boolean isOfflineMode = !settingsManager.isGeminiSelected();
+        PendingSharedModelTaskEvent pendingEvent = _pendingSharedModelTaskEvent.getValue();
+        boolean shareEventActive = isOfflineMode && (
+                executionStateTracker.getExecutionState() != AppExecutionState.IDLE
+                        || (pendingEvent != null && !pendingEvent.isHandled())
+                        || taskRepository.hasPendingModelTask()
+        );
+        return offlineTaskRunning || shareEventActive;
     }
 
     public boolean isOfflineModelInUse(@Nullable String modelName) {

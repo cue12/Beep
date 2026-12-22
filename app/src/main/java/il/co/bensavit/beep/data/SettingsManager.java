@@ -44,6 +44,7 @@ public class SettingsManager {
     private static final String KEY_GEMINI_SUMMARY_ENABLED = "gemini_summary_enabled";
     private static final String KEY_VIBRATION_ENABLED = "vibration_enabled";
     private static final String KEY_AUTO_COPY_ENABLED = "auto_copy_enabled";
+    private static final String KEY_CONFIDENCE_COLORING_ENABLED = "confidence_coloring_enabled";
     private static final String KEY_TRANSCRIPTION_TIMEOUT_MINUTES = "transcription_timeout_minutes";
     public static final int DEFAULT_TIMEOUT_MINUTES = 10;
 
@@ -77,6 +78,9 @@ public class SettingsManager {
 
     private final MutableLiveData<Boolean> _isAutoCopyEnabled;
     public final LiveData<Boolean> isAutoCopyEnabledLiveData;
+
+    private final MutableLiveData<Boolean> _isConfidenceColoringEnabled;
+    public final LiveData<Boolean> isConfidenceColoringEnabledLiveData;
 
     private final MutableLiveData<Integer> _transcriptionTimeoutMinutes;
     public final LiveData<Integer> transcriptionTimeoutMinutesLiveData;
@@ -115,6 +119,9 @@ public class SettingsManager {
 
         this._isAutoCopyEnabled = new MutableLiveData<>(isAutoCopyEnabled());
         this.isAutoCopyEnabledLiveData = this._isAutoCopyEnabled;
+
+        this._isConfidenceColoringEnabled = new MutableLiveData<>(isConfidenceColoringEnabled());
+        this.isConfidenceColoringEnabledLiveData = this._isConfidenceColoringEnabled;
 
         this._transcriptionTimeoutMinutes = new MutableLiveData<>(getTranscriptionTimeoutMinutes());
         this.transcriptionTimeoutMinutesLiveData = this._transcriptionTimeoutMinutes;
@@ -326,6 +333,15 @@ public class SettingsManager {
     public void setAutoCopyEnabled(boolean enabled) {
         prefs.edit().putBoolean(KEY_AUTO_COPY_ENABLED, enabled).apply();
         publish(_isAutoCopyEnabled, enabled);
+    }
+
+    public boolean isConfidenceColoringEnabled() {
+        return prefs.getBoolean(KEY_CONFIDENCE_COLORING_ENABLED, true);
+    }
+
+    public void setConfidenceColoringEnabled(boolean enabled) {
+        prefs.edit().putBoolean(KEY_CONFIDENCE_COLORING_ENABLED, enabled).apply();
+        publish(_isConfidenceColoringEnabled, enabled);
     }
 
     public int getTranscriptionTimeoutMinutes() {

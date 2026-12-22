@@ -87,6 +87,10 @@ public class NativeWhisperExecutor {
   }
 
   public void executeTranscription(File sampleFile, String language, TranscriptionCallback wrappedCallback, Context context, String requestId, TranscriptionRequestTracker requestTracker) {
+    executeTranscription(sampleFile, language, true, wrappedCallback, context, requestId, requestTracker);
+  }
+
+  public void executeTranscription(File sampleFile, String language, boolean confidenceColoringEnabled, TranscriptionCallback wrappedCallback, Context context, String requestId, TranscriptionRequestTracker requestTracker) {
     prepareForNewTask();
     if (context == null) {
       Logger.e(TAG, "Cannot initialize LocalWhisper model: Context is null");
@@ -238,7 +242,16 @@ public class NativeWhisperExecutor {
 
         long transcriptionEnd = System.currentTimeMillis();
         if (transcription != null) {
-          String finalMsg = TranscriptionResultFormatter.formatSegments(transcription);
+          String tempMsg;
+          try {
+            tempMsg = confidenceColoringEnabled
+                ? TranscriptionResultFormatter.formatColoredSegments(transcription)
+                : TranscriptionResultFormatter.formatSegments(transcription);
+          } catch (Throwable t) {
+            Logger.e(TAG, "Error formatting transcript result segments, falling back to plain text", t);
+            tempMsg = TranscriptionResultFormatter.formatSegments(transcription);
+          }
+          final String finalMsg = tempMsg;
           Logger.i(TAG, "Transcript successful:" + (transcriptionEnd - transcriptionStart) + "ms");
           if (wrappedCallback != null) {
             postOnMain(() -> wrappedCallback.onSuccess(finalMsg));

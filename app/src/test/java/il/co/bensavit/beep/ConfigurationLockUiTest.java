@@ -415,13 +415,14 @@ public class ConfigurationLockUiTest {
         }
         taskRepository.updateTaskResult("task_copy_on", TaskStatus.SUCCEEDED, "Snapshotted copy yes", "ggml-base.bin", 400L);
         Shadows.shadowOf(Looper.getMainLooper()).idle();
+        boolean didVibrate = shadowVibrator != null && shadowVibrator.isVibrating();
 
         android.content.ClipboardManager clipboard = activity.getSystemService(android.content.ClipboardManager.class);
         assertNotNull(clipboard);
         assertNotNull(clipboard.getPrimaryClip());
         assertEquals("Snapshotted copy yes", clipboard.getPrimaryClip().getItemAt(0).getText().toString());
         if (shadowVibrator != null) {
-            assertTrue("Task 1 with vibrateOnCompletion=true must vibrate even after global vibration disabled", shadowVibrator.isVibrating());
+            assertTrue("Task 1 with vibrateOnCompletion=true must vibrate even after global vibration disabled", didVibrate);
             vibrator.cancel();
         }
 
@@ -467,5 +468,93 @@ public class ConfigurationLockUiTest {
         assertTrue(configuredResult[0]);
         assertEquals("AIzaCardOnlyKey", settingsManager.getGeminiApiKey());
         assertFalse("Card-scoped GeminiConfigDialog must NOT flip global isGeminiSelected", settingsManager.isGeminiSelected());
+    }
+
+    @Test
+    public void isOfflineTransactionOrShareEventActive_whenOfflineTaskRunning_returnsTrueAndBlocksModelChangeWithToast() throws IOException {
+        MainActivity activity = createMainActivity();
+        MainViewModel mainViewModel = new ViewModelProvider(activity).get(MainViewModel.class);
+        SettingsViewModel settingsVm = new ViewModelProvider(activity).get(SettingsViewModel.class);
+        settingsVm.setAdditionalLockChecker(mainViewModel::isExecutionBusy);
+
+        settingsManager.setGeminiSelected(false);
+        settingsManager.setModelName("ggml-base.bin");
+
+        File file = tempFolder.newFile("offline_running.wav");
+        TaskExecutionConfig offlineConfig = new TaskExecutionConfig(false, "ggml-base.bin", "auto", "", true, 30, true, false);
+        taskRepository.addTask(file, "task_offline_running", "w1", offlineConfig, 1000L);
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+
+        assertTrue("Offline transaction must report active", mainViewModel.isOfflineTransactionOrShareEventActive());
+
+        // Attempting to change offline model via SettingsViewModel while offline transaction is active must be blocked
+        settingsVm.setCurrentModelName("ggml-small.bin");
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        assertEquals("Global model must remain ggml-base.bin", "ggml-base.bin", settingsManager.getModelName());
+    }
+
+    @Test
+    public void isOfflineTransactionOrShareEventActive_whenShareEventActiveInOfflineMode_returnsTrueAndBlocksModelChangeWithToast() throws IOException {
+        MainActivity activity = createMainActivity();
+        MainViewModel mainViewModel = new ViewModelProvider(activity).get(MainViewModel.class);
+        SettingsViewModel settingsVm = new ViewModelProvider(activity).get(SettingsViewModel.class);
+        settingsVm.setAdditionalLockChecker(mainViewModel::isExecutionBusy);
+
+        settingsManager.setGeminiSelected(false);
+        settingsManager.setModelName("ggml-base.bin");
+
+        File pendingFile = tempFolder.newFile("pending_share.wav");
+        taskRepository.addPendingModelTask(pendingFile, "task_pending_share", null, 1000L);
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+
+        assertTrue("Share event in offline mode must report active", mainViewModel.isOfflineTransactionOrShareEventActive());
+
+        // Attempting to change offline model while share event is active in offline mode must be blocked
+        settingsVm.setCurrentModelName("ggml-small.bin");
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        assertEquals("Global model must remain ggml-base.bin", "ggml-base.bin", settingsManager.getModelName());
+    }
+
+    @Test
+    public void isOfflineTransactionOrShareEventActive_whenPendingShareEventHandled_unlocksConfiguration() throws IOException {
+        MainActivity activity = createMainActivity();
+        MainViewModel mainViewModel = new ViewModelProvider(activity).get(MainViewModel.class);
+        SettingsViewModel settingsVm = new ViewModelProvider(activity).get(SettingsViewModel.class);
+        settingsVm.setAdditionalLockChecker(mainViewModel::isExecutionBusy);
+
+        settingsManager.setGeminiSelected(false);
+        settingsManager.setModelName("ggml-base.bin");
+
+        File pendingFile = tempFolder.newFile("pending_share_handled.wav");
+        mainViewModel.startPendingModelTask("task_pending_share_handled", pendingFile, null, false);
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+
+        taskRepository.removeTask("task_pending_share_handled");
+        mainViewModel.consumePendingSharedModelTaskEvent();
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+
+        assertFalse("Handled pending event with no running tasks must NOT block offline model change", mainViewModel.isOfflineTransactionOrShareEventActive());
+        assertEquals("isExecutionBusy LiveData must immediately emit false when pending event handled", Boolean.FALSE, mainViewModel.isExecutionBusy.getValue());
+    }
+
+    @Test
+    public void isOfflineTransactionOrShareEventActive_whenOfflineTaskModelMissing_doesNotBlockModelChangeWhenOnlineMode() throws IOException {
+        MainActivity activity = createMainActivity();
+        MainViewModel mainViewModel = new ViewModelProvider(activity).get(MainViewModel.class);
+        SettingsViewModel settingsVm = new ViewModelProvider(activity).get(SettingsViewModel.class);
+        settingsVm.setAdditionalLockChecker(mainViewModel::isExecutionBusy);
+
+        settingsManager.setGeminiSelected(true);
+        settingsManager.setModelName("ggml-base.bin");
+
+        File file = tempFolder.newFile("offline_missing.wav");
+        taskRepository.addPendingModelTask(file, "task_offline_missing", "ggml-base.bin", 1000L);
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+
+        assertFalse("Pending MODEL_MISSING task in online mode must NOT block model change", mainViewModel.isOfflineTransactionOrShareEventActive());
+
+        settingsVm.setCurrentModelName("ggml-small.bin");
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        assertEquals("Global model must update to ggml-small.bin", "ggml-small.bin", settingsManager.getModelName());
     }
 }

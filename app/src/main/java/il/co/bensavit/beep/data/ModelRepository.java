@@ -556,17 +556,15 @@ public class ModelRepository {
                     updateBareState();
                     if (callback != null) callback.onError(modelName, false, false);
                 }
+            } else if (verifyModel(application, modelName)) {
+                Logger.i(TAG, "Verified local model on disk (deferred native JNI init): " + modelName);
+                updateBareState();
+                loadSuccess = true;
+                if (callback != null) callback.onSuccess(modelName);
             } else {
-                if (verifyModel(application, modelName)) {
-                    Logger.i(TAG, "Verified local model on disk (deferred native JNI init): " + modelName);
-                    updateBareState();
-                    loadSuccess = true;
-                    if (callback != null) callback.onSuccess(modelName);
-                } else {
-                    Logger.e(TAG, "Model file missing or invalid after deferred verification: " + modelName);
-                    updateBareState();
-                    if (callback != null) callback.onError(modelName, false, false);
-                }
+                Logger.e(TAG, "Model file missing or invalid after deferred verification: " + modelName);
+                updateBareState();
+                if (callback != null) callback.onError(modelName, false, false);
             }
 
             if (callback != null) callback.onComplete(loadSuccess);

@@ -1,5 +1,6 @@
 package il.co.bensavit.beep.ui.dialogs;
 
+import android.content.Context;
 import android.content.DialogInterface;
 import android.net.Uri;
 import android.os.Bundle;
@@ -117,8 +118,37 @@ public class AudioRecordDialogSetupTest {
             currentSharedHistoryStorage = new SharedHistoryStorage(app.app, executor);
         }
 
+        private static void deleteRecursively(@Nullable File fileOrDir) {
+            if (fileOrDir != null && fileOrDir.exists()) {
+                if (fileOrDir.isDirectory()) {
+                    File[] children = fileOrDir.listFiles();
+                    if (children != null) {
+                        for (File child : children) {
+                            deleteRecursively(child);
+                        }
+                    }
+                }
+                fileOrDir.delete();
+            }
+        }
+
         public static void resetForTest(@NonNull App app) {
+            File modelsDir = StorageUtils.getModelsDir(app);
+            if (modelsDir.exists()) {
+                File[] files = modelsDir.listFiles();
+                if (files != null) {
+                    for (File f : files) {
+                        deleteRecursively(f);
+                    }
+                }
+            }
             StorageUtils.ensureDirectoriesExist(app);
+            app.getSharedPreferences("BeepPrefs", Context.MODE_PRIVATE).edit().clear().commit();
+            app.getSharedPreferences("BeepSecurePrefs", Context.MODE_PRIVATE).edit().clear().commit();
+            app.getSharedPreferences("beep_ui_prefs", Context.MODE_PRIVATE).edit().clear().commit();
+            app.getSharedPreferences("beep_tasks", Context.MODE_PRIVATE).edit().clear().commit();
+            app.getSharedPreferences("beep_tasks_secure", Context.MODE_PRIVATE).edit().clear().commit();
+            TaskRepository.getInstance(app).clearAllTasks();
             currentSettingsManager = new SettingsManager(app);
             currentSettingsManager.setGeminiSelected(false);
             currentSettingsManager.setGeminiApiKey("");
@@ -162,6 +192,10 @@ public class AudioRecordDialogSetupTest {
         settingsManager = app.getSettingsManager();
         taskRepository = TaskRepository.getInstance(app);
         taskRepository.clearAllTasks();
+        while (il.co.bensavit.beep.single.LocalWhisper.INSTANCE.getActiveTaskCount() > 0) {
+            il.co.bensavit.beep.single.LocalWhisper.INSTANCE.notifyTaskFinished();
+        }
+        il.co.bensavit.beep.single.LocalWhisper.INSTANCE.release();
     }
 
     @After
@@ -1117,11 +1151,21 @@ public class AudioRecordDialogSetupTest {
 
         modelList.performItemClick(modelList.getAdapter().getView(baseIndex, null, modelList), baseIndex, baseIndex);
         fragmentManager.executePendingTransactions();
-        for (int i = 0; i < 10; i++) {
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        for (int i = 0; i < 50; i++) {
+            org.robolectric.shadows.ShadowLooper.idleMainLooper();
+            org.robolectric.shadows.ShadowLooper.runUiThreadTasksIncludingDelayedTasks();
             Shadows.shadowOf(Looper.getMainLooper()).idle();
             fragmentManager.executePendingTransactions();
+            if (taskRepository.getTasksSnapshot().size() >= 2) {
+                break;
+            }
+            try { Thread.sleep(20); } catch (InterruptedException ignored) {}
         }
+        org.robolectric.shadows.ShadowLooper.idleMainLooper();
+        org.robolectric.shadows.ShadowLooper.runUiThreadTasksIncludingDelayedTasks();
         Shadows.shadowOf(Looper.getMainLooper()).idle();
+        fragmentManager.executePendingTransactions();
 
         assertEquals("Card-scoped model picker must not overwrite global default modelName", "", settingsManager.getModelName());
         assertTrue(dialog.getDialog() == null || !dialog.getDialog().isShowing());
@@ -1188,4 +1232,56 @@ public class AudioRecordDialogSetupTest {
         assertEquals(AppExecutionState.TRANSCRIBING, viewModel.getExecutionState());
         assertEquals(1, taskRepository.getTasksSnapshot().size());
     }
+
+    @Test
+    public void transcribeControl_createsNewFileInRecorderMode_andReusesFileInPlayerMode() throws IOException {
+        configureLocalModelReady("ggml-base.bin");
+        TestActivity activity = createResumedActivity();
+        MainViewModel viewModel = new ViewModelProvider(activity).get(MainViewModel.class);
+        FragmentManager fragmentManager = activity.getSupportFragmentManager();
+        File sharedDir = app.getSharedHistoryStorage().getSharedDir();
+
+        // 1. Verify Player Mode: Transcribe reuses existing file and does NOT create a new file in sharedDir
+        File existingFile = createSharedWavFile("existing_player_mode.wav");
+        File[] initialSharedFiles = sharedDir.listFiles();
+        int initialCount = initialSharedFiles != null ? initialSharedFiles.length : 0;
+
+        AudioRecordDialogFragment playerDialog = AudioRecordDialogFragment.newInstance(existingFile);
+        playerDialog.show(fragmentManager, "AudioRecordPlayer");
+        fragmentManager.executePendingTransactions();
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+
+        AlertDialog playerAlert = (AlertDialog) playerDialog.requireDialog();
+        Button playerPositive = playerAlert.getButton(AlertDialog.BUTTON_POSITIVE);
+        playerPositive.performClick();
+        fragmentManager.executePendingTransactions();
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+
+        File[] afterPlayerSharedFiles = sharedDir.listFiles();
+        int afterPlayerCount = afterPlayerSharedFiles != null ? afterPlayerSharedFiles.length : 0;
+        assertEquals("Player Mode transcribe must NOT create a new file in sharedDir", initialCount, afterPlayerCount);
+        assertEquals(1, taskRepository.getTasksSnapshot().size());
+        assertEquals(existingFile.getCanonicalPath(), taskRepository.getTasksSnapshot().get(0).file.getCanonicalPath());
+
+        // 2. Verify Recorder Mode: Transcribe creates a NEW file in sharedDir from the temporary recording
+        File tempRecordedFile = new File(activity.getCacheDir(), "recording_temp.wav");
+        try (FileOutputStream fos = new FileOutputStream(tempRecordedFile)) {
+            fos.write(new byte[128]);
+        }
+        assertTrue(tempRecordedFile.exists());
+
+        viewModel.handleSharedUri(Uri.fromFile(tempRecordedFile), tempRecordedFile.getName(), true, tempRecordedFile);
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+
+        File[] afterRecorderSharedFiles = sharedDir.listFiles();
+        int afterRecorderCount = afterRecorderSharedFiles != null ? afterRecorderSharedFiles.length : 0;
+        assertEquals("Recorder Mode transcribe MUST create a new file in sharedDir", initialCount + 1, afterRecorderCount);
+        assertEquals(2, taskRepository.getTasksSnapshot().size());
+        assertFalse("Temporary recording WAV must be deleted after being copied to sharedDir", tempRecordedFile.exists());
+
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        taskRepository.clearAllTasks();
+    }
 }
+
+

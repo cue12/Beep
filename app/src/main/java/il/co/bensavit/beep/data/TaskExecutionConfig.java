@@ -37,6 +37,7 @@ public final class TaskExecutionConfig {
     public final int timeoutMinutes;
     public final boolean vibrateOnCompletion;
     public final boolean autoCopyOnCompletion;
+    public final boolean confidenceColoringEnabled;
 
     public TaskExecutionConfig(
             boolean useGemini,
@@ -47,6 +48,30 @@ public final class TaskExecutionConfig {
             int timeoutMinutes,
             boolean vibrateOnCompletion,
             boolean autoCopyOnCompletion
+    ) {
+        this(
+                useGemini,
+                requestedModelName,
+                language,
+                geminiApiKey,
+                includeSummary,
+                timeoutMinutes,
+                vibrateOnCompletion,
+                autoCopyOnCompletion,
+                true
+        );
+    }
+
+    public TaskExecutionConfig(
+            boolean useGemini,
+            @Nullable String requestedModelName,
+            @Nullable String language,
+            @Nullable String geminiApiKey,
+            boolean includeSummary,
+            int timeoutMinutes,
+            boolean vibrateOnCompletion,
+            boolean autoCopyOnCompletion,
+            boolean confidenceColoringEnabled
     ) {
         this.useGemini = useGemini;
         this.requestedModelName = (requestedModelName != null && !requestedModelName.trim().isEmpty())
@@ -64,6 +89,7 @@ public final class TaskExecutionConfig {
         this.timeoutMinutes = Math.max(0, timeoutMinutes);
         this.vibrateOnCompletion = vibrateOnCompletion;
         this.autoCopyOnCompletion = autoCopyOnCompletion;
+        this.confidenceColoringEnabled = confidenceColoringEnabled;
     }
 
     @NonNull
@@ -84,7 +110,8 @@ public final class TaskExecutionConfig {
                 settings.isGeminiSummaryEnabled(),
                 settings.getTranscriptionTimeoutMinutes(),
                 settings.isVibrationEnabled(),
-                settings.isAutoCopyEnabled()
+                settings.isAutoCopyEnabled(),
+                settings.isConfidenceColoringEnabled()
         );
     }
 
@@ -101,7 +128,8 @@ public final class TaskExecutionConfig {
                 includeSummary,
                 timeoutMinutes,
                 vibrateOnCompletion,
-                autoCopyOnCompletion
+                autoCopyOnCompletion,
+                confidenceColoringEnabled
         );
     }
 
@@ -120,6 +148,7 @@ public final class TaskExecutionConfig {
         obj.put("timeoutMinutes", timeoutMinutes);
         obj.put("vibrateOnCompletion", vibrateOnCompletion);
         obj.put("autoCopyOnCompletion", autoCopyOnCompletion);
+        obj.put("confidenceColoringEnabled", confidenceColoringEnabled);
         return obj;
     }
 
@@ -142,6 +171,7 @@ public final class TaskExecutionConfig {
         int timeoutMinutes = json.optInt("timeoutMinutes", SettingsManager.DEFAULT_TIMEOUT_MINUTES);
         boolean vibrateOnCompletion = json.optBoolean("vibrateOnCompletion", true);
         boolean autoCopyOnCompletion = json.optBoolean("autoCopyOnCompletion", false);
+        boolean confidenceColoringEnabled = json.optBoolean("confidenceColoringEnabled", true);
         return new TaskExecutionConfig(
                 useGemini,
                 requestedModel,
@@ -150,7 +180,8 @@ public final class TaskExecutionConfig {
                 includeSummary,
                 timeoutMinutes,
                 vibrateOnCompletion,
-                autoCopyOnCompletion
+                autoCopyOnCompletion,
+                confidenceColoringEnabled
         );
     }
 
@@ -164,6 +195,7 @@ public final class TaskExecutionConfig {
                 && timeoutMinutes == that.timeoutMinutes
                 && vibrateOnCompletion == that.vibrateOnCompletion
                 && autoCopyOnCompletion == that.autoCopyOnCompletion
+                && confidenceColoringEnabled == that.confidenceColoringEnabled
                 && Objects.equals(requestedModelName, that.requestedModelName)
                 && Objects.equals(language, that.language)
                 && Objects.equals(geminiApiKey, that.geminiApiKey);
@@ -179,7 +211,8 @@ public final class TaskExecutionConfig {
                 includeSummary,
                 timeoutMinutes,
                 vibrateOnCompletion,
-                autoCopyOnCompletion
+                autoCopyOnCompletion,
+                confidenceColoringEnabled
         );
     }
 
@@ -195,6 +228,7 @@ public final class TaskExecutionConfig {
                 + ", timeoutMinutes=" + timeoutMinutes
                 + ", vibrateOnCompletion=" + vibrateOnCompletion
                 + ", autoCopyOnCompletion=" + autoCopyOnCompletion
+                + ", confidenceColoringEnabled=" + confidenceColoringEnabled
                 + '}';
     }
 }

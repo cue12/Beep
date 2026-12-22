@@ -56,7 +56,7 @@ public class LocalWhisperEngine implements TranscriptionEngine {
             callback.onError("Initialization failed: " + e.getMessage());
             return;
         }
-        WhisperService.INSTANCE.transcribeSample(sampleFile, config.language, callback, appCtx, requestId, false);
+        WhisperService.INSTANCE.transcribeSample(sampleFile, config.language, config.confidenceColoringEnabled, callback, appCtx, requestId, false);
     }
 
     @Override

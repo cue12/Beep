@@ -1,6 +1,7 @@
 package il.co.bensavit.beep.ui;
 
 import android.view.View;
+import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -131,6 +132,17 @@ public final class ModelPickerAndDownloader {
             String modelDisplayName = ModelUtils.formatModelDisplayName(activity, selection);
             String errorMessage = activity.getString(R.string.error_language_model_conflict, modelDisplayName);
             viewModel.showUserMessage(errorMessage);
+        }
+
+        boolean isBusyOrActive = viewModel.isOfflineTransactionOrShareEventActive() || settingsViewModel.isConfigurationLocked();
+        if (applyToGlobalSettings && isBusyOrActive) {
+            Toast.makeText(activity, R.string.cannot_change_offline_model_while_active, Toast.LENGTH_SHORT).show();
+            viewModel.showUserMessage(activity.getString(R.string.cannot_change_offline_model_while_active));
+            if (listener != null) {
+                listener.onError(activity.getString(R.string.cannot_change_offline_model_while_active));
+                listener.onLoadingFinished();
+            }
+            return;
         }
 
         if (applyToGlobalSettings) {
