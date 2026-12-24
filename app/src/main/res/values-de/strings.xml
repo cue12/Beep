@@ -177,6 +177,9 @@ WICHTIG: Bei Verwendung des Online-Modus kann der Datenschutz nicht garantiert w
     <string name="button_configure">Konfigurieren</string>
     <string name="warning_tiny_model_testing_only">Hinweis: Das Tiny-Modell bietet die niedrigste Qualität und sollte nicht für echte Konvertierungen verwendet werden (nur zum Testen). Höherwertige Modelle liefern deutlich genauere Ergebnisse, benötigen aber wesentlich mehr Zeit für die Umwandlung von Audio in Text.</string>
     <string name="tutorial_welcome_title">Willkommen bei Beep!</string>
+    <string name="tutorial_setup_title">Ersteinrichtung Offline-KI</string>
+    <string name="tutorial_setup_desc">Beep führt Whisper-KI lokal auf deinem Gerät für vollständige Privatsphäre aus.\n\nTippe hier, um das große Offline-Modell (~547 MB) für maximale Genauigkeit herunterzuladen. Der Download läuft im Hintergrund weiter, während du das Tutorial fortsetzt!</string>
+    <string name="tutorial_setup_download_started">Großes Offline-Modell wird im Hintergrund heruntergeladen...</string>
     <string name="tutorial_welcome_desc">So transkribierst du:
 1. Halte eine WhatsApp-Audionachricht gedrückt.
 2. Tippe auf „Teilen“ und wähle „Beep“ aus.

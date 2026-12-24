@@ -177,6 +177,9 @@ BELANGRIJK: Privacy kan niet worden gegarandeerd wanneer je de onlinemodus gebru
     <string name="button_configure">Instellen</string>
     <string name="warning_tiny_model_testing_only">Let op: het Tiny-model heeft de laagste kwaliteit en is alleen bedoeld om te testen, niet voor echte conversies. Modellen van hogere kwaliteit zijn veel nauwkeuriger, maar doen er aanzienlijk langer over om audio naar tekst om te zetten.</string>
     <string name="tutorial_welcome_title">Welkom bij Beep!</string>
+    <string name="tutorial_setup_title">Eerste instelling offline AI</string>
+    <string name="tutorial_setup_desc">Beep voert Whisper AI lokaal uit op je apparaat voor volledige privacy.\n\nTik hier om het grote offline model (~547MB) te downloaden voor maximale nauwkeurigheid. De download gaat op de achtergrond door terwijl je de handleiding volgt!</string>
+    <string name="tutorial_setup_download_started">Groot offline model wordt op de achtergrond gedownload...</string>
     <string name="tutorial_welcome_desc">Zo transcribeer je:
 1. Houd een WhatsApp-audiobericht ingedrukt.
 2. Tik op \'Delen\' en selecteer \'Beep\'.

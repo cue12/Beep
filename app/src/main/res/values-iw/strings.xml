@@ -171,6 +171,9 @@
     <string name="button_configure">הגדר</string>
     <string name="warning_tiny_model_testing_only">שימו לב: מודל Tiny הינו בעל האיכות הנמוכה ביותר ואינו מיועד להמרות אמיתיות (לבדיקות בלבד). מודלים איכותיים יותר מספקים דיוק גבוה בהרבה, אך דורשים זמן רב יותר להמרת אודיו לטקסט.</string>
     <string name="tutorial_welcome_title">ברוכים הבאים ל-Beep!</string>
+    <string name="tutorial_setup_title">הגדרת בינה מלאכותית לא מקוונת</string>
+    <string name="tutorial_setup_desc">Beep מפעילה את Whisper AI באופן מקומי במכשיר שלך לפרטיות מלאה.\n\nלחץ כאן כדי להתחיל בהורדת המודל הלא מקוון הגדול (~547MB) לדיוק מרבי. ההורדה תמשיך ברקע בזמן שאתה ממשיך במדריך!</string>
+    <string name="tutorial_setup_download_started">מוריד את המודל הלא מקוון הגדול ברקע...</string>
     <string name="tutorial_welcome_desc">כדי לתמלל:\n1. לחץ לחיצה ארוכה על הודעת קול ב-WhatsApp.\n2. לחץ על \'שתף\' ובחר ב-Beep.\n\n💡 לחץ בחוץ בכל עת כדי לדלג. תוכל לחזור להדרכה בכל עת דרך התפריט הראשי (\'התחל הדרכה\').</string>
     <string name="tutorial_mode_title">מצב אופליין / אונליין</string>
     <string name="tutorial_mode_desc">החלק ימינה למצב אונליין (Gemini) או שמאלה למצב אופליין (Whisper) בסרגל הכלים, או שנה בתפריט.</string>

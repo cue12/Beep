@@ -18,6 +18,7 @@ import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.IntentSenderRequest;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.fragment.app.DialogFragment;
 import androidx.core.content.IntentCompat;
 import androidx.core.text.HtmlCompat;
 import androidx.lifecycle.ViewModelProvider;
@@ -545,15 +546,10 @@ public class MainActivity extends AppCompatActivity {
         });
 
         viewModel.downloadingModelName.observe(this, modelName -> {
-            if (modelName != null) {
-                if (getSupportFragmentManager().findFragmentByTag("DriveWebDownload") != null) {
-                    return;
-                }
-                if (getSupportFragmentManager().findFragmentByTag("DownloadProgress") == null) {
-                    DownloadProgressDialogFragment.newInstance(modelName).show(getSupportFragmentManager(), "DownloadProgress");
-                }
-            } else {
-                androidx.fragment.app.DialogFragment fragment = (androidx.fragment.app.DialogFragment) getSupportFragmentManager().findFragmentByTag("DownloadProgress");
+            if (modelName != null && activeTutorialSequence == null) {
+                checkAndShowDownloadingProgressDialog();
+            } else if (modelName == null) {
+                DialogFragment fragment = (DialogFragment) getSupportFragmentManager().findFragmentByTag("DownloadProgress");
                 if (fragment != null) fragment.dismissAllowingStateLoss();
             }
         });
@@ -725,6 +721,19 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    private void checkAndShowDownloadingProgressDialog() {
+        if (viewModel == null) return;
+        String downloadingModel = viewModel.downloadingModelName.getValue();
+        if (downloadingModel != null && activeTutorialSequence == null) {
+            if (getSupportFragmentManager().findFragmentByTag("DriveWebDownload") != null) {
+                return;
+            }
+            if (getSupportFragmentManager().findFragmentByTag("DownloadProgress") == null) {
+                DownloadProgressDialogFragment.newInstance(downloadingModel).show(getSupportFragmentManager(), "DownloadProgress");
+            }
+        }
+    }
+
     private void showTutorialPrompt() {
         dismissActiveSnackbar();
         if (activeTutorialSequence != null) {
@@ -739,9 +748,17 @@ public class MainActivity extends AppCompatActivity {
                 showTutorialRunnable,
                 new TutorialManager.TutorialListener() {
                     @Override
+                    public void onSetupDownloadRequested(@NonNull String modelName) {
+                        settingsViewModel.setCurrentModelName(modelName);
+                        viewModel.loadLocalModel(modelName, true, null);
+                        showSnackbar(getString(R.string.tutorial_setup_download_started));
+                    }
+
+                    @Override
                     public void onTutorialCompleted() {
                         activeTutorialSequence = null;
                         checkEmptyState();
+                        checkAndShowDownloadingProgressDialog();
                         showSnackbar(getString(R.string.tutorial_completed));
                     }
 
@@ -749,6 +766,7 @@ public class MainActivity extends AppCompatActivity {
                     public void onTutorialSkipped() {
                         activeTutorialSequence = null;
                         checkEmptyState();
+                        checkAndShowDownloadingProgressDialog();
                         showSnackbar(getString(R.string.tutorial_skipped));
                     }
                 }
@@ -760,6 +778,7 @@ public class MainActivity extends AppCompatActivity {
         } else {
             activeTutorialSequence = null;
             checkEmptyState();
+            checkAndShowDownloadingProgressDialog();
         }
     }
 
@@ -1329,6 +1348,7 @@ public class MainActivity extends AppCompatActivity {
         checkEmptyState();
         updateModelSubtitle();
         updateBackgroundAnimatorState();
+        checkAndShowDownloadingProgressDialog();
     }
 
     private void updateBackgroundAnimatorState() {

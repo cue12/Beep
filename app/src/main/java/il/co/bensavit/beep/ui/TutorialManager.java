@@ -46,6 +46,7 @@ public class TutorialManager {
     public interface TutorialListener {
         void onTutorialCompleted();
         void onTutorialSkipped();
+        default void onSetupDownloadRequested(@NonNull String modelName) {}
     }
 
     public static MaterialTapTargetSequence showTutorialPrompt(
@@ -87,6 +88,21 @@ public class TutorialManager {
                 }
             }
         };
+
+        // 0. Bare State Setup (Download Large Model in background)
+        if (viewModel != null && viewModel.isBareState()) {
+            final boolean[] downloadTriggered = new boolean[]{false};
+            Runnable onSetupTapped = () -> {
+                if (!downloadTriggered[0]) {
+                    downloadTriggered[0] = true;
+                    if (listener != null) {
+                        listener.onSetupDownloadRequested("ggml-large.bin");
+                    }
+                }
+            };
+            sequence.addPrompt(createSetupTutorialPrompt(activity, binding.toolbar,
+                    activity.getString(R.string.tutorial_setup_title), activity.getString(R.string.tutorial_setup_desc), onSkipped, onSetupTapped));
+        }
 
         // 1. Welcome & How to use (WhatsApp focus)
         sequence.addPrompt(createTutorialPrompt(activity, binding.outputCard,
@@ -354,6 +370,68 @@ public class TutorialManager {
                             float elevationPx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 24f, activity.getResources().getDisplayMetrics());
                             promptView.setElevation(elevationPx);
                             promptView.bringToFront();
+                        }
+                    }
+                    if (state == MaterialTapTargetPrompt.STATE_NON_FOCAL_PRESSED || state == MaterialTapTargetPrompt.STATE_BACK_BUTTON_PRESSED) {
+                        if (onSkipped != null) {
+                            onSkipped.run();
+                        }
+                    }
+                });
+    }
+
+    private static MaterialTapTargetPrompt.Builder createSetupTutorialPrompt(
+            Activity activity,
+            View target,
+            String title,
+            String desc,
+            Runnable onSkipped,
+            Runnable onTargetTapped
+    ) {
+        int backgroundColor = MaterialColors.getColor(
+                activity,
+                colorSurfaceInverse,
+                ContextCompat.getColor(activity, R.color.background_dark)
+        );
+        int focalColor = MaterialColors.getColor(
+                activity,
+                colorPrimaryContainer,
+                ContextCompat.getColor(activity, R.color.primary_container_dark)
+        );
+        int primaryTextColor = MaterialColors.getColor(
+                activity,
+                colorOnSurfaceInverse,
+                ContextCompat.getColor(activity, R.color.on_surface_dark)
+        );
+        int secondaryTextColor = MaterialColors.getColor(
+                activity,
+                colorOnSurfaceInverse,
+                primaryTextColor
+        );
+        secondaryTextColor = ColorUtils.setAlphaComponent(secondaryTextColor, SECONDARY_TEXT_ALPHA);
+
+        return new MaterialTapTargetPrompt.Builder(activity)
+                .setTarget(target)
+                .setPrimaryText(title)
+                .setSecondaryText(desc)
+                .setBackgroundColour(backgroundColor)
+                .setFocalColour(focalColor)
+                .setPrimaryTextColour(primaryTextColor)
+                .setSecondaryTextColour(secondaryTextColor)
+                .setCaptureTouchEventOnFocal(true)
+                .setCaptureTouchEventOutsidePrompt(true)
+                .setPromptStateChangeListener((prompt, state) -> {
+                    if (state == MaterialTapTargetPrompt.STATE_REVEALING || state == MaterialTapTargetPrompt.STATE_REVEALED) {
+                        View promptView = findActivePromptView(activity);
+                        if (promptView != null) {
+                            float elevationPx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 24f, activity.getResources().getDisplayMetrics());
+                            promptView.setElevation(elevationPx);
+                            promptView.bringToFront();
+                        }
+                    }
+                    if (state == MaterialTapTargetPrompt.STATE_FOCAL_PRESSED) {
+                        if (onTargetTapped != null) {
+                            onTargetTapped.run();
                         }
                     }
                     if (state == MaterialTapTargetPrompt.STATE_NON_FOCAL_PRESSED || state == MaterialTapTargetPrompt.STATE_BACK_BUTTON_PRESSED) {
