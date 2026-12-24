@@ -6,6 +6,7 @@
 #include <sys/sysinfo.h>
 #include <string.h>
 #include <stdint.h>
+#include <uchar.h>
 #include "whisper.h"
 #include "ggml.h"
 
@@ -57,76 +58,98 @@ static inline int min(int a, int b) {
 static inline int max(int a, int b) {
     return (a > b) ? a : b;
 }
+/**
+ * Scans a UTF-8 buffer of length `len` using C11 <uchar.h> (mbrtoc16).
+ * Sets `*out_emit_len` to the byte length of complete UTF-8 character sequences,
+ * and `*out_carry_len` to the number of trailing incomplete bytes (when mbrtoc16 returns (size_t)-2).
+ */
+static void utf8_find_valid_boundary(const char *utf8, size_t len, size_t *out_emit_len, size_t *out_carry_len) {
+    if (!utf8 || len == 0) {
+        *out_emit_len = 0;
+        *out_carry_len = 0;
+        return;
+    }
+
+    mbstate_t ps;
+    memset(&ps, 0, sizeof(ps));
+
+    size_t i = 0;
+    while (i < len) {
+        char16_t c16 = 0;
+        size_t rc = mbrtoc16(&c16, utf8 + i, len - i, &ps);
+
+        if (rc == (size_t)-2) {
+            // Buffer ends with an incomplete multi-byte sequence tail
+            *out_emit_len = i;
+            *out_carry_len = len - i;
+            return;
+        } else if (rc == (size_t)-1) {
+            // Invalid UTF-8 byte sequence: skip byte and reset state
+            memset(&ps, 0, sizeof(ps));
+            i++;
+        } else if (rc == (size_t)-3) {
+            // 2nd surrogate pair character emitted without consuming additional input bytes
+            continue;
+        } else if (rc == 0) {
+            i++;
+        } else {
+            i += rc;
+        }
+    }
+
+    *out_emit_len = len;
+    *out_carry_len = 0;
+}
 
 /**
- * Safely converts a standard UTF-8 byte sequence of known length to a Java jstring using UTF-16 code units (NewString).
- * Handles 4-byte UTF-8 sequences (emojis, non-BMP characters) by converting them into UTF-16 surrogate pairs,
- * and replaces malformed/invalid UTF-8 byte sequences with U+FFFD (the Unicode replacement character)
- * without triggering JNI Modified UTF-8 CheckJNI aborts or crashes.
+ * Converts a standard UTF-8 byte sequence of known length to a Java jstring using C11 <uchar.h> (mbrtoc16).
+ * Safely handles multi-byte UTF-8 sequences (including surrogate pairs for codepoints > U+FFFF)
+ * and replaces malformed sequences with U+FFFD (the Unicode replacement character).
  */
 static jstring to_jstring_utf8_n(JNIEnv *env, const char *utf8, size_t len) {
     if (!utf8 || len == 0) {
         return (*env)->NewStringUTF(env, "");
     }
 
-    // Maximum UTF-16 length is 2 * len (for 4-byte sequences creating 2 jchars)
-    jchar *u16_buf = (jchar *) malloc(len * sizeof(jchar) * 2);
+    // Maximum UTF-16 length is len
+    jchar *u16_buf = (jchar *) malloc(len * sizeof(jchar));
     if (!u16_buf) {
         return (*env)->NewStringUTF(env, "");
     }
 
     size_t u16_len = 0;
     size_t i = 0;
+    mbstate_t ps;
+    memset(&ps, 0, sizeof(ps));
+
     while (i < len) {
-        unsigned char c = (unsigned char) utf8[i];
-        if (c < 0x80) { // ASCII
-            u16_buf[u16_len++] = (jchar) c;
-            i++;
-        } else if ((c & 0xE0) == 0xC0) { // 2-byte sequence (U+0080..U+07FF)
-            if (i + 1 < len && (utf8[i+1] & 0xC0) == 0x80) {
-                uint32_t cp = ((c & 0x1F) << 6) | (utf8[i+1] & 0x3F);
-                if (cp >= 0x80) {
-                    u16_buf[u16_len++] = (jchar) cp;
-                } else {
-                    u16_buf[u16_len++] = 0xFFFD; // Overlong 2-byte sequence is invalid in UTF-8
-                }
-                i += 2;
-            } else {
-                u16_buf[u16_len++] = 0xFFFD; // Invalid continuation byte
-                i++;
-            }
-        } else if ((c & 0xF0) == 0xE0) { // 3-byte sequence (U+0800..U+FFFF)
-            if (i + 2 < len && (utf8[i+1] & 0xC0) == 0x80 && (utf8[i+2] & 0xC0) == 0x80) {
-                uint32_t cp = ((c & 0x0F) << 12) | ((utf8[i+1] & 0x3F) << 6) | (utf8[i+2] & 0x3F);
-                if (cp < 0x800 || (cp >= 0xD800 && cp <= 0xDFFF)) {
-                    u16_buf[u16_len++] = 0xFFFD; // Overlong sequence or surrogate range is invalid in UTF-8
-                } else {
-                    u16_buf[u16_len++] = (jchar) cp;
-                }
-                i += 3;
-            } else {
-                u16_buf[u16_len++] = 0xFFFD;
-                i++;
-            }
-        } else if ((c & 0xF8) == 0xF0) { // 4-byte sequence (U+10000..U+10FFFF, e.g. Emojis)
-            if (i + 3 < len && (utf8[i+1] & 0xC0) == 0x80 && (utf8[i+2] & 0xC0) == 0x80 && (utf8[i+3] & 0xC0) == 0x80) {
-                uint32_t cp = ((c & 0x07) << 18) | ((utf8[i+1] & 0x3F) << 12) | ((utf8[i+2] & 0x3F) << 6) | (utf8[i+3] & 0x3F);
-                if (cp >= 0x10000 && cp <= 0x10FFFF) {
-                    cp -= 0x10000;
-                    u16_buf[u16_len++] = (jchar) (0xD800 + (cp >> 10));
-                    u16_buf[u16_len++] = (jchar) (0xDC00 + (cp & 0x3FF));
-                } else {
-                    u16_buf[u16_len++] = 0xFFFD;
-                }
-                i += 4;
-            } else {
-                u16_buf[u16_len++] = 0xFFFD;
-                i++;
-            }
-        } else {
+        char16_t c16 = 0;
+        size_t rc = mbrtoc16(&c16, utf8 + i, len - i, &ps);
+
+        if (rc == (size_t)-1) {
+            // Encoding error: invalid UTF-8 byte, emit replacement char U+FFFD
             u16_buf[u16_len++] = 0xFFFD;
+            memset(&ps, 0, sizeof(ps));
             i++;
+        } else if (rc == (size_t)-2) {
+            // Truncated multi-byte sequence at buffer end
+            u16_buf[u16_len++] = 0xFFFD;
+            break;
+        } else if (rc == (size_t)-3) {
+            // Emits 2nd surrogate pair character (0 bytes consumed from input)
+            u16_buf[u16_len++] = (jchar) c16;
+        } else if (rc == 0) {
+            u16_buf[u16_len++] = 0;
+            i++;
+        } else {
+            u16_buf[u16_len++] = (jchar) c16;
+            i += rc;
         }
+    }
+
+    char16_t pending_c16 = 0;
+    while (mbrtoc16(&pending_c16, "", 0, &ps) == (size_t)-3) {
+        u16_buf[u16_len++] = (jchar) pending_c16;
     }
 
     jstring res = (*env)->NewString(env, u16_buf, (jsize) u16_len);
@@ -866,10 +889,6 @@ Java_com_whispercpp_java_whisper_WhisperLib_getTextSegmentTokens(
         if (token_data.id >= eot) {
             continue;
         }
-        const char *text = whisper_full_get_token_text(context, index, i);
-        if (!text || text[0] == '\0') {
-            continue;
-        }
         valid_count++;
     }
 
@@ -898,7 +917,7 @@ Java_com_whispercpp_java_whisper_WhisperLib_getTextSegmentTokens(
     size_t carry_len = 0;
 
     int idx = 0;
-    for (int i = 0; i < n_tokens && idx < valid_count; i++) {
+    for (int i = 0; i < n_tokens; i++) {
         whisper_token_data token_data = whisper_full_get_token_data(context, index, i);
         if (token_data.id >= eot) {
             continue;
@@ -926,28 +945,11 @@ Java_com_whispercpp_java_whisper_WhisperLib_getTextSegmentTokens(
         carry_len = 0;
 
         if (i < n_tokens - 1 && combined_len > 0) {
-            unsigned char last1 = (unsigned char) combined[combined_len - 1];
-            if (last1 >= 0xC0) {
-                carry_len = 1;
-                carry_buf[0] = combined[combined_len - 1];
-                emit_len = combined_len - 1;
-            } else if (combined_len >= 2) {
-                unsigned char last2 = (unsigned char) combined[combined_len - 2];
-                if ((((last2 & 0xF0) == 0xE0) || ((last2 & 0xF8) == 0xF0)) && (last1 & 0xC0) == 0x80) {
-                    carry_len = 2;
-                    carry_buf[0] = combined[combined_len - 2];
-                    carry_buf[1] = combined[combined_len - 1];
-                    emit_len = combined_len - 2;
-                } else if (combined_len >= 3) {
-                    unsigned char last3 = (unsigned char) combined[combined_len - 3];
-                    if ((last3 & 0xF8) == 0xF0 && (last2 & 0xC0) == 0x80 && (last1 & 0xC0) == 0x80) {
-                        carry_len = 3;
-                        carry_buf[0] = combined[combined_len - 3];
-                        carry_buf[1] = combined[combined_len - 2];
-                        carry_buf[2] = combined[combined_len - 1];
-                        emit_len = combined_len - 3;
-                    }
-                }
+            utf8_find_valid_boundary(combined, combined_len, &emit_len, &carry_len);
+            if (carry_len > 0 && carry_len < sizeof(carry_buf)) {
+                memcpy(carry_buf, combined + emit_len, carry_len);
+            } else {
+                carry_len = 0;
             }
         }
 
