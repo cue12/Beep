@@ -18,6 +18,7 @@ import il.co.bensavit.beep.utils.AssetUtils;
 import il.co.bensavit.beep.utils.FileUtils;
 import il.co.bensavit.beep.utils.Logger;
 import il.co.bensavit.beep.utils.StorageUtils;
+import il.co.bensavit.beep.utils.WavHeaderValidator;
 
 /**
  * Manages the shared audio history directory lifecycle, including sample audio seeding,
@@ -91,9 +92,9 @@ public class SharedHistoryStorage {
         try {
             executorService.execute(() -> {
                 File sampleFile = new File(sharedDir, SAMPLE_FILE_NAME);
-                if (!sampleFile.exists() || sampleFile.length() == 0) {
+                if (!sampleFile.exists() || sampleFile.length() == 0 || !WavHeaderValidator.is16kHzMonoWav(sampleFile)) {
                     if (sampleFile.exists() && !sampleFile.delete()) {
-                        Logger.w(TAG, "Failed to delete corrupted or empty sample file before re-copying");
+                        Logger.w(TAG, "Failed to delete corrupted or non-16kHz sample file before re-copying");
                     }
                     AssetUtils.copyFileFromAssets(appContext, SAMPLE_ASSET_PATH, sampleFile);
                 }

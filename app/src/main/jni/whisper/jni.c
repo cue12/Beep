@@ -933,25 +933,19 @@ Java_com_whispercpp_java_whisper_WhisperLib_getTextSegmentTokens(
                 emit_len = combined_len - 1;
             } else if (combined_len >= 2) {
                 unsigned char last2 = (unsigned char) combined[combined_len - 2];
-                if ((last2 & 0xE0) == 0xE0 && (last1 & 0xC0) == 0x80 && (last2 & 0xF0) != 0xF0) {
+                if ((((last2 & 0xF0) == 0xE0) || ((last2 & 0xF8) == 0xF0)) && (last1 & 0xC0) == 0x80) {
                     carry_len = 2;
                     carry_buf[0] = combined[combined_len - 2];
                     carry_buf[1] = combined[combined_len - 1];
                     emit_len = combined_len - 2;
-                } else if ((last2 & 0xF0) == 0xF0) {
-                    if (combined_len >= 3) {
-                        unsigned char last3 = (unsigned char) combined[combined_len - 3];
-                        if ((last3 & 0xF0) == 0xF0 && (last2 & 0xC0) == 0x80 && (last1 & 0xC0) == 0x80) {
-                            carry_len = 3;
-                            carry_buf[0] = combined[combined_len - 3];
-                            carry_buf[1] = combined[combined_len - 2];
-                            carry_buf[2] = combined[combined_len - 1];
-                            emit_len = combined_len - 3;
-                        }
-                    } else {
-                        carry_len = combined_len;
-                        memcpy(carry_buf, combined, combined_len);
-                        emit_len = 0;
+                } else if (combined_len >= 3) {
+                    unsigned char last3 = (unsigned char) combined[combined_len - 3];
+                    if ((last3 & 0xF8) == 0xF0 && (last2 & 0xC0) == 0x80 && (last1 & 0xC0) == 0x80) {
+                        carry_len = 3;
+                        carry_buf[0] = combined[combined_len - 3];
+                        carry_buf[1] = combined[combined_len - 2];
+                        carry_buf[2] = combined[combined_len - 1];
+                        emit_len = combined_len - 3;
                     }
                 }
             }

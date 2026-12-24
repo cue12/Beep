@@ -43,7 +43,8 @@ public final class TaskResultParser {
         if (!input.contains("<") && !input.contains("&")) {
             return input;
         }
-        String prepared = HTML_COMMENT.matcher(input).replaceAll("");
+        String prepared = input.replaceAll("(?i)&lt;(/?(?:font|b|i|u|em|strong|div|span|p|br|a|h[1-6]|ul|ol|li|code|pre|table|tr|td|th|blockquote|hr|img|sub|sup|del|mark)\\b(?:(?!&lt;|&gt;)[\\s\\S])*?)&gt;", "<$1>");
+        prepared = HTML_COMMENT.matcher(prepared).replaceAll("");
         prepared = BR_TAG.matcher(prepared).replaceAll("\n");
         prepared = KNOWN_TAG.matcher(prepared).replaceAll("");
         return Parser.unescapeEntities(prepared, false);

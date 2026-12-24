@@ -217,7 +217,7 @@ public class SharedMediaImporterTest {
 
         File sampleWav = new File(storage.getSharedDir(), "sample.wav");
         assertTrue(Objects.requireNonNull(sampleWav.getParentFile()).mkdirs() || sampleWav.getParentFile().exists());
-        assertTrue(sampleWav.createNewFile());
+        createWavFile(sampleWav, 16000, (short) 1, (short) 16);
 
         SharedMediaImporter importer = new SharedMediaImporter(
                 testContext,
@@ -232,8 +232,8 @@ public class SharedMediaImporterTest {
                 File target = new File(storage.getSharedDir(), fileName);
                 try {
                     assertTrue(target.getParentFile().mkdirs() || target.getParentFile().exists());
-                    assertTrue(target.createNewFile());
-                } catch (IOException e) {
+                    createWavFile(target, 16000, (short) 1, (short) 16);
+                } catch (Exception e) {
                     return null;
                 }
                 return target;
@@ -302,7 +302,7 @@ public class SharedMediaImporterTest {
 
         File sampleWav = new File(storage.getSharedDir(), "sample_err.wav");
         assertTrue(Objects.requireNonNull(sampleWav.getParentFile()).mkdirs() || sampleWav.getParentFile().exists());
-        assertTrue(sampleWav.createNewFile());
+        createWavFile(sampleWav, 16000, (short) 1, (short) 16);
 
         SharedMediaImporter importer = new SharedMediaImporter(
                 testContext,
@@ -317,8 +317,8 @@ public class SharedMediaImporterTest {
                 File target = new File(storage.getSharedDir(), fileName);
                 try {
                     assertTrue(target.getParentFile().mkdirs() || target.getParentFile().exists());
-                    assertTrue(target.createNewFile());
-                } catch (IOException e) {
+                    createWavFile(target, 16000, (short) 1, (short) 16);
+                } catch (Exception e) {
                     return null;
                 }
                 return target;
@@ -489,7 +489,7 @@ public class SharedMediaImporterTest {
 
         File existingHistoryWav = new File(storage.getSharedDir(), "existing_history.wav");
         assertTrue(Objects.requireNonNull(existingHistoryWav.getParentFile()).mkdirs() || existingHistoryWav.getParentFile().exists());
-        assertTrue(existingHistoryWav.createNewFile());
+        createWavFile(existingHistoryWav, 16000, (short) 1, (short) 16);
 
         AtomicBoolean copyCalled = new AtomicBoolean(false);
         SharedMediaImporter importer = new SharedMediaImporter(
@@ -565,8 +565,8 @@ public class SharedMediaImporterTest {
     }
 
     @Test
-    public void importUri_nonWavFileAlreadyInDestination_preservesOriginalFileOnConversion() throws Exception {
-        File filesDir = tempFolder.newFolder("files_nonwav_preserve");
+    public void importUri_non16kHzAudioFile_preservesOriginalFileOnConversion() throws Exception {
+        File filesDir = tempFolder.newFolder("files_non16k_preserve");
         Context testContext = createTestContext(filesDir);
         ExecutorService executor = Executors.newSingleThreadExecutor();
         SharedHistoryStorage storage = new SharedHistoryStorage(testContext, executor);
@@ -612,7 +612,198 @@ public class SharedMediaImporterTest {
         assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS));
 
         assertTrue("onPrepared should be called", preparedCalled.get());
-        assertTrue("Original non-WAV file in sharedDir must be preserved", existingM4a.exists());
+        assertTrue("Original non-16kHz audio file in sharedDir must be preserved", existingM4a.exists());
+    }
+
+    @Test
+    public void importUri_externalNon16kHzAudioFile_convertsAndDeletesTemporaryCopiedSourceFile() throws Exception {
+        File filesDir = tempFolder.newFolder("files_external_delete");
+        Context testContext = createTestContext(filesDir);
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        SharedHistoryStorage storage = new SharedHistoryStorage(testContext, executor);
+
+        File externalDir = tempFolder.newFolder("external_source");
+        File externalM4a = new File(externalDir, "external.m4a");
+        assertTrue(externalM4a.createNewFile());
+
+        File copiedTempM4a = new File(storage.getSharedDir(), "1700000000_external.m4a");
+        assertTrue(Objects.requireNonNull(copiedTempM4a.getParentFile()).mkdirs() || copiedTempM4a.getParentFile().exists());
+        assertTrue(copiedTempM4a.createNewFile());
+
+        File mockWav = new File(storage.getSharedDir(), "converted_external.wav");
+        assertTrue(mockWav.createNewFile());
+
+        SharedMediaImporter importer = new SharedMediaImporter(
+                testContext,
+                storage,
+                executor,
+                file -> false
+        ) {
+            @Override
+            File copyUriToSharedDir(@NonNull Uri uri, @Nullable String originalFileName) {
+                return copiedTempM4a;
+            }
+
+            @NonNull
+            @Override
+            File convertToWavAndCleanUp(@NonNull File sourceFile, boolean preserveSource) {
+                if (!preserveSource) {
+                    storage.deleteFileSync(sourceFile);
+                }
+                return mockWav;
+            }
+        };
+
+        AtomicBoolean preparedCalled = new AtomicBoolean(false);
+        importer.importUri(Uri.fromFile(externalM4a), "external.m4a", true, null, new SharedMediaImporter.ImportCallback() {
+            @Override public void onImportStarting() {}
+            @Override public void onImportRollback() {}
+            @Override public void onStageChanged(@NonNull SharedMediaImporter.ImportStage stage) {}
+            @Override
+            public void onPrepared(@NonNull File preparedFile, boolean autoTranscribe) {
+                preparedCalled.set(true);
+            }
+            @Override public void onFailed(@NonNull SharedMediaImporter.ImportError error, @Nullable Throwable cause) {}
+            @Override public void onPreparationFinished() {}
+            @Override public void onWorkerFinished() {}
+        });
+
+        executor.shutdown();
+        assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS));
+
+        assertTrue("onPrepared should be called", preparedCalled.get());
+        assertFalse("Temporary copied M4A file must be deleted after conversion", copiedTempM4a.exists());
+    }
+
+    @Test
+    public void importUri_non16kHzWavFile_convertsAndPreservesOriginalNon16kHzWavFile() throws Exception {
+        File filesDir = tempFolder.newFolder("files_non16k_wav");
+        Context testContext = createTestContext(filesDir);
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        SharedHistoryStorage storage = new SharedHistoryStorage(testContext, executor);
+
+        File non16kWav = new File(storage.getSharedDir(), "stereo_44k.wav");
+        assertTrue(Objects.requireNonNull(non16kWav.getParentFile()).mkdirs() || non16kWav.getParentFile().exists());
+        createWavFile(non16kWav, 44100, (short) 2, (short) 16);
+
+        File mock16kWav = new File(storage.getSharedDir(), "converted_16k.wav");
+        createWavFile(mock16kWav, 16000, (short) 1, (short) 16);
+
+        SharedMediaImporter importer = new SharedMediaImporter(
+                testContext,
+                storage,
+                executor,
+                file -> false
+        ) {
+            @NonNull
+            @Override
+            File convertToWavAndCleanUp(@NonNull File sourceFile, boolean preserveSource) {
+                if (!preserveSource) {
+                    storage.deleteFileSync(sourceFile);
+                }
+                return mock16kWav;
+            }
+        };
+
+        AtomicBoolean stageChangedToConverting = new AtomicBoolean(false);
+        AtomicReference<File> preparedFileRef = new AtomicReference<>();
+
+        importer.importUri(Uri.fromFile(non16kWav), "stereo_44k.wav", true, null, new SharedMediaImporter.ImportCallback() {
+            @Override public void onImportStarting() {}
+            @Override public void onImportRollback() {}
+            @Override
+            public void onStageChanged(@NonNull SharedMediaImporter.ImportStage stage) {
+                if (stage == SharedMediaImporter.ImportStage.CONVERTING) {
+                    stageChangedToConverting.set(true);
+                }
+            }
+            @Override
+            public void onPrepared(@NonNull File preparedFile, boolean autoTranscribe) {
+                preparedFileRef.set(preparedFile);
+            }
+            @Override public void onFailed(@NonNull SharedMediaImporter.ImportError error, @Nullable Throwable cause) {}
+            @Override public void onPreparationFinished() {}
+            @Override public void onWorkerFinished() {}
+        });
+
+        executor.shutdown();
+        assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS));
+
+        assertTrue("Stage must change to CONVERTING for non-16kHz WAV file", stageChangedToConverting.get());
+        assertEquals(mock16kWav, preparedFileRef.get());
+        assertTrue("Original 44.1kHz WAV file must be preserved", non16kWav.exists());
+    }
+
+    @Test
+    public void importUri_16kHzMonoWavFile_preserves16kHzMonoWavFileWithoutConversion() throws Exception {
+        File filesDir = tempFolder.newFolder("files_16k_wav");
+        Context testContext = createTestContext(filesDir);
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        SharedHistoryStorage storage = new SharedHistoryStorage(testContext, executor);
+
+        File valid16kWav = new File(storage.getSharedDir(), "valid_16k.wav");
+        assertTrue(Objects.requireNonNull(valid16kWav.getParentFile()).mkdirs() || valid16kWav.getParentFile().exists());
+        createWavFile(valid16kWav, 16000, (short) 1, (short) 16);
+
+        AtomicBoolean convertCalled = new AtomicBoolean(false);
+        SharedMediaImporter importer = new SharedMediaImporter(
+                testContext,
+                storage,
+                executor,
+                file -> false
+        ) {
+            @NonNull
+            @Override
+            File convertToWavAndCleanUp(@NonNull File sourceFile, boolean preserveSource) throws IOException {
+                convertCalled.set(true);
+                return super.convertToWavAndCleanUp(sourceFile, preserveSource);
+            }
+        };
+
+        AtomicReference<File> preparedFileRef = new AtomicReference<>();
+        importer.importUri(Uri.fromFile(valid16kWav), "valid_16k.wav", true, null, new SharedMediaImporter.ImportCallback() {
+            @Override public void onImportStarting() {}
+            @Override public void onImportRollback() {}
+            @Override public void onStageChanged(@NonNull SharedMediaImporter.ImportStage stage) {}
+            @Override
+            public void onPrepared(@NonNull File preparedFile, boolean autoTranscribe) {
+                preparedFileRef.set(preparedFile);
+            }
+            @Override public void onFailed(@NonNull SharedMediaImporter.ImportError error, @Nullable Throwable cause) {}
+            @Override public void onPreparationFinished() {}
+            @Override public void onWorkerFinished() {}
+        });
+
+        executor.shutdown();
+        assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS));
+
+        assertFalse("convertToWavAndCleanUp must not be called for valid 16kHz mono WAV file", convertCalled.get());
+        assertEquals(valid16kWav.getCanonicalFile(), preparedFileRef.get().getCanonicalFile());
+        assertTrue("Valid 16kHz mono WAV file must be preserved", valid16kWav.exists());
+    }
+
+    private void createWavFile(File file, int sampleRate, short numChannels, short bitsPerSample) throws Exception {
+        try (java.io.FileOutputStream fos = new java.io.FileOutputStream(file)) {
+            byte[] header = new byte[44];
+            java.nio.ByteBuffer bb = java.nio.ByteBuffer.wrap(header).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+            bb.put("RIFF".getBytes());
+            bb.putInt(36 + 100);
+            bb.put("WAVE".getBytes());
+            bb.put("fmt ".getBytes());
+            bb.putInt(16);
+            bb.putShort((short) 1); // PCM
+            bb.putShort(numChannels);
+            bb.putInt(sampleRate);
+            int byteRate = sampleRate * numChannels * (bitsPerSample / 8);
+            bb.putInt(byteRate);
+            short blockAlign = (short) (numChannels * (bitsPerSample / 8));
+            bb.putShort(blockAlign);
+            bb.putShort(bitsPerSample);
+            bb.put("data".getBytes());
+            bb.putInt(100);
+            fos.write(header);
+            fos.write(new byte[100]);
+        }
     }
 
     @Test
@@ -719,8 +910,8 @@ public class SharedMediaImporterTest {
                 File target = new File(storage.getSharedDir(), UUID.randomUUID().toString().substring(0, 8) + "_" + baseName);
                 try {
                     assertTrue(Objects.requireNonNull(target.getParentFile()).mkdirs() || target.getParentFile().exists());
-                    assertTrue(target.createNewFile());
-                } catch (IOException e) {
+                    createWavFile(target, 16000, (short) 1, (short) 16);
+                } catch (Exception e) {
                     return null;
                 }
                 return target;
@@ -731,7 +922,7 @@ public class SharedMediaImporterTest {
         // 1. Existing history file is marked in-flight synchronously before worker executes
         File historyWav = new File(storage.getSharedDir(), "history_inflight.wav");
         assertTrue(Objects.requireNonNull(historyWav.getParentFile()).mkdirs() || historyWav.getParentFile().exists());
-        assertTrue(historyWav.createNewFile());
+        createWavFile(historyWav, 16000, (short) 1, (short) 16);
 
         AtomicReference<File> preparedHistoryRef = new AtomicReference<>();
         importer.importUri(Uri.fromFile(historyWav), historyWav.getName(), true, null, new SharedMediaImporter.ImportCallback() {
@@ -759,6 +950,7 @@ public class SharedMediaImporterTest {
 
         // 2. Temporary recorder WAV file passed as tempSourceToDeleteAfterCopy is NOT marked in-flight and is deleted after copy
         File tempRecordedWav = tempFolder.newFile("record_temp_inflight.wav");
+        createWavFile(tempRecordedWav, 16000, (short) 1, (short) 16);
         AtomicReference<File> preparedRecordedRef = new AtomicReference<>();
         importer.importUri(Uri.fromFile(tempRecordedWav), tempRecordedWav.getName(), true, tempRecordedWav, new SharedMediaImporter.ImportCallback() {
             @Override public void onImportStarting() {}

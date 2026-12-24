@@ -39,6 +39,8 @@ import org.robolectric.shadows.util.DataSource;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
@@ -224,7 +226,23 @@ public class AudioRecordDialogSetupTest {
         assertTrue(sharedDir.exists() || sharedDir.mkdirs());
         File wavFile = new File(sharedDir, name);
         try (FileOutputStream fos = new FileOutputStream(wavFile)) {
-            fos.write(new byte[128]);
+            byte[] header = new byte[44];
+            ByteBuffer bb = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN);
+            bb.put("RIFF".getBytes(StandardCharsets.US_ASCII));
+            bb.putInt(36 + 100);
+            bb.put("WAVE".getBytes(StandardCharsets.US_ASCII));
+            bb.put("fmt ".getBytes(StandardCharsets.US_ASCII));
+            bb.putInt(16);
+            bb.putShort((short) 1); // PCM
+            bb.putShort((short) 1); // Mono
+            bb.putInt(16000); // 16kHz
+            bb.putInt(32000); // ByteRate
+            bb.putShort((short) 2); // BlockAlign
+            bb.putShort((short) 16); // BitsPerSample
+            bb.put("data".getBytes(StandardCharsets.US_ASCII));
+            bb.putInt(100);
+            fos.write(header);
+            fos.write(new byte[100]);
         }
         return wavFile;
     }
@@ -1152,9 +1170,8 @@ public class AudioRecordDialogSetupTest {
         modelList.performItemClick(modelList.getAdapter().getView(baseIndex, null, modelList), baseIndex, baseIndex);
         fragmentManager.executePendingTransactions();
         Shadows.shadowOf(Looper.getMainLooper()).idle();
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
         for (int i = 0; i < 50; i++) {
-            org.robolectric.shadows.ShadowLooper.idleMainLooper();
-            org.robolectric.shadows.ShadowLooper.runUiThreadTasksIncludingDelayedTasks();
             Shadows.shadowOf(Looper.getMainLooper()).idle();
             fragmentManager.executePendingTransactions();
             if (taskRepository.getTasksSnapshot().size() >= 2) {
@@ -1162,8 +1179,6 @@ public class AudioRecordDialogSetupTest {
             }
             try { Thread.sleep(20); } catch (InterruptedException ignored) {}
         }
-        org.robolectric.shadows.ShadowLooper.idleMainLooper();
-        org.robolectric.shadows.ShadowLooper.runUiThreadTasksIncludingDelayedTasks();
         Shadows.shadowOf(Looper.getMainLooper()).idle();
         fragmentManager.executePendingTransactions();
 
@@ -1176,7 +1191,7 @@ public class AudioRecordDialogSetupTest {
         for (TaskEntry entry : tasks) {
             if (!"task-bare-a".equals(entry.taskKey)
                     && entry.file != null
-                    && fileB.getAbsolutePath().equals(entry.file.getAbsolutePath())
+                    && fileB.getCanonicalPath().equals(entry.file.getCanonicalPath())
                     && entry.status == TaskStatus.RUNNING
                     && entry.executionConfig != null
                     && !entry.executionConfig.useGemini
@@ -1266,7 +1281,23 @@ public class AudioRecordDialogSetupTest {
         // 2. Verify Recorder Mode: Transcribe creates a NEW file in sharedDir from the temporary recording
         File tempRecordedFile = new File(activity.getCacheDir(), "recording_temp.wav");
         try (FileOutputStream fos = new FileOutputStream(tempRecordedFile)) {
-            fos.write(new byte[128]);
+            byte[] header = new byte[44];
+            ByteBuffer bb = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN);
+            bb.put("RIFF".getBytes(StandardCharsets.US_ASCII));
+            bb.putInt(36 + 100);
+            bb.put("WAVE".getBytes(StandardCharsets.US_ASCII));
+            bb.put("fmt ".getBytes(StandardCharsets.US_ASCII));
+            bb.putInt(16);
+            bb.putShort((short) 1); // PCM
+            bb.putShort((short) 1); // Mono
+            bb.putInt(16000); // 16kHz
+            bb.putInt(32000); // ByteRate
+            bb.putShort((short) 2); // BlockAlign
+            bb.putShort((short) 16); // BitsPerSample
+            bb.put("data".getBytes(StandardCharsets.US_ASCII));
+            bb.putInt(100);
+            fos.write(header);
+            fos.write(new byte[100]);
         }
         assertTrue(tempRecordedFile.exists());
 

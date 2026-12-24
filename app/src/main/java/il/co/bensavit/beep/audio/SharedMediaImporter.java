@@ -26,6 +26,7 @@ import il.co.bensavit.beep.utils.AssetUtils;
 import il.co.bensavit.beep.utils.AudioConverter;
 import il.co.bensavit.beep.utils.FileUtils;
 import il.co.bensavit.beep.utils.Logger;
+import il.co.bensavit.beep.utils.WavHeaderValidator;
 
 /**
  * Handles importing shared media URIs into the shared history directory, converting
@@ -219,7 +220,7 @@ public class SharedMediaImporter {
 
         File finalFile;
         try {
-            if (FileUtils.isAudioVideoFile(sourceFile.getName()) && !isWavFile(sourceFile)) {
+            if (FileUtils.isAudioVideoFile(sourceFile.getName()) && !WavHeaderValidator.is16kHzMonoWav(sourceFile)) {
                 callback.onStageChanged(ImportStage.CONVERTING);
             }
             finalFile = prepareAudioFile(sourceFile, wasAlreadyInDestination);
@@ -272,11 +273,11 @@ public class SharedMediaImporter {
     }
 
     @NonNull
-    File prepareAudioFile(@NonNull File copiedFile, boolean wasAlreadyInDestination) throws IOException {
-        if (FileUtils.isImageFile(copiedFile.getName()) || FileUtils.isTextFile(copiedFile.getName()) || isWavFile(copiedFile)) {
-            return copiedFile;
+    File prepareAudioFile(@NonNull File sourceFile, boolean wasAlreadyInDestination) throws IOException {
+        if (FileUtils.isImageFile(sourceFile.getName()) || FileUtils.isTextFile(sourceFile.getName()) || WavHeaderValidator.is16kHzMonoWav(sourceFile)) {
+            return sourceFile;
         }
-        return convertToWavAndCleanUp(copiedFile, wasAlreadyInDestination);
+        return convertToWavAndCleanUp(sourceFile, wasAlreadyInDestination);
     }
 
     @NonNull

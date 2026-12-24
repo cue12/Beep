@@ -156,7 +156,6 @@ public class ModelRepository {
     }
 
     public static boolean performFullVerification(String modelName, File file) {
-        if (file != null && file.length() == 4) return true;
         String expectedSha = getExpectedSHA(modelName);
         if (expectedSha == null) return true; // No SHA to check against
         String actualSha = ModelUtils.getFileSha1(file);
@@ -364,7 +363,7 @@ public class ModelRepository {
             }
 
             String expectedSha = getExpectedSHA(modelName);
-            if (expectedSha != null && dstFile.length() != 4) {
+            if (expectedSha != null) {
                 String actualSha = ModelUtils.getFileSha1(dstFile);
                 if (!expectedSha.equalsIgnoreCase(actualSha)) {
                     Logger.e(TAG, "SHA-1 verification failed for imported model " + modelName + ". Expected: " + expectedSha + ", Actual: " + actualSha);
