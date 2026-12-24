@@ -256,6 +256,7 @@ public class WhisperContext implements AutoCloseable {
     }
   }
 
+  @androidx.annotation.VisibleForTesting
   public static WhisperContext createForTesting(long ptr) {
     return new WhisperContext(ptr);
   }

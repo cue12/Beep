@@ -33,6 +33,7 @@ public class TranscriptionOptionsDialogFragment extends DialogFragment {
     private static final String KEY_SWITCH_STATE = "switch_summary_state";
     private static final String KEY_SWITCH_VIBRATION_STATE = "switch_vibration_state";
     private static final String KEY_SWITCH_AUTO_COPY_STATE = "switch_auto_copy_state";
+    private static final String KEY_SWITCH_CONFIDENCE_COLORING_STATE = "switch_confidence_coloring_state";
     private static final String KEY_SELECTED_TIMEOUT = "selected_timeout";
     private static final String KEY_SHOW_TIMEOUT_PICKER = "show_timeout_picker";
 
@@ -42,6 +43,7 @@ public class TranscriptionOptionsDialogFragment extends DialogFragment {
     private SwitchMaterial switchSummary;
     private SwitchMaterial switchVibration;
     private SwitchMaterial switchAutoCopy;
+    private SwitchMaterial switchConfidenceColoring;
     private TextView textTimeoutSummary;
     private int selectedTimeoutMinutes;
     private Dialog activeTimeoutPickerDialog;
@@ -54,6 +56,7 @@ public class TranscriptionOptionsDialogFragment extends DialogFragment {
         View view = getLayoutInflater().inflate(R.layout.dialog_transcription_options, null);
         switchVibration = view.findViewById(R.id.switch_vibration);
         switchAutoCopy = view.findViewById(R.id.switch_auto_copy);
+        switchConfidenceColoring = view.findViewById(R.id.switch_confidence_coloring);
         switchSummary = view.findViewById(R.id.switch_summary);
         textTimeoutSummary = view.findViewById(R.id.text_timeout_summary);
         View layoutTimeoutOption = view.findViewById(R.id.layout_timeout_option);
@@ -61,6 +64,9 @@ public class TranscriptionOptionsDialogFragment extends DialogFragment {
         view.findViewById(R.id.text_vibration_summary).setOnClickListener(v -> switchVibration.toggle());
         if (view.findViewById(R.id.text_auto_copy_summary) != null) {
             view.findViewById(R.id.text_auto_copy_summary).setOnClickListener(v -> switchAutoCopy.toggle());
+        }
+        if (view.findViewById(R.id.text_confidence_coloring_summary) != null && switchConfidenceColoring != null) {
+            view.findViewById(R.id.text_confidence_coloring_summary).setOnClickListener(v -> switchConfidenceColoring.toggle());
         }
         view.findViewById(R.id.text_summary_summary).setOnClickListener(v -> switchSummary.toggle());
 
@@ -74,6 +80,13 @@ public class TranscriptionOptionsDialogFragment extends DialogFragment {
                 : viewModel.isAutoCopyEnabled();
         if (switchAutoCopy != null) {
             switchAutoCopy.setChecked(initialAutoCopyChecked);
+        }
+
+        boolean initialConfidenceColoringChecked = (savedInstanceState != null)
+                ? savedInstanceState.getBoolean(KEY_SWITCH_CONFIDENCE_COLORING_STATE, viewModel.isConfidenceColoringEnabled())
+                : viewModel.isConfidenceColoringEnabled();
+        if (switchConfidenceColoring != null) {
+            switchConfidenceColoring.setChecked(initialConfidenceColoringChecked);
         }
 
         boolean initialChecked = (savedInstanceState != null)
@@ -103,6 +116,9 @@ public class TranscriptionOptionsDialogFragment extends DialogFragment {
                     viewModel.setVibrationEnabled(switchVibration.isChecked());
                     if (switchAutoCopy != null) {
                         viewModel.setAutoCopyEnabled(switchAutoCopy.isChecked());
+                    }
+                    if (switchConfidenceColoring != null) {
+                        viewModel.setConfidenceColoringEnabled(switchConfidenceColoring.isChecked());
                     }
                     viewModel.setTranscriptionTimeoutMinutes(selectedTimeoutMinutes);
                 })
@@ -166,6 +182,9 @@ public class TranscriptionOptionsDialogFragment extends DialogFragment {
         }
         if (switchAutoCopy != null) {
             outState.putBoolean(KEY_SWITCH_AUTO_COPY_STATE, switchAutoCopy.isChecked());
+        }
+        if (switchConfidenceColoring != null) {
+            outState.putBoolean(KEY_SWITCH_CONFIDENCE_COLORING_STATE, switchConfidenceColoring.isChecked());
         }
         outState.putInt(KEY_SELECTED_TIMEOUT, selectedTimeoutMinutes);
         outState.putBoolean(KEY_SHOW_TIMEOUT_PICKER, activeTimeoutPickerDialog != null && activeTimeoutPickerDialog.isShowing());

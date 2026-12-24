@@ -55,13 +55,7 @@ public class WhisperSegment {
   }
 
   public String getColoredSentence() {
-    if (coloredSentence != null) {
-      return coloredSentence;
-    }
-    if (tokens != null && !tokens.isEmpty()) {
-      return il.co.bensavit.beep.services.TranscriptionResultFormatter.formatColoredTokens(tokens);
-    }
-    return sentence;
+    return coloredSentence != null ? coloredSentence : sentence;
   }
 
   public List<WhisperToken> getTokens() {

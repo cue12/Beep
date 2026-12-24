@@ -109,6 +109,7 @@ Responsible for handling user interactions, rendering system state, managing the
   * Orchestrates interactive user onboarding prompts via `MaterialTapTargetPrompt`.
 * **[MainViewModel](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/MainViewModel.java)**:
   * Presentation state facade exposing reactive `LiveData` streams (`taskUiItems`, `newlyAddedTaskKey`, `isProgressVisible`, `isGeminiSelected`, `currentModelName`, `downloadProgress`, `userMessage`, `appExecutionState`).
+  * Authoritative Single Source of Truth (SSOT) for global offline model change locking via `isOfflineTransactionOrShareEventActive()`, isolating model modification guards from general task execution busy locks (`isExecutionBusy()`) to ensure parked `MODEL_MISSING` tasks do not lock unrelated UI controls.
   * Manages audio/video file conversion and preparation pipelines (`prepareAudioFile`), standardizing incoming non-WAV media files to 16kHz mono WAV format via `AudioConverter` and starting transcription tasks directly via `TaskExecutionCoordinator`.
   * Combines `TaskRepository.getTasksLiveData()`, sort order, active model defaults, and transient in-memory `TaskProgress` via `MediatorLiveData<List<TaskCardUiState>>` and `TaskCardUiStateMapper`.
 * **[TaskExecutionCoordinator](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/TaskExecutionCoordinator.java)**:
@@ -163,7 +164,7 @@ Acts as the operational core, routing requests between offline C++ inference and
   * **[GeminiModelFallbackPolicy](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/services/gemini/GeminiModelFallbackPolicy.java)**: SSOT for model priority ordering (`getPrioritizedModels`), quota/rate-limit error classification (`isQuotaOrRateLimitError`), and user-facing error message localization.
   * **[TranscribeWithGeminiUseCase](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/services/gemini/TranscribeWithGeminiUseCase.java)**: Stateless domain pipeline orchestrating 2-phase Gemini audio transcription + summary generation and priority model retries.
 * **[LocalWhisper](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/single/LocalWhisper.java)** (Singleton):
-  * Manages the lifecycle of the native Whisper context (`WhisperContext`).
+  * Manages the lifecycle of the native Whisper context (`WhisperContext`). Enforces a 3-minute idle auto-unload timer (`DEFAULT_IDLE_TIMEOUT_MS = 180_000L`), active task lease counting (`notifyTaskStarted` / `notifyTaskFinished`), and auto-reinitialization safeguards prior to executing native transcriptions.
 * **[TranscriptionWorker](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/services/TranscriptionWorker.java)** (`WorkManager` Worker):
   * **Engine Branching Decision Point**: Reads `KEY_USE_GEMINI` from WorkManager input data:
     - If `true`: Invokes `WhisperService.transcribeWithGemini(...)` (`TranscribeWithGeminiUseCase`).
@@ -188,6 +189,9 @@ Provides low-level interaction with hardware-accelerated binary libraries and th
   * Java wrapper holding a native C memory pointer (`long contextPtr`) to the C++ `whisper_context`.
 * **JNI Bridge (`app/src/main/jni/whisper/jni.c`) & `whisper-core`**:
   * C JNI bridge handling native callbacks (`onNewSegment`, `onProgress`), raw audio buffer copies (`float[] audioData`), multi-threaded CPU matrix multiplication, structured `WhisperToken` instantiation, and GGML tensor evaluation.
+  * **Stateful UTF-8 Token Decoding**: Preserves multi-byte UTF-8 character boundaries across BPE token splits in `getTextSegmentTokens` using a carry buffer to prevent replacement character (``) corruption.
+  * **Exception-Safe Stream Reading**: `inputStreamRead` loops over a bounded reusable byte array (`INPUT_STREAM_CHUNK_SIZE`) until requested bytes are filled, clearing pending Java JNI exceptions (`ExceptionClear`) on failure.
+  * **JNI Caching & Bounds Checking**: Validates segment index bounds (`0 <= index < whisper_full_n_segments`) and caches `WhisperToken` constructor `jmethodID` during `JNI_OnLoad`.
 
 ---
 

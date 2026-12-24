@@ -94,9 +94,9 @@ public class TaskResultParserTest {
     }
 
     @Test
-    public void stripHtml_entityEncodedHtmlTags_stripsTagsToPlainText() {
+    public void stripHtml_entityEncodedHtmlTags_preservesLiteralTags() {
         String input = "&lt;font color=\"#4CAF50\"&gt;Text&lt;/font&gt;";
-        assertEquals("Text", TaskResultParser.stripHtml(input));
+        assertEquals("<font color=\"#4CAF50\">Text</font>", TaskResultParser.stripHtml(input));
     }
 
     @Test
@@ -118,9 +118,9 @@ public class TaskResultParserTest {
     }
 
     @Test
-    public void stripHtml_encodedTagWithAmpersandInAttribute_stripsTagSafely() {
+    public void stripHtml_encodedTagWithAmpersandInAttribute_preservesLiteralAttributes() {
         String input = "&lt;a href=\"http://example.com?a=1&amp;b=2\"&gt;Link Text&lt;/a&gt;";
-        assertEquals("Link Text", TaskResultParser.stripHtml(input));
+        assertEquals("<a href=\"http://example.com?a=1&b=2\">Link Text</a>", TaskResultParser.stripHtml(input));
     }
 
     @Test
@@ -131,19 +131,19 @@ public class TaskResultParserTest {
 
     @Test
     public void stripHtml_closingBreakTags_stripsClosingBreakTags() {
-        String input = "Hello<br>world</br>&lt;br&gt;again&lt;/br&gt;";
-        assertEquals("Hello\nworld\n\nagain\n", TaskResultParser.stripHtml(input));
+        String input = "Hello<br>world</br>";
+        assertEquals("Hello\nworld\n", TaskResultParser.stripHtml(input));
     }
 
     @Test
     public void stripHtml_textWithGreaterThanSign_preservesTextAccurately() {
         String input = "Result is &lt;font color=\"red\"&gt;active&lt;/font&gt; when count &gt; 5 and val > 2";
-        assertEquals("Result is active when count > 5 and val > 2", TaskResultParser.stripHtml(input));
+        assertEquals("Result is <font color=\"red\">active</font> when count > 5 and val > 2", TaskResultParser.stripHtml(input));
     }
 
     @Test
     public void stripHtml_encodedTagWithGreaterThanInAttribute_stripsTagWithoutLeakingHtml() {
         String input = "&lt;font data-info=\"val > 5\" color=\"red\"&gt;Sample text&lt;/font&gt;";
-        assertEquals("Sample text", TaskResultParser.stripHtml(input));
+        assertEquals("<font data-info=\"val > 5\" color=\"red\">Sample text</font>", TaskResultParser.stripHtml(input));
     }
 }

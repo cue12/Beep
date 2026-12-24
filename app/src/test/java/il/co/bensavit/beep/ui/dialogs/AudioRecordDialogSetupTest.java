@@ -1111,7 +1111,7 @@ public class AudioRecordDialogSetupTest {
 
         File fileA = createSharedWavFile("bare_audio_a.wav");
         File fileB = createSharedWavFile("bare_audio_b.wav");
-        taskRepository.addTask(fileA, "task-bare-a");
+        taskRepository.addTask(fileA, "task-bare-a", "w1", "ggml-tiny.bin", 1000L);
 
         TestActivity activity = createResumedActivity();
         MainViewModel viewModel = new ViewModelProvider(activity).get(MainViewModel.class);

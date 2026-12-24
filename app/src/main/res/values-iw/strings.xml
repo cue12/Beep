@@ -233,6 +233,8 @@
     <string name="option_vibration_summary">הרעד את המכשיר בעת סיום התמלול (נגישות וכלי עזר).</string>
     <string name="option_auto_copy_title">העתקה אוטומטית ללוח ההעתקה</string>
     <string name="option_auto_copy_summary">העתק אוטומטית את תוצאת התמלול ללוח ההעתקה עם הסיום.</string>
+    <string name="option_confidence_coloring_title">צביעה לפי רמת ביטחון</string>
+    <string name="option_confidence_coloring_summary">הדגשת מילות התיעוד בצבעים בהתאם לרמת הביטחון של הזיהוי.</string>
     <string name="option_timeout_title">זמן קצוב לתמלול</string>
     <string name="option_timeout_summary">זמן מרבי לפני הפסקת משימת תמלול (%1$s).</string>
     <string name="timeout_minutes_format">%1$d דקות</string>

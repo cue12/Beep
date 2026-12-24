@@ -190,14 +190,16 @@ public class TranscriptionTaskViewHolder extends RecyclerView.ViewHolder {
 
         View.OnLongClickListener copyListener = v -> {
             if (boundItem == null) return true;
-            String copyText = boundItem.rawResultText != null ? boundItem.rawResultText : "";
+            String copyText = "";
             if (v instanceof TextView) {
                 CharSequence text = ((TextView) v).getText();
                 if (text != null && text.length() > 0) {
                     copyText = text.toString();
                 }
             }
-            copyText = TaskResultParser.stripHtml(copyText);
+            if (copyText.isEmpty() && boundItem.rawResultText != null) {
+                copyText = TaskResultParser.stripHtml(boundItem.rawResultText);
+            }
             if (!copyText.isEmpty()) {
                 actionListener.onCopyTextRequested(copyText);
             }

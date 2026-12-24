@@ -251,7 +251,7 @@ public class ModelDownloadManagerTest {
                 repository,
                 settingsManager,
                 listener,
-                () -> true,
+                () -> false,
                 "my_in_use_model.bin"::equals,
                 mainHandler
         );

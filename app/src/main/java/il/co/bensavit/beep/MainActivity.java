@@ -99,7 +99,6 @@ public class MainActivity extends AppCompatActivity {
     private MaterialTapTargetSequence activeTutorialSequence;
 
     private static final String TAG = "MainActivity";
-    private static final Pattern HTML_TAG_PATTERN = Pattern.compile("<[a-zA-Z/][^>]*>");
     private static final int[] BUSY_LOCKED_MENU_IDS = new int[]{
             R.id.action_select_ui_language,
             R.id.action_record_audio,
@@ -154,6 +153,7 @@ public class MainActivity extends AppCompatActivity {
         viewModel = new ViewModelProvider(this).get(MainViewModel.class);
         settingsViewModel = new ViewModelProvider(this).get(SettingsViewModel.class);
         settingsViewModel.setAdditionalLockChecker(viewModel::isExecutionBusy);
+        settingsViewModel.setOfflineModelLockChecker(viewModel::isOfflineTransactionOrShareEventActive);
 
         inAppUpdateManager = new InAppUpdateManager(this, updateActivityResultLauncher);
         inAppUpdateManager.checkForUpdates(false);
@@ -1144,9 +1144,6 @@ public class MainActivity extends AppCompatActivity {
             showSnackbar(getString(R.string.no_text_to_copy));
             return;
         }
-        if (cleanText.contains("<") && HTML_TAG_PATTERN.matcher(cleanText).find()) {
-            cleanText = HtmlCompat.fromHtml(cleanText, HtmlCompat.FROM_HTML_MODE_LEGACY).toString().trim();
-        }
         copyTranscriptionToClipboard(cleanText);
     }
 
@@ -1167,10 +1164,6 @@ public class MainActivity extends AppCompatActivity {
         String cleanText = item.parsedResult.getPrimaryText().trim();
         if (cleanText.isEmpty()) {
             return;
-        }
-
-        if (cleanText.contains("<") && HTML_TAG_PATTERN.matcher(cleanText).find()) {
-            cleanText = HtmlCompat.fromHtml(cleanText, HtmlCompat.FROM_HTML_MODE_LEGACY).toString().trim();
         }
 
         Intent sendIntent = new Intent(Intent.ACTION_SEND);
@@ -1364,6 +1357,7 @@ public class MainActivity extends AppCompatActivity {
     protected void onDestroy() {
         if (settingsViewModel != null) {
             settingsViewModel.setAdditionalLockChecker(null);
+            settingsViewModel.setOfflineModelLockChecker(null);
         }
         dismissActiveSnackbar();
         if (activeTutorialSequence != null) {

@@ -8,6 +8,9 @@
 # Keep the entire package used for Whisper JNI interactions
 -keep class com.whispercpp.java.whisper.** { *; }
 
+# WhisperToken is instantiated from native code (jni.c: FindClass + GetMethodID "<init>"), so R8 must keep its name and constructor
+-keep class il.co.bensavit.beep.bean.WhisperToken { <init>(...); }
+
 # General rule to keep names of any native methods and the classes containing them
 -keepclasseswithmembernames,includedescriptorclasses class * {
     native <methods>;

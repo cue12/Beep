@@ -108,15 +108,6 @@ public class TaskRepository {
         return false;
     }
 
-    public synchronized boolean hasPendingModelTask() {
-        for (TaskEntry entry : taskEntries) {
-            if (entry != null && entry.status == TaskStatus.MODEL_MISSING) {
-                return true;
-            }
-        }
-        return false;
-    }
-
     public synchronized int getActiveTaskCount() {
         int count = 0;
         for (TaskEntry entry : taskEntries) {

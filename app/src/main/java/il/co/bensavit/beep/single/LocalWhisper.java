@@ -184,6 +184,9 @@ public class LocalWhisper {
         // Initialize WhisperContext which triggers JNI model loading
         whisperContext = WhisperContext.createContextFromFile(realModelFilePath);
         Logger.i("LocalWhisper", "Native Whisper context successfully initialized for: " + realModelFilePath);
+        if (activeTaskCount == 0) {
+          scheduleIdleUnload();
+        }
       } catch (Throwable e) {
         Logger.e("LocalWhisper", "Failed to create Whisper context from file: " + realModelFilePath + " (size: " + modelFile.length() + " bytes)", e);
         throw e;
@@ -220,6 +223,13 @@ public class LocalWhisper {
     WhisperContext ctx;
     synchronized (this) {
       notifyTaskStarted();
+      if (whisperContext == null && context != null) {
+        try {
+          init(context);
+        } catch (Exception e) {
+          Logger.e("LocalWhisper", "Auto-init failed in transcribeDataWithTime", e);
+        }
+      }
       ctx = whisperContext;
     }
     try {
@@ -241,6 +251,13 @@ public class LocalWhisper {
     WhisperContext ctx;
     synchronized (this) {
       notifyTaskStarted();
+      if (whisperContext == null && context != null) {
+        try {
+          init(context);
+        } catch (Exception e) {
+          Logger.e("LocalWhisper", "Auto-init failed in transcribeFileWithTime", e);
+        }
+      }
       ctx = whisperContext;
     }
     try {

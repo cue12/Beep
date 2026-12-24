@@ -86,10 +86,6 @@ public class NativeWhisperExecutor {
     return ServiceUtils.getStringSafely(context, resId, fallback);
   }
 
-  public void executeTranscription(File sampleFile, String language, TranscriptionCallback wrappedCallback, Context context, String requestId, TranscriptionRequestTracker requestTracker) {
-    executeTranscription(sampleFile, language, true, wrappedCallback, context, requestId, requestTracker);
-  }
-
   public void executeTranscription(File sampleFile, String language, boolean confidenceColoringEnabled, TranscriptionCallback wrappedCallback, Context context, String requestId, TranscriptionRequestTracker requestTracker) {
     prepareForNewTask();
     if (context == null) {

@@ -174,7 +174,7 @@ public class ModelDownloadManager {
             return;
         }
 
-        final boolean initializeNativeNow = persistAsGlobalDefault && !isTranscriptionRunningSupplier.getAsBoolean();
+        final boolean initializeNativeNow = persistAsGlobalDefault;
         if (Looper.myLooper() == Looper.getMainLooper()) {
             _loadingModelName.setValue(modelName);
         } else {
@@ -302,6 +302,17 @@ public class ModelDownloadManager {
 
         final String initialModelName = ModelRepository.resolveFileNameFromUri(context, uri);
 
+        if (persistAsGlobalDefault && isTranscriptionRunningSupplier.getAsBoolean()) {
+            eventListener.showUserMessage(getStringSafely(
+                    R.string.cannot_change_offline_model_while_active,
+                    "Cannot change offline model while an offline transaction or share event is active."
+            ));
+            if (onCompleteConsumer != null) {
+                onCompleteConsumer.accept(false);
+            }
+            return;
+        }
+
         if (isModelInUsePredicate.test(initialModelName)) {
             eventListener.showUserMessage(getStringSafely(
                     R.string.cannot_import_model_in_use,
@@ -314,7 +325,7 @@ public class ModelDownloadManager {
             return;
         }
 
-        final boolean initializeNativeNow = persistAsGlobalDefault && !isTranscriptionRunningSupplier.getAsBoolean();
+        final boolean initializeNativeNow = persistAsGlobalDefault;
         if (Looper.myLooper() == Looper.getMainLooper()) {
             _loadingModelName.setValue(initialModelName);
         } else {

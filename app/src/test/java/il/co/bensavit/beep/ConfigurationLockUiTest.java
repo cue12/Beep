@@ -504,7 +504,8 @@ public class ConfigurationLockUiTest {
         settingsManager.setModelName("ggml-base.bin");
 
         File pendingFile = tempFolder.newFile("pending_share.wav");
-        taskRepository.addPendingModelTask(pendingFile, "task_pending_share", null, 1000L);
+        mainViewModel.updateExecutionState(AppExecutionState.TRANSCRIBING);
+        mainViewModel.setPendingSharedModelTaskEventForTesting(new MainViewModel.PendingSharedModelTaskEvent("task_pending_share", pendingFile));
         Shadows.shadowOf(Looper.getMainLooper()).idle();
 
         assertTrue("Share event in offline mode must report active", mainViewModel.isOfflineTransactionOrShareEventActive());
@@ -556,5 +557,17 @@ public class ConfigurationLockUiTest {
         settingsVm.setCurrentModelName("ggml-small.bin");
         Shadows.shadowOf(Looper.getMainLooper()).idle();
         assertEquals("Global model must update to ggml-small.bin", "ggml-small.bin", settingsManager.getModelName());
+    }
+
+    @Test
+    public void isExecutionBusy_whenModelMissingTaskExists_returnsFalseAndLeavesGeneralControlsUnlocked() throws IOException {
+        MainActivity activity = createMainActivity();
+        MainViewModel mainViewModel = new ViewModelProvider(activity).get(MainViewModel.class);
+
+        File file = tempFolder.newFile("model_missing_parked.wav");
+        taskRepository.addPendingModelTask(file, "task_parked_missing", "ggml-base.bin", 1000L);
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+
+        assertFalse("Parked MODEL_MISSING task must NOT lock general app execution busy state", mainViewModel.isExecutionBusy());
     }
 }

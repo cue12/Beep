@@ -17,6 +17,7 @@
 
 JavaVM * g_vm = NULL;
 jclass g_token_class = NULL;
+jmethodID g_token_ctor = NULL;
 
 JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM * vm, void * reserved) {
     UNUSED(reserved);
@@ -29,6 +30,15 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM * vm, void * reserved) {
         if (local_cls) {
             g_token_class = (jclass) (*env)->NewGlobalRef(env, local_cls);
             (*env)->DeleteLocalRef(env, local_cls);
+            if (g_token_class) {
+                g_token_ctor = (*env)->GetMethodID(env, g_token_class, "<init>", "(Ljava/lang/String;FJJ)V");
+                if (!g_token_ctor) {
+                    if ((*env)->ExceptionCheck(env)) {
+                        (*env)->ExceptionClear(env);
+                    }
+                    LOGW("Failed to find WhisperToken constructor in JNI_OnLoad");
+                }
+            }
         } else {
             if ((*env)->ExceptionCheck(env)) {
                 (*env)->ExceptionClear(env);
@@ -49,30 +59,20 @@ static inline int max(int a, int b) {
 }
 
 /**
- * Safely converts a standard UTF-8 C-string to a Java jstring using UTF-16 code units (NewString).
+ * Safely converts a standard UTF-8 byte sequence of known length to a Java jstring using UTF-16 code units (NewString).
  * Handles 4-byte UTF-8 sequences (emojis, non-BMP characters) by converting them into UTF-16 surrogate pairs,
  * and replaces malformed/invalid UTF-8 byte sequences with U+FFFD (the Unicode replacement character)
  * without triggering JNI Modified UTF-8 CheckJNI aborts or crashes.
  */
-static jstring to_jstring_utf8(JNIEnv *env, const char *utf8) {
-    if (!utf8) {
-        return (*env)->NewStringUTF(env, "");
-    }
-
-    size_t len = strlen(utf8);
-    if (len == 0) {
+static jstring to_jstring_utf8_n(JNIEnv *env, const char *utf8, size_t len) {
+    if (!utf8 || len == 0) {
         return (*env)->NewStringUTF(env, "");
     }
 
     // Maximum UTF-16 length is 2 * len (for 4-byte sequences creating 2 jchars)
     jchar *u16_buf = (jchar *) malloc(len * sizeof(jchar) * 2);
     if (!u16_buf) {
-        jstring str = (*env)->NewStringUTF(env, utf8);
-        if ((*env)->ExceptionCheck(env)) {
-            (*env)->ExceptionClear(env);
-            return (*env)->NewStringUTF(env, "");
-        }
-        return str;
+        return (*env)->NewStringUTF(env, "");
     }
 
     size_t u16_len = 0;
@@ -138,47 +138,66 @@ static jstring to_jstring_utf8(JNIEnv *env, const char *utf8) {
     return res;
 }
 
+static jstring to_jstring_utf8(JNIEnv *env, const char *utf8) {
+    return to_jstring_utf8_n(env, utf8, utf8 ? strlen(utf8) : 0);
+}
+
+#define INPUT_STREAM_CHUNK_SIZE (256 * 1024)
+
 struct input_stream_context {
     size_t offset;
     JNIEnv * env;
     jobject input_stream;
+    jbyteArray chunk;
+    bool failed;
 
     jmethodID mid_available;
     jmethodID mid_read;
 };
 
+/**
+ * Fills the whole requested range (the whisper.cpp loader ignores short reads) by looping over a
+ * bounded, reusable Java chunk. Returns fewer bytes only on EOF or after a Java exception, which is cleared.
+ */
 size_t inputStreamRead(void * ctx, void * output, size_t read_size) {
     struct input_stream_context* is = (struct input_stream_context*)ctx;
-    if (!is || !is->input_stream || read_size == 0) {
+    if (!is || !is->input_stream || !is->chunk || is->failed || read_size == 0) {
         return 0;
     }
 
-    jbyteArray byte_array = (*is->env)->NewByteArray(is->env, (jsize) read_size);
-    if (!byte_array) {
-        return 0;
+    size_t total = 0;
+    while (total < read_size) {
+        size_t remaining = read_size - total;
+        jint want = (jint) (remaining < (size_t) INPUT_STREAM_CHUNK_SIZE ? remaining : (size_t) INPUT_STREAM_CHUNK_SIZE);
+        jint n_read = (*is->env)->CallIntMethod(is->env, is->input_stream, is->mid_read, is->chunk, 0, want);
+        if ((*is->env)->ExceptionCheck(is->env)) {
+            (*is->env)->ExceptionClear(is->env);
+            is->failed = true;
+            break;
+        }
+        if (n_read <= 0) {
+            break;
+        }
+        (*is->env)->GetByteArrayRegion(is->env, is->chunk, 0, n_read, (jbyte *) ((char *) output + total));
+        total += (size_t) n_read;
     }
 
-    jint n_read = (*is->env)->CallIntMethod(is->env, is->input_stream, is->mid_read, byte_array, 0, (jsize) read_size);
-    if (n_read <= 0) {
-        (*is->env)->DeleteLocalRef(is->env, byte_array);
-        return 0;
-    }
-
-    jbyte* byte_array_elements = (*is->env)->GetByteArrayElements(is->env, byte_array, NULL);
-    memcpy(output, byte_array_elements, n_read);
-    (*is->env)->ReleaseByteArrayElements(is->env, byte_array, byte_array_elements, JNI_ABORT);
-
-    (*is->env)->DeleteLocalRef(is->env, byte_array);
-
-    is->offset += n_read;
-
-    return (size_t) n_read;
+    is->offset += total;
+    return total;
 }
 
 bool inputStreamEof(void * ctx) {
     struct input_stream_context* is = (struct input_stream_context*)ctx;
+    if (!is || is->failed) {
+        return true;
+    }
 
     jint result = (*is->env)->CallIntMethod(is->env, is->input_stream, is->mid_available);
+    if ((*is->env)->ExceptionCheck(is->env)) {
+        (*is->env)->ExceptionClear(is->env);
+        is->failed = true;
+        return true;
+    }
     return result <= 0;
 }
 
@@ -206,6 +225,16 @@ Java_com_whispercpp_java_whisper_WhisperLib_initContextFromInputStream(
     jclass cls = (*env)->GetObjectClass(env, input_stream);
     inp_ctx.mid_available = (*env)->GetMethodID(env, cls, "available", "()I");
     inp_ctx.mid_read = (*env)->GetMethodID(env, cls, "read", "([BII)I");
+    inp_ctx.chunk = (*env)->NewByteArray(env, INPUT_STREAM_CHUNK_SIZE);
+    if (!inp_ctx.mid_available || !inp_ctx.mid_read || !inp_ctx.chunk) {
+        if ((*env)->ExceptionCheck(env)) {
+            (*env)->ExceptionClear(env);
+        }
+        LOGW("Failed to prepare InputStream access in initContextFromInputStream");
+        if (inp_ctx.chunk) (*env)->DeleteLocalRef(env, inp_ctx.chunk);
+        (*env)->DeleteLocalRef(env, cls);
+        return 0;
+    }
 
     loader.context = &inp_ctx;
     loader.read = inputStreamRead;
@@ -215,6 +244,7 @@ Java_com_whispercpp_java_whisper_WhisperLib_initContextFromInputStream(
     loader.eof(loader.context);
 
     context = whisper_init(&loader);
+    (*env)->DeleteLocalRef(env, inp_ctx.chunk);
     (*env)->DeleteLocalRef(env, cls);
     return (jlong) context;
 }
@@ -817,6 +847,12 @@ Java_com_whispercpp_java_whisper_WhisperLib_getTextSegmentTokens(
         return (*env)->NewObjectArray(env, 0, g_token_class, NULL);
     }
 
+    int total_segments = whisper_full_n_segments(context);
+    if (index < 0 || index >= total_segments) {
+        LOGW("Invalid segment index %d in getTextSegmentTokens (total segments: %d)", index, total_segments);
+        return (*env)->NewObjectArray(env, 0, g_token_class, NULL);
+    }
+
     int n_tokens = whisper_full_n_tokens(context, index);
     if (n_tokens <= 0) {
         return (*env)->NewObjectArray(env, 0, g_token_class, NULL);
@@ -837,13 +873,16 @@ Java_com_whispercpp_java_whisper_WhisperLib_getTextSegmentTokens(
         valid_count++;
     }
 
-    jmethodID token_ctor = (*env)->GetMethodID(env, g_token_class, "<init>", "(Ljava/lang/String;FJJ)V");
+    jmethodID token_ctor = g_token_ctor;
     if (!token_ctor) {
-        LOGW("Failed to find WhisperToken constructor in JNI");
-        if ((*env)->ExceptionCheck(env)) {
-            (*env)->ExceptionClear(env);
+        token_ctor = (*env)->GetMethodID(env, g_token_class, "<init>", "(Ljava/lang/String;FJJ)V");
+        if (!token_ctor) {
+            LOGW("Failed to find WhisperToken constructor in JNI");
+            if ((*env)->ExceptionCheck(env)) {
+                (*env)->ExceptionClear(env);
+            }
+            return NULL;
         }
-        return NULL;
     }
 
     jobjectArray result = (*env)->NewObjectArray(env, valid_count, g_token_class, NULL);
@@ -855,6 +894,9 @@ Java_com_whispercpp_java_whisper_WhisperLib_getTextSegmentTokens(
         return NULL;
     }
 
+    char carry_buf[8];
+    size_t carry_len = 0;
+
     int idx = 0;
     for (int i = 0; i < n_tokens && idx < valid_count; i++) {
         whisper_token_data token_data = whisper_full_get_token_data(context, index, i);
@@ -862,11 +904,61 @@ Java_com_whispercpp_java_whisper_WhisperLib_getTextSegmentTokens(
             continue;
         }
         const char *text = whisper_full_get_token_text(context, index, i);
-        if (!text || text[0] == '\0') {
+        if (!text || (text[0] == '\0' && carry_len == 0)) {
             continue;
         }
 
-        jstring text_str = to_jstring_utf8(env, text);
+        size_t text_len = text ? strlen(text) : 0;
+        size_t combined_len = carry_len + text_len;
+        char *combined = (char *) malloc(combined_len + 1);
+        if (!combined) {
+            continue;
+        }
+        if (carry_len > 0) {
+            memcpy(combined, carry_buf, carry_len);
+        }
+        if (text_len > 0) {
+            memcpy(combined + carry_len, text, text_len);
+        }
+        combined[combined_len] = '\0';
+
+        size_t emit_len = combined_len;
+        carry_len = 0;
+
+        if (i < n_tokens - 1 && combined_len > 0) {
+            unsigned char last1 = (unsigned char) combined[combined_len - 1];
+            if (last1 >= 0xC0) {
+                carry_len = 1;
+                carry_buf[0] = combined[combined_len - 1];
+                emit_len = combined_len - 1;
+            } else if (combined_len >= 2) {
+                unsigned char last2 = (unsigned char) combined[combined_len - 2];
+                if ((last2 & 0xE0) == 0xE0 && (last1 & 0xC0) == 0x80 && (last2 & 0xF0) != 0xF0) {
+                    carry_len = 2;
+                    carry_buf[0] = combined[combined_len - 2];
+                    carry_buf[1] = combined[combined_len - 1];
+                    emit_len = combined_len - 2;
+                } else if ((last2 & 0xF0) == 0xF0) {
+                    if (combined_len >= 3) {
+                        unsigned char last3 = (unsigned char) combined[combined_len - 3];
+                        if ((last3 & 0xF0) == 0xF0 && (last2 & 0xC0) == 0x80 && (last1 & 0xC0) == 0x80) {
+                            carry_len = 3;
+                            carry_buf[0] = combined[combined_len - 3];
+                            carry_buf[1] = combined[combined_len - 2];
+                            carry_buf[2] = combined[combined_len - 1];
+                            emit_len = combined_len - 3;
+                        }
+                    } else {
+                        carry_len = combined_len;
+                        memcpy(carry_buf, combined, combined_len);
+                        emit_len = 0;
+                    }
+                }
+            }
+        }
+
+        jstring text_str = to_jstring_utf8_n(env, combined, emit_len);
+        free(combined);
         if (!text_str) {
             if ((*env)->ExceptionCheck(env)) {
                 (*env)->ExceptionClear(env);

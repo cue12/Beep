@@ -57,6 +57,8 @@ public class SettingsViewModel extends AndroidViewModel {
     private final BooleanSupplier baseLockSupplier;
     @Nullable
     private volatile BooleanSupplier additionalLockChecker;
+    @Nullable
+    private volatile BooleanSupplier offlineModelLockChecker;
 
     public final LiveData<Boolean> isGeminiSelected;
     public final LiveData<String> currentModelName;
@@ -67,6 +69,7 @@ public class SettingsViewModel extends AndroidViewModel {
     public final LiveData<Boolean> isGeminiSummaryEnabled;
     public final LiveData<Boolean> isVibrationEnabledLiveData;
     public final LiveData<Boolean> isAutoCopyEnabledLiveData;
+    public final LiveData<Boolean> isConfidenceColoringEnabledLiveData;
     public final LiveData<Integer> transcriptionTimeoutMinutes;
     public final LiveData<Boolean> isBareState;
 
@@ -116,6 +119,7 @@ public class SettingsViewModel extends AndroidViewModel {
         this.isGeminiSummaryEnabled = settingsManager.isGeminiSummaryEnabledLiveData;
         this.isVibrationEnabledLiveData = settingsManager.isVibrationEnabledLiveData;
         this.isAutoCopyEnabledLiveData = settingsManager.isAutoCopyEnabledLiveData;
+        this.isConfidenceColoringEnabledLiveData = settingsManager.isConfidenceColoringEnabledLiveData;
         this.transcriptionTimeoutMinutes = settingsManager.transcriptionTimeoutMinutesLiveData;
         this.isBareState = settingsManager.isBareStateLiveData;
 
@@ -127,6 +131,22 @@ public class SettingsViewModel extends AndroidViewModel {
 
     public void setAdditionalLockChecker(@Nullable BooleanSupplier additionalLockChecker) {
         this.additionalLockChecker = additionalLockChecker;
+    }
+
+    /**
+     * Lock checker dedicated to changes of the global offline model (offline transaction or share event active).
+     * Kept separate from the general configuration lock so it does not leak into unrelated settings.
+     */
+    public void setOfflineModelLockChecker(@Nullable BooleanSupplier offlineModelLockChecker) {
+        this.offlineModelLockChecker = offlineModelLockChecker;
+    }
+
+    public boolean isOfflineModelChangeLocked() {
+        if (isConfigurationLocked()) {
+            return true;
+        }
+        BooleanSupplier offlineLock = offlineModelLockChecker;
+        return offlineLock != null && offlineLock.getAsBoolean();
     }
 
     public boolean isConfigurationLocked() {
@@ -153,11 +173,15 @@ public class SettingsViewModel extends AndroidViewModel {
         return settingsManager.getModelName();
     }
 
-    public void setCurrentModelName(String modelName) {
-        if (isConfigurationLocked()) {
-            return;
+    /**
+     * @return {@code true} if the global model was updated, {@code false} if the change was blocked by the offline-model lock.
+     */
+    public boolean setCurrentModelName(String modelName) {
+        if (isOfflineModelChangeLocked()) {
+            return false;
         }
         settingsManager.setModelName(modelName);
+        return true;
     }
 
     public String getGeminiApiKey() {
@@ -216,6 +240,7 @@ public class SettingsViewModel extends AndroidViewModel {
     @Override
     protected void onCleared() {
         additionalLockChecker = null;
+        offlineModelLockChecker = null;
         fetchGeneration.incrementAndGet();
         Handler handler = mainHandler;
         if (handler != null) {
@@ -300,6 +325,14 @@ public class SettingsViewModel extends AndroidViewModel {
 
     public void setAutoCopyEnabled(boolean enabled) {
         settingsManager.setAutoCopyEnabled(enabled);
+    }
+
+    public boolean isConfidenceColoringEnabled() {
+        return settingsManager.isConfidenceColoringEnabled();
+    }
+
+    public void setConfidenceColoringEnabled(boolean enabled) {
+        settingsManager.setConfidenceColoringEnabled(enabled);
     }
 
     public int getTranscriptionTimeoutMinutes() {

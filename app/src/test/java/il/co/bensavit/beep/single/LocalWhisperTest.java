@@ -2,6 +2,7 @@ package il.co.bensavit.beep.single;
 
 import com.whispercpp.java.whisper.WhisperContext;
 
+import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
@@ -20,6 +21,18 @@ public class LocalWhisperTest {
             localWhisper.notifyTaskFinished();
         }
         localWhisper.release();
+        localWhisper.setIdleTimeoutMs(LocalWhisper.DEFAULT_IDLE_TIMEOUT_MS);
+        localWhisper.setModelPath("models/ggml-base.bin");
+    }
+
+    @After
+    public void tearDown() {
+        while (localWhisper.getActiveTaskCount() > 0) {
+            localWhisper.notifyTaskFinished();
+        }
+        localWhisper.release();
+        localWhisper.setIdleTimeoutMs(LocalWhisper.DEFAULT_IDLE_TIMEOUT_MS);
+        localWhisper.setModelPath("models/ggml-base.bin");
     }
 
     @Test

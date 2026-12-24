@@ -13,12 +13,12 @@ package il.co.bensavit.beep.bean;
  */
 public class WhisperToken {
     private static final String[] CONFIDENCE_COLORS = {
-            "#E53935", // Level 0: Red (p < ~0.58)
-            "#F57C00", // Level 1: Deep Orange (~0.58 <= p < ~0.74)
-            "#FFB300", // Level 2: Amber (~0.74 <= p < ~0.84)
-            "#FBC02D", // Level 3: Yellow (~0.84 <= p < ~0.93)
-            "#7CB342", // Level 4: Lime Green (~0.93 <= p < ~0.97)
-            "#4CAF50"  // Level 5: Green (p >= ~0.97)
+            "#E53935", // Level 0: Red (p < ~0.55)
+            "#F57C00", // Level 1: Deep Orange (~0.55 <= p < ~0.69)
+            "#FFB300", // Level 2: Amber (~0.69 <= p < ~0.79)
+            "#FBC02D", // Level 3: Yellow (~0.79 <= p < ~0.87)
+            "#7CB342", // Level 4: Lime Green (~0.87 <= p < ~0.94)
+            "#4CAF50"  // Level 5: Green (p >= ~0.94)
     };
 
     private final String text;

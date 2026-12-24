@@ -51,7 +51,7 @@ public class NativeWhisperExecutorTest {
     };
 
     File dummyFile = new File("non_existent_file.wav");
-    executor.executeTranscription(dummyFile, "en", callback, null, "req-1", new TranscriptionRequestTracker());
+    executor.executeTranscription(dummyFile, "en", true, callback, null, "req-1", new TranscriptionRequestTracker());
 
     boolean completed = latch.await(2, TimeUnit.SECONDS);
     assertTrue("Callback should be invoked for null context", completed);
@@ -61,7 +61,7 @@ public class NativeWhisperExecutorTest {
   @Test
   public void executeTranscription_nullCallbackAndNullRequestTracker_doesNotThrowNpe() {
     File dummyFile = new File("non_existent_file.wav");
-    executor.executeTranscription(dummyFile, "en", null, null, "req-2", null);
+    executor.executeTranscription(dummyFile, "en", true, null, null, "req-2", null);
   }
 
   @Test
@@ -98,7 +98,7 @@ public class NativeWhisperExecutorTest {
     };
 
     File dummyFile = new File("non_existent_file.wav");
-    customPosterExecutor.executeTranscription(dummyFile, "en", callback, null, "req-custom-poster", new TranscriptionRequestTracker());
+    customPosterExecutor.executeTranscription(dummyFile, "en", true, callback, null, "req-custom-poster", new TranscriptionRequestTracker());
 
     assertNotNull("Callback task should be posted to mainPoster", postedRunnable.get());
     postedRunnable.get().run();
@@ -109,7 +109,7 @@ public class NativeWhisperExecutorTest {
   public void executeTranscription_nullPosterConsumer_safelyHandlesExecution() {
     NativeWhisperExecutor nullPosterExecutor = new NativeWhisperExecutor(new AudioPreparer(), (Consumer<Runnable>) null);
     File dummyFile = new File("non_existent_file.wav");
-    nullPosterExecutor.executeTranscription(dummyFile, "en", null, null, "req-null-poster", new TranscriptionRequestTracker());
+    nullPosterExecutor.executeTranscription(dummyFile, "en", true, null, null, "req-null-poster", new TranscriptionRequestTracker());
     nullPosterExecutor.release();
   }
 
@@ -117,7 +117,7 @@ public class NativeWhisperExecutorTest {
   public void executeTranscription_nullHandler_safelyHandlesExecution() {
     NativeWhisperExecutor nullHandlerExecutor = new NativeWhisperExecutor(new AudioPreparer(), (Handler) null);
     File dummyFile = new File("non_existent_file.wav");
-    nullHandlerExecutor.executeTranscription(dummyFile, "en", null, null, "req-null-handler", new TranscriptionRequestTracker());
+    nullHandlerExecutor.executeTranscription(dummyFile, "en", true, null, null, "req-null-handler", new TranscriptionRequestTracker());
     nullHandlerExecutor.release();
   }
 
@@ -135,7 +135,7 @@ public class NativeWhisperExecutorTest {
     };
 
     File dummyFile = new File("non_existent_file.wav");
-    releasedExecutor.executeTranscription(dummyFile, "en", callback, null, "req-released", new TranscriptionRequestTracker());
+    releasedExecutor.executeTranscription(dummyFile, "en", true, callback, null, "req-released", new TranscriptionRequestTracker());
     assertNotNull("Callback task should have been posted", postedRunnable.get());
 
     releasedExecutor.release();
@@ -150,7 +150,7 @@ public class NativeWhisperExecutorTest {
     releasedExecutor.release();
 
     File dummyFile = new File("non_existent_file.wav");
-    releasedExecutor.executeTranscription(dummyFile, "en", null, null, "req-post-release", new TranscriptionRequestTracker());
+    releasedExecutor.executeTranscription(dummyFile, "en", true, null, null, "req-post-release", new TranscriptionRequestTracker());
     assertNull("No task should be posted when invoked on a released executor", postedRunnable.get());
   }
 
@@ -173,7 +173,7 @@ public class NativeWhisperExecutorTest {
     executorRef.set(testExecutor);
 
     File dummyFile = new File("non_existent_file.wav");
-    testExecutor.executeTranscription(dummyFile, "en", new TranscriptionCallback() {}, new ContextWrapper(null), "req-audio-prep-fail", new TranscriptionRequestTracker());
+    testExecutor.executeTranscription(dummyFile, "en", true, new TranscriptionCallback() {}, new ContextWrapper(null), "req-audio-prep-fail", new TranscriptionRequestTracker());
 
     assertNull("No callback task should be posted when released during audio prep exception", postedRunnable.get());
   }
@@ -197,7 +197,7 @@ public class NativeWhisperExecutorTest {
     executorRef.set(testExecutor);
 
     File dummyFile = new File("non_existent_file.wav");
-    testExecutor.executeTranscription(dummyFile, "en", new TranscriptionCallback() {}, new ContextWrapper(null), "req-unhandled-fail", new TranscriptionRequestTracker());
+    testExecutor.executeTranscription(dummyFile, "en", true, new TranscriptionCallback() {}, new ContextWrapper(null), "req-unhandled-fail", new TranscriptionRequestTracker());
 
     assertNull("No callback task should be posted when released during unhandled exception", postedRunnable.get());
   }
@@ -216,7 +216,7 @@ public class NativeWhisperExecutorTest {
     executor.prepareForNewTask();
 
     File dummyFile = new File("non_existent_file.wav");
-    executor.executeTranscription(dummyFile, "en", callback, null, "req-rearm", new TranscriptionRequestTracker());
+    executor.executeTranscription(dummyFile, "en", true, callback, null, "req-rearm", new TranscriptionRequestTracker());
 
     assertEquals("Context is required for model initialization", errorRef.get());
   }
@@ -232,7 +232,7 @@ public class NativeWhisperExecutorTest {
         }
       };
       File dummyFile = new File("non_existent_file_" + i + ".wav");
-      executor.executeTranscription(dummyFile, "en", callback, null, "req-seq-" + i, new TranscriptionRequestTracker());
+      executor.executeTranscription(dummyFile, "en", true, callback, null, "req-seq-" + i, new TranscriptionRequestTracker());
       assertEquals("Context is required for model initialization", errorRef.get());
     }
   }

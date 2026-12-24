@@ -55,18 +55,6 @@ public class WhisperService {
     return requestTracker.isCancelled(requestId);
   }
 
-  public String transcribeSample(File sampleFile, String language, TranscriptionCallback callback, Context context) {
-    return transcribeSample(sampleFile, language, callback, context, null, true);
-  }
-
-  public String transcribeSample(File sampleFile, String language, TranscriptionCallback callback, Context context, boolean runAsync) {
-    return transcribeSample(sampleFile, language, callback, context, null, runAsync);
-  }
-
-  public String transcribeSample(File sampleFile, String language, TranscriptionCallback callback, Context context, String requestId, boolean runAsync) {
-    return transcribeSample(sampleFile, language, true, callback, context, requestId, runAsync);
-  }
-
   public String transcribeSample(File sampleFile, String language, boolean confidenceColoringEnabled, TranscriptionCallback callback, Context context, String requestId, boolean runAsync) {
     boolean executeAsync = runAsync;
     if (!executeAsync && Looper.myLooper() == Looper.getMainLooper()) {

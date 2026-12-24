@@ -8,6 +8,7 @@ import android.os.Looper;
 import androidx.annotation.Keep;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.annotation.VisibleForTesting;
 import androidx.core.os.HandlerCompat;
 import androidx.lifecycle.AndroidViewModel;
 import androidx.lifecycle.LiveData;
@@ -130,12 +131,12 @@ public class MainViewModel extends AndroidViewModel {
         PendingSharedModelTaskEvent event = _pendingSharedModelTaskEvent.getValue();
         if (event != null) {
             event.markHandled();
-            if (Looper.myLooper() == Looper.getMainLooper()) {
-                _pendingSharedModelTaskEvent.setValue(event);
-            } else {
-                _pendingSharedModelTaskEvent.postValue(event);
-            }
         }
+    }
+
+    @VisibleForTesting
+    void setPendingSharedModelTaskEventForTesting(@Nullable PendingSharedModelTaskEvent event) {
+        _pendingSharedModelTaskEvent.setValue(event);
     }
 
     public final LiveData<Integer> downloadProgress;
@@ -253,6 +254,7 @@ public class MainViewModel extends AndroidViewModel {
         refreshExecutionBusyState();
         _isExecutionBusy.addSource(this.appExecutionState, state -> refreshExecutionBusyState());
         _isExecutionBusy.addSource(this.taskRepository.isAnyTaskRunningLiveData, running -> refreshExecutionBusyState());
+        _isExecutionBusy.addSource(this.settingsManager.isGeminiSelectedLiveData, gemini -> refreshExecutionBusyState());
         _isExecutionBusy.addSource(this._pendingSharedModelTaskEvent, event -> refreshExecutionBusyState());
 
         tasksExecutionStateObserver = tasks -> {
@@ -275,9 +277,7 @@ public class MainViewModel extends AndroidViewModel {
     }
 
     public boolean isExecutionBusy() {
-        return getExecutionState() != AppExecutionState.IDLE
-                || hasRunningTranscriptionTask()
-                || isOfflineTransactionOrShareEventActive();
+        return getExecutionState() != AppExecutionState.IDLE || hasRunningTranscriptionTask();
     }
 
     public boolean isBareState() {
@@ -355,6 +355,12 @@ public class MainViewModel extends AndroidViewModel {
         sharedMediaImporter.clearFileInFlight(preparedFile);
     }
 
+    /**
+     * Whether the global offline model must stay fixed: an offline task is running or the native engine is busy,
+     * or (in offline mode) a shared URI is being prepared or a shared-model-task event is still awaiting the user.
+     * Parked {@code MODEL_MISSING} cards do not count: they hold no native context and are waiting for a model.
+     * Intentionally separate from {@link #isExecutionBusy()}, which is the broader configuration lock.
+     */
     public boolean isOfflineTransactionOrShareEventActive() {
         boolean offlineTaskRunning = taskRepository.hasRunningOfflineTask() || whisperService.isBusy();
         boolean isOfflineMode = !settingsManager.isGeminiSelected();
@@ -362,7 +368,6 @@ public class MainViewModel extends AndroidViewModel {
         boolean shareEventActive = isOfflineMode && (
                 executionStateTracker.getExecutionState() != AppExecutionState.IDLE
                         || (pendingEvent != null && !pendingEvent.isHandled())
-                        || taskRepository.hasPendingModelTask()
         );
         return offlineTaskRunning || shareEventActive;
     }
@@ -705,6 +710,8 @@ public class MainViewModel extends AndroidViewModel {
         }
         _isExecutionBusy.removeSource(this.appExecutionState);
         _isExecutionBusy.removeSource(this.taskRepository.isAnyTaskRunningLiveData);
+        _isExecutionBusy.removeSource(this.settingsManager.isGeminiSelectedLiveData);
+        _isExecutionBusy.removeSource(this._pendingSharedModelTaskEvent);
         if (tasksExecutionStateObserver != null) {
             taskRepository.getTasksLiveData().removeObserver(tasksExecutionStateObserver);
         }

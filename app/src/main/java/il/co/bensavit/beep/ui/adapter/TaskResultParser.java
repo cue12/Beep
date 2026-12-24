@@ -6,6 +6,7 @@ import androidx.annotation.Nullable;
 import org.jsoup.parser.Parser;
 
 import java.util.Objects;
+import java.util.regex.Pattern;
 
 /**
  * Pure functional parser extracting structured {@code Summary} and {@code Transcription}
@@ -25,6 +26,10 @@ public final class TaskResultParser {
     public static final String KEY_TRANSCRIPTION = "Transcription";
     public static final String KEY_DESCRIPTION = "Description";
 
+    private static final Pattern HTML_COMMENT = Pattern.compile("(?s)<!--.*?-->");
+    private static final Pattern BR_TAG = Pattern.compile("(?i)</?br\\b[^>]*>");
+    private static final Pattern KNOWN_TAG = Pattern.compile("(?i)</?(?:font|b|i|u|em|strong|div|span|p|br|a|h[1-6]|ul|ol|li|code|pre|table|tr|td|th|blockquote|hr|img|sub|sup|del|mark)\\b(?:[^\"'>]|\"[^\"]*\"|'[^']*')*>");
+
     private TaskResultParser() {}
 
     /**
@@ -38,10 +43,9 @@ public final class TaskResultParser {
         if (!input.contains("<") && !input.contains("&")) {
             return input;
         }
-        String prepared = input.replaceAll("(?i)&lt;(/?(?:font|b|i|u|em|strong|div|span|p|br|a|h[1-6]|ul|ol|li|code|pre|table|tr|td|th|blockquote|hr|img|sub|sup|del|mark)\\b(?:(?!&lt;|&gt;)[\\s\\S])*?)&gt;", "<$1>");
-        prepared = prepared.replaceAll("(?s)<!--.*?-->", "");
-        prepared = prepared.replaceAll("(?i)</?br\\b[^>]*>", "\n");
-        prepared = prepared.replaceAll("(?i)</?(?:font|b|i|u|em|strong|div|span|p|br|a|h[1-6]|ul|ol|li|code|pre|table|tr|td|th|blockquote|hr|img|sub|sup|del|mark)\\b(?:[^\"'>]|\"[^\"]*\"|'[^']*')*>", "");
+        String prepared = HTML_COMMENT.matcher(input).replaceAll("");
+        prepared = BR_TAG.matcher(prepared).replaceAll("\n");
+        prepared = KNOWN_TAG.matcher(prepared).replaceAll("");
         return Parser.unescapeEntities(prepared, false);
     }
 
