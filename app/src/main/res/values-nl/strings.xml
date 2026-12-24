@@ -12,6 +12,8 @@
     <string name="button_setup_and_describe">Engine instellen en beschrijven</string>
     <string name="mode_offline">⚡ Offline (Whisper)</string>
     <string name="mode_online">☁️ Online (Gemini)</string>
+    <string name="action_switch_to_offline">⚡ Overschakelen naar offline (Whisper)</string>
+    <string name="action_switch_to_online">☁️ Overschakelen naar online (Gemini)</string>
     <string name="model_none_loaded">Geen model geladen</string>
     <string name="action_start_tutorial">Zelfstudie starten</string>
     <string name="action_about">Over</string>

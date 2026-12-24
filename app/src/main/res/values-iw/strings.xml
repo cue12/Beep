@@ -11,6 +11,8 @@
     <string name="button_setup_and_describe">הגדר מנוע ותאר</string>
     <string name="mode_offline">⚡ אופליין (Whisper)</string>
     <string name="mode_online">☁️ אונליין (Gemini)</string>
+    <string name="action_switch_to_offline">⚡ מעבר לאופליין (Whisper)</string>
+    <string name="action_switch_to_online">☁️ מעבר לאונליין (Gemini)</string>
     <string name="model_none_loaded">לא נטען מודל</string>
     <string name="action_start_tutorial">התחל הדרכה</string>
     <string name="action_about">אודות</string>

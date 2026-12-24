@@ -437,7 +437,7 @@ public class MainActivity extends AppCompatActivity {
         if (binding == null) return;
         MenuItem modeItem = binding.toolbar.getMenu().findItem(R.id.action_mode_toggle);
         if (modeItem != null) {
-            modeItem.setTitle(isGemini ? R.string.mode_offline : R.string.mode_online);
+            modeItem.setTitle(isGemini ? R.string.action_switch_to_offline : R.string.action_switch_to_online);
         }
 
         MenuItem selectLangItem = binding.toolbar.getMenu().findItem(R.id.action_select_language);

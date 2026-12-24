@@ -11,6 +11,8 @@
     <string name="button_setup_and_describe">Set Up Engine &amp; Describe</string>
     <string name="mode_offline">⚡ Offline (Whisper)</string>
     <string name="mode_online">☁️ Online (Gemini)</string>
+    <string name="action_switch_to_offline">⚡ Switch to Offline (Whisper)</string>
+    <string name="action_switch_to_online">☁️ Switch to Online (Gemini)</string>
     <string name="model_none_loaded">No Model Loaded</string>
     <string name="action_start_tutorial">Start Tutorial</string>
     <string name="action_about">About</string>

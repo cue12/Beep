@@ -11,6 +11,8 @@
     <string name="button_setup_and_describe">Configurar motor y describir</string>
     <string name="mode_offline">⚡ Offline (Whisper)</string>
     <string name="mode_online">☁️ Online (Gemini)</string>
+    <string name="action_switch_to_offline">⚡ Cambiar a Offline (Whisper)</string>
+    <string name="action_switch_to_online">☁️ Cambiar a Online (Gemini)</string>
     <string name="model_none_loaded">Ningún modelo cargado</string>
     <string name="action_start_tutorial">Iniciar tutorial</string>
     <string name="action_about">Acerca de</string>
