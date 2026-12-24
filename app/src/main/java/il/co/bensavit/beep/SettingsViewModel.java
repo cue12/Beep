@@ -68,6 +68,7 @@ public class SettingsViewModel extends AndroidViewModel {
     public final LiveData<Boolean> isSortTasksNewestFirst;
     public final LiveData<Boolean> isGeminiSummaryEnabled;
     public final LiveData<Boolean> isVibrationEnabledLiveData;
+    public final LiveData<Boolean> isShimmerEnabledLiveData;
     public final LiveData<Boolean> isAutoCopyEnabledLiveData;
     public final LiveData<Boolean> isConfidenceColoringEnabledLiveData;
     public final LiveData<Integer> transcriptionTimeoutMinutes;
@@ -118,6 +119,7 @@ public class SettingsViewModel extends AndroidViewModel {
         this.isSortTasksNewestFirst = settingsManager.isSortTasksNewestFirstLiveData;
         this.isGeminiSummaryEnabled = settingsManager.isGeminiSummaryEnabledLiveData;
         this.isVibrationEnabledLiveData = settingsManager.isVibrationEnabledLiveData;
+        this.isShimmerEnabledLiveData = settingsManager.isShimmerEnabledLiveData;
         this.isAutoCopyEnabledLiveData = settingsManager.isAutoCopyEnabledLiveData;
         this.isConfidenceColoringEnabledLiveData = settingsManager.isConfidenceColoringEnabledLiveData;
         this.transcriptionTimeoutMinutes = settingsManager.transcriptionTimeoutMinutesLiveData;
@@ -317,6 +319,14 @@ public class SettingsViewModel extends AndroidViewModel {
 
     public void setVibrationEnabled(boolean enabled) {
         settingsManager.setVibrationEnabled(enabled);
+    }
+
+    public boolean isShimmerEnabled() {
+        return settingsManager.isShimmerEnabled();
+    }
+
+    public void setShimmerEnabled(boolean enabled) {
+        settingsManager.setShimmerEnabled(enabled);
     }
 
     public boolean isAutoCopyEnabled() {

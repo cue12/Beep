@@ -510,6 +510,9 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void setupObservers() {
+        settingsViewModel.isShimmerEnabledLiveData.observe(this, enabled ->
+                ShimmerDrawable.setGlobalEnabled(Boolean.TRUE.equals(enabled)));
+
         settingsViewModel.isGeminiSelected.observe(this, selected -> {
             updateBackgroundAnimatorState();
             updateCardShimmerAccent();

@@ -37,6 +37,22 @@
             android:textSize="12sp" />
 
         <com.google.android.material.switchmaterial.SwitchMaterial
+            android:id="@+id/switch_shimmer"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/option_shimmer_title"
+            android:textSize="16sp" />
+
+        <TextView
+            android:id="@+id/text_shimmer_summary"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="10dp"
+            android:text="@string/option_shimmer_summary"
+            android:textColor="?android:attr/textColorSecondary"
+            android:textSize="12sp" />
+
+        <com.google.android.material.switchmaterial.SwitchMaterial
             android:id="@+id/switch_auto_copy"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

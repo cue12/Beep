@@ -37,7 +37,8 @@ public class ShimmerDrawable extends Drawable {
     private static final float DEFAULT_STROKE_WIDTH_DP = 3.5f; // Edge border thickness in dp
 
     private static final Set<ShimmerDrawable> activeShimmers = ConcurrentHashMap.newKeySet();
-    private static float globalProgress = 0f;
+    private static volatile float globalProgress = 0f;
+    private static volatile boolean globalEnabled = true;
 
     private final Paint shimmerPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Matrix shaderMatrix = new Matrix();
@@ -67,11 +68,41 @@ public class ShimmerDrawable extends Drawable {
      */
     public static void setGlobalProgress(float fraction) {
         globalProgress = fraction;
+        if (!globalEnabled) {
+            return;
+        }
         for (ShimmerDrawable shimmer : activeShimmers) {
             if (shimmer != null) {
                 shimmer.setProgress(fraction);
             }
         }
+    }
+
+    /**
+     * Sets whether edge shimmer animation rendering is globally enabled across all views.
+     *
+     * @param enabled True to enable shimmer drawing, false to disable.
+     */
+    public static void setGlobalEnabled(boolean enabled) {
+        if (globalEnabled != enabled) {
+            globalEnabled = enabled;
+            for (ShimmerDrawable shimmer : activeShimmers) {
+                if (shimmer != null) {
+                    if (enabled) {
+                        shimmer.setProgress(globalProgress);
+                    } else {
+                        shimmer.invalidateSelf();
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * @return True if shimmer animation rendering is globally enabled.
+     */
+    public static boolean isGlobalEnabled() {
+        return globalEnabled;
     }
 
     /**
@@ -178,7 +209,9 @@ public class ShimmerDrawable extends Drawable {
      */
     public void setProgress(float fraction) {
         this.translationFactor = -1.5f + fraction * 4.0f;
-        invalidateSelf();
+        if (globalEnabled) {
+            invalidateSelf();
+        }
     }
 
     /**
@@ -206,6 +239,10 @@ public class ShimmerDrawable extends Drawable {
 
     @Override
     public void draw(@NonNull Canvas canvas) {
+        if (!globalEnabled) {
+            return;
+        }
+
         Rect bounds = getBounds();
         int width = bounds.width();
         int height = bounds.height();

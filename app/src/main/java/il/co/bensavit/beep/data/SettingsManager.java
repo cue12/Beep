@@ -43,6 +43,7 @@ public class SettingsManager {
     private static final String KEY_SORT_TASKS_NEWEST_FIRST = "sort_tasks_newest_first";
     private static final String KEY_GEMINI_SUMMARY_ENABLED = "gemini_summary_enabled";
     private static final String KEY_VIBRATION_ENABLED = "vibration_enabled";
+    private static final String KEY_SHIMMER_ENABLED = "shimmer_enabled";
     private static final String KEY_AUTO_COPY_ENABLED = "auto_copy_enabled";
     private static final String KEY_CONFIDENCE_COLORING_ENABLED = "confidence_coloring_enabled";
     private static final String KEY_TRANSCRIPTION_TIMEOUT_MINUTES = "transcription_timeout_minutes";
@@ -75,6 +76,9 @@ public class SettingsManager {
 
     private final MutableLiveData<Boolean> _isVibrationEnabled;
     public final LiveData<Boolean> isVibrationEnabledLiveData;
+
+    private final MutableLiveData<Boolean> _isShimmerEnabled;
+    public final LiveData<Boolean> isShimmerEnabledLiveData;
 
     private final MutableLiveData<Boolean> _isAutoCopyEnabled;
     public final LiveData<Boolean> isAutoCopyEnabledLiveData;
@@ -116,6 +120,9 @@ public class SettingsManager {
 
         this._isVibrationEnabled = new MutableLiveData<>(isVibrationEnabled());
         this.isVibrationEnabledLiveData = this._isVibrationEnabled;
+
+        this._isShimmerEnabled = new MutableLiveData<>(isShimmerEnabled());
+        this.isShimmerEnabledLiveData = this._isShimmerEnabled;
 
         this._isAutoCopyEnabled = new MutableLiveData<>(isAutoCopyEnabled());
         this.isAutoCopyEnabledLiveData = this._isAutoCopyEnabled;
@@ -324,6 +331,15 @@ public class SettingsManager {
     public void setVibrationEnabled(boolean enabled) {
         prefs.edit().putBoolean(KEY_VIBRATION_ENABLED, enabled).apply();
         publish(_isVibrationEnabled, enabled);
+    }
+
+    public boolean isShimmerEnabled() {
+        return prefs.getBoolean(KEY_SHIMMER_ENABLED, true);
+    }
+
+    public void setShimmerEnabled(boolean enabled) {
+        prefs.edit().putBoolean(KEY_SHIMMER_ENABLED, enabled).apply();
+        publish(_isShimmerEnabled, enabled);
     }
 
     public boolean isAutoCopyEnabled() {

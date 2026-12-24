@@ -17,6 +17,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 import il.co.bensavit.beep.data.SettingsManager;
+import il.co.bensavit.beep.ui.anim.ShimmerDrawable;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -47,12 +48,16 @@ public class SettingsViewModelTest {
     public void setUp() {
         application = RuntimeEnvironment.getApplication();
         settingsManager = new SettingsManager(application);
+        ShimmerDrawable.setGlobalEnabled(true);
+        ShimmerDrawable.setGlobalProgress(0f);
         settingsManager.setGeminiApiKey("");
         fetches = new ArrayList<>();
         viewModel = new SettingsViewModel(
                 application,
                 settingsManager,
                 (key, onSuccess, onError) -> fetches.add(new PendingFetch(key, onSuccess, onError)));
+        viewModel.isShimmerEnabledLiveData.observeForever(enabled ->
+                ShimmerDrawable.setGlobalEnabled(Boolean.TRUE.equals(enabled)));
     }
 
     @Test
@@ -282,6 +287,29 @@ public class SettingsViewModelTest {
         lockedVm.setTutorialShown(false);
         ShadowLooper.idleMainLooper();
         assertFalse(settingsManager.isTutorialShown());
+    }
+
+    @Test
+    public void setShimmerEnabled_persistsSettingAndPublishesLiveData() {
+        assertTrue(ShimmerDrawable.isGlobalEnabled());
+        assertTrue(viewModel.isShimmerEnabled());
+        assertTrue(Boolean.TRUE.equals(viewModel.isShimmerEnabledLiveData.getValue()));
+
+        viewModel.setShimmerEnabled(false);
+        ShadowLooper.idleMainLooper();
+
+        assertFalse(viewModel.isShimmerEnabled());
+        assertFalse(settingsManager.isShimmerEnabled());
+        assertFalse(ShimmerDrawable.isGlobalEnabled());
+        assertFalse(Boolean.TRUE.equals(viewModel.isShimmerEnabledLiveData.getValue()));
+
+        viewModel.setShimmerEnabled(true);
+        ShadowLooper.idleMainLooper();
+
+        assertTrue(viewModel.isShimmerEnabled());
+        assertTrue(settingsManager.isShimmerEnabled());
+        assertTrue(ShimmerDrawable.isGlobalEnabled());
+        assertTrue(Boolean.TRUE.equals(viewModel.isShimmerEnabledLiveData.getValue()));
     }
 
     private static void runOffMainThread(Runnable action) throws Throwable {

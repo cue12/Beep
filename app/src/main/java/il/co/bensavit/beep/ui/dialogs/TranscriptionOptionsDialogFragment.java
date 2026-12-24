@@ -32,6 +32,7 @@ public class TranscriptionOptionsDialogFragment extends DialogFragment {
 
     private static final String KEY_SWITCH_STATE = "switch_summary_state";
     private static final String KEY_SWITCH_VIBRATION_STATE = "switch_vibration_state";
+    private static final String KEY_SWITCH_SHIMMER_STATE = "switch_shimmer_state";
     private static final String KEY_SWITCH_AUTO_COPY_STATE = "switch_auto_copy_state";
     private static final String KEY_SWITCH_CONFIDENCE_COLORING_STATE = "switch_confidence_coloring_state";
     private static final String KEY_SELECTED_TIMEOUT = "selected_timeout";
@@ -42,6 +43,7 @@ public class TranscriptionOptionsDialogFragment extends DialogFragment {
     private SettingsViewModel viewModel;
     private SwitchMaterial switchSummary;
     private SwitchMaterial switchVibration;
+    private SwitchMaterial switchShimmer;
     private SwitchMaterial switchAutoCopy;
     private SwitchMaterial switchConfidenceColoring;
     private TextView textTimeoutSummary;
@@ -55,6 +57,7 @@ public class TranscriptionOptionsDialogFragment extends DialogFragment {
 
         View view = getLayoutInflater().inflate(R.layout.dialog_transcription_options, null);
         switchVibration = view.findViewById(R.id.switch_vibration);
+        switchShimmer = view.findViewById(R.id.switch_shimmer);
         switchAutoCopy = view.findViewById(R.id.switch_auto_copy);
         switchConfidenceColoring = view.findViewById(R.id.switch_confidence_coloring);
         switchSummary = view.findViewById(R.id.switch_summary);
@@ -62,6 +65,9 @@ public class TranscriptionOptionsDialogFragment extends DialogFragment {
         View layoutTimeoutOption = view.findViewById(R.id.layout_timeout_option);
 
         view.findViewById(R.id.text_vibration_summary).setOnClickListener(v -> switchVibration.toggle());
+        if (view.findViewById(R.id.text_shimmer_summary) != null && switchShimmer != null) {
+            view.findViewById(R.id.text_shimmer_summary).setOnClickListener(v -> switchShimmer.toggle());
+        }
         if (view.findViewById(R.id.text_auto_copy_summary) != null) {
             view.findViewById(R.id.text_auto_copy_summary).setOnClickListener(v -> switchAutoCopy.toggle());
         }
@@ -74,6 +80,13 @@ public class TranscriptionOptionsDialogFragment extends DialogFragment {
                 ? savedInstanceState.getBoolean(KEY_SWITCH_VIBRATION_STATE, viewModel.isVibrationEnabled())
                 : viewModel.isVibrationEnabled();
         switchVibration.setChecked(initialVibrationChecked);
+
+        boolean initialShimmerChecked = (savedInstanceState != null)
+                ? savedInstanceState.getBoolean(KEY_SWITCH_SHIMMER_STATE, viewModel.isShimmerEnabled())
+                : viewModel.isShimmerEnabled();
+        if (switchShimmer != null) {
+            switchShimmer.setChecked(initialShimmerChecked);
+        }
 
         boolean initialAutoCopyChecked = (savedInstanceState != null)
                 ? savedInstanceState.getBoolean(KEY_SWITCH_AUTO_COPY_STATE, viewModel.isAutoCopyEnabled())
@@ -114,6 +127,9 @@ public class TranscriptionOptionsDialogFragment extends DialogFragment {
                 .setPositiveButton(R.string.button_ok, (dialog, which) -> {
                     viewModel.setGeminiSummaryEnabled(switchSummary.isChecked());
                     viewModel.setVibrationEnabled(switchVibration.isChecked());
+                    if (switchShimmer != null) {
+                        viewModel.setShimmerEnabled(switchShimmer.isChecked());
+                    }
                     if (switchAutoCopy != null) {
                         viewModel.setAutoCopyEnabled(switchAutoCopy.isChecked());
                     }
@@ -179,6 +195,9 @@ public class TranscriptionOptionsDialogFragment extends DialogFragment {
         }
         if (switchVibration != null) {
             outState.putBoolean(KEY_SWITCH_VIBRATION_STATE, switchVibration.isChecked());
+        }
+        if (switchShimmer != null) {
+            outState.putBoolean(KEY_SWITCH_SHIMMER_STATE, switchShimmer.isChecked());
         }
         if (switchAutoCopy != null) {
             outState.putBoolean(KEY_SWITCH_AUTO_COPY_STATE, switchAutoCopy.isChecked());

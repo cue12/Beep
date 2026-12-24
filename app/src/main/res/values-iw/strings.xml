@@ -224,13 +224,16 @@
     <string name="option_rename_file">שנה שם קובץ אודיו</string>
     <string name="option_remove_task">הסר משימה</string>
     <string name="no_text_to_copy">אין טקסט זמין להעתקה</string>
-    <string name="dialog_transcription_options_title">אפשרויות תמלול</string>
+    <string name="action_transcription_options">הגדרות</string>
+    <string name="dialog_transcription_options_title">הגדרות</string>
     <string name="section_gemini_options">אפשרויות Gemini</string>
     <string name="option_include_summary_title">צור סיכום</string>
     <string name="option_include_summary_summary">צור סיכום באופן אוטומטי באמצעות Gemini לאחר התמלול.</string>
     <string name="section_general_options">אפשרויות כלליות</string>
     <string name="option_vibration_title">רטט בסיום תמלול</string>
     <string name="option_vibration_summary">הרעד את המכשיר בעת סיום התמלול (נגישות וכלי עזר).</string>
+    <string name="option_shimmer_title">אפקט הברק (Shimmer)</string>
+    <string name="option_shimmer_summary">הצג אפקט ברק מונפש על גבולות כרטיסי הממשק.</string>
     <string name="option_auto_copy_title">העתקה אוטומטית ללוח ההעתקה</string>
     <string name="option_auto_copy_summary">העתק אוטומטית את תוצאת התמלול ללוח ההעתקה עם הסיום.</string>
     <string name="option_confidence_coloring_title">צביעה לפי רמת ביטחון</string>
