@@ -2,6 +2,8 @@ package il.co.bensavit.beep.app;
 
 import android.app.Application;
 
+import androidx.annotation.Nullable;
+import androidx.annotation.VisibleForTesting;
 import androidx.work.ExistingPeriodicWorkPolicy;
 import androidx.work.PeriodicWorkRequest;
 import androidx.work.WorkManager;
@@ -38,10 +40,15 @@ import il.co.bensavit.beep.workers.CleanupWorker;
  */
 public class App extends Application {
 
-  private static App instance;
+  private static volatile App instance;
 
   public static App getInstance() {
     return instance;
+  }
+
+  @VisibleForTesting
+  static void setInstanceForTesting(@Nullable App app) {
+    instance = app;
   }
 
   private SettingsManager settingsManager;
@@ -52,7 +59,6 @@ public class App extends Application {
   @Override
   public void onCreate() {
     super.onCreate();
-    instance = this;
     setupUncaughtExceptionHandler();
     DynamicColors.applyToActivitiesIfAvailable(this);
     StorageUtils.ensureDirectoriesExist(this);
@@ -61,6 +67,7 @@ public class App extends Application {
     modelRepository = new ModelRepository(this, settingsManager);
     executorService = Executors.newFixedThreadPool(Math.max(2, Runtime.getRuntime().availableProcessors()));
     sharedHistoryStorage = new SharedHistoryStorage(this, executorService);
+    instance = this;
     sharedHistoryStorage.ensureSampleFileAsync();
     sharedHistoryStorage.pruneOldHistoryFilesAsync();
 

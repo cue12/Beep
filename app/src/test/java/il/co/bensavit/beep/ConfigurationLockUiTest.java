@@ -37,7 +37,7 @@ import java.io.File;
 import java.io.IOException;
 import java.lang.reflect.Method;
 
-import il.co.bensavit.beep.app.App;
+import il.co.bensavit.beep.app.RobolectricTestApp;
 import il.co.bensavit.beep.data.AppExecutionState;
 import il.co.bensavit.beep.data.SettingsManager;
 import il.co.bensavit.beep.data.TaskEntry;
@@ -46,7 +46,6 @@ import il.co.bensavit.beep.data.TaskRepository;
 import il.co.bensavit.beep.data.TaskStatus;
 import il.co.bensavit.beep.ui.adapter.TaskCardUiState;
 import il.co.bensavit.beep.ui.adapter.TaskCardUiStateMapper;
-import il.co.bensavit.beep.ui.dialogs.AudioRecordDialogSetupTest;
 import il.co.bensavit.beep.ui.dialogs.ChooseGeminiModelDialogFragment;
 import il.co.bensavit.beep.ui.dialogs.GeminiConfigDialogFragment;
 import il.co.bensavit.beep.ui.dialogs.PendingSharedModelTaskDialogFragment;
@@ -60,7 +59,7 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(application = AudioRecordDialogSetupTest.TestApp.class)
+@Config(application = RobolectricTestApp.class)
 public class ConfigurationLockUiTest {
 
     public static class TestActivity extends AppCompatActivity {
@@ -81,18 +80,15 @@ public class ConfigurationLockUiTest {
 
     @Before
     public void setUp() {
-        AudioRecordDialogSetupTest.TestApp app = (AudioRecordDialogSetupTest.TestApp) RuntimeEnvironment.getApplication();
-        AudioRecordDialogSetupTest.TestApp.resetForTest(app);
+        RobolectricTestApp app = (RobolectricTestApp) RuntimeEnvironment.getApplication();
         settingsManager = app.getSettingsManager();
         settingsManager.setTutorialShown(true);
-        settingsManager.setGeminiSelected(false);
         settingsManager.setGeminiApiKey("AIzaSyExistingKey");
         settingsManager.setGeminiModelName("gemini-2.5-flash");
         settingsManager.setModelName("ggml-base.bin");
         settingsManager.setAutoCopyEnabled(false);
         settingsManager.setVibrationEnabled(true);
         taskRepository = TaskRepository.getInstance(app);
-        taskRepository.clearAllTasks();
     }
 
     @After

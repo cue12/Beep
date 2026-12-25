@@ -2,6 +2,7 @@ package il.co.bensavit.beep;
 
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
@@ -193,5 +194,20 @@ public class ArchitectureContractTest {
         Class<il.co.bensavit.beep.data.ModelRepository> clazz = il.co.bensavit.beep.data.ModelRepository.class;
         assertNotNull(clazz.getMethod("importModelFromUri", android.net.Uri.class, il.co.bensavit.beep.data.ModelRepository.ModelLoadCallback.class));
         assertNotNull(clazz.getMethod("resolveFileNameFromUri", android.content.Context.class, android.net.Uri.class));
+    }
+
+    @Test
+    public void testModelInitializerIsStatelessAndOperatesOnSSOT() {
+        Class<il.co.bensavit.beep.data.ModelInitializer> clazz = il.co.bensavit.beep.data.ModelInitializer.class;
+        assertNotNull("ModelInitializer class should exist", clazz);
+
+        for (Field field : clazz.getDeclaredFields()) {
+            if (!Modifier.isStatic(field.getModifiers())) {
+                assertTrue(
+                        "ModelInitializer fields MUST be final dependencies (stateless manager): " + field.getName(),
+                        Modifier.isFinal(field.getModifiers())
+                );
+            }
+        }
     }
 }

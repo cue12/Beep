@@ -18,8 +18,6 @@ import androidx.appcompat.app.AlertDialog;
 import androidx.fragment.app.DialogFragment;
 import androidx.lifecycle.ViewModelProvider;
 
-import com.google.common.util.concurrent.MoreExecutors;
-
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -41,17 +39,15 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
-import il.co.bensavit.beep.app.App;
+import il.co.bensavit.beep.app.RobolectricTestApp;
 import il.co.bensavit.beep.data.ModelRepository;
 import il.co.bensavit.beep.data.SettingsManager;
-import il.co.bensavit.beep.data.SharedHistoryStorage;
 import il.co.bensavit.beep.data.TaskRepository;
 import il.co.bensavit.beep.ui.ModelPickerAndDownloader;
 import il.co.bensavit.beep.ui.TutorialManager;
 import il.co.bensavit.beep.ui.dialogs.DownloadProgressDialogFragment;
 import il.co.bensavit.beep.ui.dialogs.PendingSharedModelTaskDialogFragment;
 import il.co.bensavit.beep.ui.dialogs.SetupSessionDialogFragment;
-import il.co.bensavit.beep.utils.StorageUtils;
 import uk.co.samuelwall.materialtaptargetprompt.MaterialTapTargetSequence;
 
 import static org.junit.Assert.assertEquals;
@@ -68,7 +64,7 @@ import static org.junit.Assert.assertTrue;
  * DownloadProgressDialogFragment background-dismissal state.
  */
 @RunWith(RobolectricTestRunner.class)
-@Config(application = SetupSessionOnboardingFlowTest.OnboardingTestApp.class)
+@Config(application = RobolectricTestApp.class)
 public class SetupSessionOnboardingFlowTest {
 
     public static class ControllableModelRepository extends ModelRepository {
@@ -118,56 +114,6 @@ public class SetupSessionOnboardingFlowTest {
         }
     }
 
-    public static class OnboardingTestApp extends App {
-        private static SettingsManager currentSettingsManager;
-        private static ControllableModelRepository currentModelRepository;
-        private static ExecutorService currentExecutorService;
-        private static SharedHistoryStorage currentSharedHistoryStorage;
-
-        @Override
-        public void onCreate() {
-            StorageUtils.ensureDirectoriesExist(this);
-            currentSettingsManager = new SettingsManager(this);
-            currentExecutorService = MoreExecutors.newDirectExecutorService();
-            currentModelRepository = new ControllableModelRepository(this, currentSettingsManager, currentExecutorService);
-            currentSharedHistoryStorage = new SharedHistoryStorage(this, currentExecutorService);
-            resetState();
-        }
-
-        static void resetState() {
-            currentSettingsManager.setTutorialShown(false);
-            currentSettingsManager.setGeminiSelected(false);
-            currentSettingsManager.setGeminiApiKey("");
-            currentSettingsManager.setModelName("ggml-base.bin");
-            currentModelRepository.lastRequestedModelName = null;
-            currentModelRepository.lastImportedUri = null;
-            currentModelRepository.activeCallback = null;
-            currentModelRepository.cancelCalls.set(0);
-            currentModelRepository.loadCalls.set(0);
-            currentModelRepository.importCalls.set(0);
-        }
-
-        @Override
-        public SettingsManager getSettingsManager() {
-            return currentSettingsManager;
-        }
-
-        @Override
-        public ModelRepository getModelRepository() {
-            return currentModelRepository;
-        }
-
-        @Override
-        public ExecutorService getExecutorService() {
-            return currentExecutorService;
-        }
-
-        @Override
-        public SharedHistoryStorage getSharedHistoryStorage() {
-            return currentSharedHistoryStorage;
-        }
-    }
-
     private SettingsManager settingsManager;
     private ControllableModelRepository modelRepository;
     @Nullable
@@ -175,11 +121,11 @@ public class SetupSessionOnboardingFlowTest {
 
     @Before
     public void setUp() {
-        OnboardingTestApp app = (OnboardingTestApp) RuntimeEnvironment.getApplication();
-        OnboardingTestApp.resetState();
+        RobolectricTestApp app = (RobolectricTestApp) RuntimeEnvironment.getApplication();
         settingsManager = app.getSettingsManager();
-        modelRepository = (ControllableModelRepository) app.getModelRepository();
-        TaskRepository.getInstance(app).clearAllTasks();
+        settingsManager.setModelName("ggml-base.bin");
+        modelRepository = new ControllableModelRepository(app, settingsManager, app.getExecutorService());
+        app.setModelRepositoryForTest(modelRepository);
         ShadowDialog.reset();
     }
 

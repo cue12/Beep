@@ -40,20 +40,16 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Queue;
 import java.util.concurrent.AbstractExecutorService;
-import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import il.co.bensavit.beep.MainViewModel;
 import il.co.bensavit.beep.R;
-import il.co.bensavit.beep.app.App;
+import il.co.bensavit.beep.app.RobolectricTestApp;
 import il.co.bensavit.beep.data.AppExecutionState;
-import il.co.bensavit.beep.data.ModelRepository;
-import il.co.bensavit.beep.data.SettingsManager;
 import il.co.bensavit.beep.data.SharedHistoryStorage;
 import il.co.bensavit.beep.data.TaskRepository;
-import il.co.bensavit.beep.utils.StorageUtils;
 
 import static com.google.android.material.R.id.snackbar_text;
 import static org.junit.Assert.assertEquals;
@@ -64,52 +60,8 @@ import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(application = HistoryFilePickerTest.TestApp.class)
+@Config(application = RobolectricTestApp.class)
 public class HistoryFilePickerTest {
-
-    public static class TestApp extends App {
-        private static SettingsManager currentSettingsManager;
-        private static ModelRepository currentModelRepository;
-        private static ExecutorService currentExecutorService;
-        private static SharedHistoryStorage currentSharedHistoryStorage;
-
-        @Override
-        public void onCreate() {
-            StorageUtils.ensureDirectoriesExist(this);
-            currentSettingsManager = new SettingsManager(this);
-            currentExecutorService = MoreExecutors.newDirectExecutorService();
-            currentModelRepository = new ModelRepository(this, currentSettingsManager, currentExecutorService);
-            currentSharedHistoryStorage = new SharedHistoryStorage(this, currentExecutorService);
-        }
-
-        @Override
-        public SettingsManager getSettingsManager() {
-            return currentSettingsManager;
-        }
-
-        @Override
-        public ModelRepository getModelRepository() {
-            return currentModelRepository;
-        }
-
-        @Override
-        public ExecutorService getExecutorService() {
-            return currentExecutorService;
-        }
-
-        @Override
-        public SharedHistoryStorage getSharedHistoryStorage() {
-            return currentSharedHistoryStorage;
-        }
-
-        static void resetForTest(@NonNull App app) {
-            StorageUtils.ensureDirectoriesExist(app);
-            currentSettingsManager = new SettingsManager(app);
-            currentExecutorService = MoreExecutors.newDirectExecutorService();
-            currentModelRepository = new ModelRepository(app, currentSettingsManager, currentExecutorService);
-            currentSharedHistoryStorage = new SharedHistoryStorage(app, currentExecutorService);
-        }
-    }
 
     public static class TestActivity extends AppCompatActivity {
         @Override
@@ -128,10 +80,8 @@ public class HistoryFilePickerTest {
 
     @Before
     public void setUp() {
-        TestApp app = (TestApp) RuntimeEnvironment.getApplication();
-        TestApp.resetForTest(app);
+        RobolectricTestApp app = (RobolectricTestApp) RuntimeEnvironment.getApplication();
         taskRepository = TaskRepository.getInstance(app);
-        taskRepository.clearAllTasks();
     }
 
     @After

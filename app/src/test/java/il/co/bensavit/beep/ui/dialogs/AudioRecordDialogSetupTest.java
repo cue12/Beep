@@ -1,6 +1,5 @@
 package il.co.bensavit.beep.ui.dialogs;
 
-import android.content.Context;
 import android.content.DialogInterface;
 import android.net.Uri;
 import android.os.Bundle;
@@ -53,11 +52,9 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import il.co.bensavit.beep.MainViewModel;
 import il.co.bensavit.beep.R;
-import il.co.bensavit.beep.app.App;
+import il.co.bensavit.beep.app.RobolectricTestApp;
 import il.co.bensavit.beep.data.AppExecutionState;
-import il.co.bensavit.beep.data.ModelRepository;
 import il.co.bensavit.beep.data.SettingsManager;
-import il.co.bensavit.beep.data.SharedHistoryStorage;
 import il.co.bensavit.beep.data.TaskEntry;
 import il.co.bensavit.beep.data.TaskRepository;
 import il.co.bensavit.beep.data.TaskStatus;
@@ -70,105 +67,8 @@ import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(application = AudioRecordDialogSetupTest.TestApp.class)
+@Config(application = RobolectricTestApp.class)
 public class AudioRecordDialogSetupTest {
-
-    public static class TestApp extends App {
-        // Static references keep ViewModels created by ViewModelProvider's cached AndroidViewModelFactory
-        // pointed at the active test's dependencies across Robolectric test methods.
-        private static SettingsManager currentSettingsManager;
-        private static ModelRepository currentModelRepository;
-        private static ExecutorService currentExecutorService;
-        private static SharedHistoryStorage currentSharedHistoryStorage;
-
-        @Override
-        public void onCreate() {
-            StorageUtils.ensureDirectoriesExist(this);
-            currentSettingsManager = new SettingsManager(this);
-            currentSettingsManager.setGeminiSelected(false);
-            currentSettingsManager.setGeminiApiKey("");
-            currentSettingsManager.setGeminiModelName("auto");
-            currentSettingsManager.setModelName("");
-            currentExecutorService = MoreExecutors.newDirectExecutorService();
-            currentModelRepository = new ModelRepository(this, currentSettingsManager, currentExecutorService);
-            currentSharedHistoryStorage = new SharedHistoryStorage(this, currentExecutorService);
-        }
-
-        @Override
-        public SettingsManager getSettingsManager() {
-            return currentSettingsManager;
-        }
-
-        @Override
-        public ModelRepository getModelRepository() {
-            return currentModelRepository;
-        }
-
-        @Override
-        public ExecutorService getExecutorService() {
-            return currentExecutorService;
-        }
-
-        @Override
-        public SharedHistoryStorage getSharedHistoryStorage() {
-            return currentSharedHistoryStorage;
-        }
-
-        static void setExecutorServiceForTest(@NonNull ApplicationContextHolder app, @NonNull ExecutorService executor) {
-            currentExecutorService = executor;
-            currentModelRepository = new ModelRepository(app.app, currentSettingsManager, executor);
-            currentSharedHistoryStorage = new SharedHistoryStorage(app.app, executor);
-        }
-
-        private static void deleteRecursively(@Nullable File fileOrDir) {
-            if (fileOrDir != null && fileOrDir.exists()) {
-                if (fileOrDir.isDirectory()) {
-                    File[] children = fileOrDir.listFiles();
-                    if (children != null) {
-                        for (File child : children) {
-                            deleteRecursively(child);
-                        }
-                    }
-                }
-                fileOrDir.delete();
-            }
-        }
-
-        public static void resetForTest(@NonNull App app) {
-            File modelsDir = StorageUtils.getModelsDir(app);
-            if (modelsDir.exists()) {
-                File[] files = modelsDir.listFiles();
-                if (files != null) {
-                    for (File f : files) {
-                        deleteRecursively(f);
-                    }
-                }
-            }
-            StorageUtils.ensureDirectoriesExist(app);
-            app.getSharedPreferences("BeepPrefs", Context.MODE_PRIVATE).edit().clear().commit();
-            app.getSharedPreferences("BeepSecurePrefs", Context.MODE_PRIVATE).edit().clear().commit();
-            app.getSharedPreferences("beep_ui_prefs", Context.MODE_PRIVATE).edit().clear().commit();
-            app.getSharedPreferences("beep_tasks", Context.MODE_PRIVATE).edit().clear().commit();
-            app.getSharedPreferences("beep_tasks_secure", Context.MODE_PRIVATE).edit().clear().commit();
-            TaskRepository.getInstance(app).clearAllTasks();
-            currentSettingsManager = new SettingsManager(app);
-            currentSettingsManager.setGeminiSelected(false);
-            currentSettingsManager.setGeminiApiKey("");
-            currentSettingsManager.setGeminiModelName("auto");
-            currentSettingsManager.setModelName("");
-            currentExecutorService = MoreExecutors.newDirectExecutorService();
-            currentModelRepository = new ModelRepository(app, currentSettingsManager, currentExecutorService);
-            currentSharedHistoryStorage = new SharedHistoryStorage(app, currentExecutorService);
-        }
-    }
-
-    private static final class ApplicationContextHolder {
-        final App app;
-
-        ApplicationContextHolder(@NonNull App app) {
-            this.app = app;
-        }
-    }
 
     public static class TestActivity extends AppCompatActivity {
         @Override
@@ -181,7 +81,7 @@ public class AudioRecordDialogSetupTest {
     @Rule
     public final TemporaryFolder tempFolder = new TemporaryFolder();
 
-    private TestApp app;
+    private RobolectricTestApp app;
     private SettingsManager settingsManager;
     private TaskRepository taskRepository;
     @Nullable
@@ -189,15 +89,9 @@ public class AudioRecordDialogSetupTest {
 
     @Before
     public void setUp() {
-        app = (TestApp) RuntimeEnvironment.getApplication();
-        TestApp.resetForTest(app);
+        app = (RobolectricTestApp) RuntimeEnvironment.getApplication();
         settingsManager = app.getSettingsManager();
         taskRepository = TaskRepository.getInstance(app);
-        taskRepository.clearAllTasks();
-        while (il.co.bensavit.beep.single.LocalWhisper.INSTANCE.getActiveTaskCount() > 0) {
-            il.co.bensavit.beep.single.LocalWhisper.INSTANCE.notifyTaskFinished();
-        }
-        il.co.bensavit.beep.single.LocalWhisper.INSTANCE.release();
     }
 
     @After
@@ -207,7 +101,7 @@ public class AudioRecordDialogSetupTest {
             activityController = null;
         }
         ShadowMediaPlayer.resetStaticState();
-        TestApp.setExecutorServiceForTest(new ApplicationContextHolder(app), MoreExecutors.newDirectExecutorService());
+        app.setExecutorServiceForTest(MoreExecutors.newDirectExecutorService());
         taskRepository.clearAllTasks();
     }
 
@@ -994,10 +888,12 @@ public class AudioRecordDialogSetupTest {
                 importQueue.add(command);
             }
         };
-        TestApp.setExecutorServiceForTest(new ApplicationContextHolder(app), manualExecutor);
+        app.setExecutorServiceForTest(manualExecutor);
 
         TestActivity activity = createResumedActivity();
         MainViewModel viewModel = new ViewModelProvider(activity).get(MainViewModel.class);
+        // Discard any offline model pre-warm task enqueued during MainViewModel init so importQueue tracks only imports.
+        importQueue.clear();
         FragmentManager fragmentManager = activity.getSupportFragmentManager();
         Shadows.shadowOf(Looper.getMainLooper()).idle();
 

@@ -243,13 +243,43 @@ public class MainViewModel extends AndroidViewModel {
         this.newlyAddedTaskKey = this.taskUiStateCoordinator.newlyAddedTaskKey;
         this.autoCopyTextEvent = this.taskUiStateCoordinator.autoCopyTextEvent;
 
-        this.modelInitializer = new ModelInitializer(application, settingsManager);
+        this.modelInitializer = new ModelInitializer(
+                application,
+                settingsManager,
+                this::isOfflinePreWarmBlocked,
+                this::isOfflinePreWarmBlockedInLock
+        );
 
         init();
     }
 
-    private void init() {
+    private boolean isOfflinePreWarmBlockedInLock() {
+        if (isCleared.get()
+                || modelDownloadManager.isModelTransferActive()
+                || taskRepository.hasRunningOfflineTask()) {
+            return true;
+        }
+        if (!settingsManager.isGeminiSelected()) {
+            PendingSharedModelTaskEvent pendingEvent = _pendingSharedModelTaskEvent.getValue();
+            return executionStateTracker.getExecutionState() != AppExecutionState.IDLE
+                    || (pendingEvent != null && !pendingEvent.isHandled());
+        }
+        return false;
+    }
+
+    private boolean isOfflinePreWarmBlocked() {
+        return isOfflinePreWarmBlockedInLock() || whisperService.isBusy();
+    }
+
+    public void preWarmOfflineModel() {
+        if (modelInitializer == null || isOfflinePreWarmBlocked()) {
+            return;
+        }
         modelInitializer.preInitLocalModel();
+    }
+
+    private void init() {
+        preWarmOfflineModel();
 
         refreshExecutionBusyState();
         _isExecutionBusy.addSource(this.appExecutionState, state -> refreshExecutionBusyState());

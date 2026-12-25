@@ -417,10 +417,15 @@ public class MainActivity extends AppCompatActivity {
 
         settingsViewModel.setGeminiSelected(isNowGemini);
 
-        if (!isNowGemini && !il.co.bensavit.beep.single.LocalWhisper.INSTANCE.isInitialized()) {
-            String currentModel = settingsViewModel.getCurrentModelName();
-            if (currentModel == null || currentModel.trim().isEmpty()) {
-                onDownloadModelClick(null);
+        if (!isNowGemini) {
+            if (viewModel != null) {
+                viewModel.preWarmOfflineModel();
+            }
+            if (!il.co.bensavit.beep.single.LocalWhisper.INSTANCE.isInitialized()) {
+                String currentModel = settingsViewModel.getCurrentModelName();
+                if (currentModel == null || currentModel.trim().isEmpty()) {
+                    onDownloadModelClick(null);
+                }
             }
         }
 
@@ -1505,6 +1510,9 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (viewModel != null) {
+            viewModel.preWarmOfflineModel();
+        }
         if (inAppUpdateManager != null) {
             inAppUpdateManager.checkOnResume();
         }

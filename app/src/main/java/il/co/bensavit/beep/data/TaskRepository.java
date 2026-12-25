@@ -5,6 +5,7 @@ import android.content.SharedPreferences;
 import android.os.Looper;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.annotation.VisibleForTesting;
 import androidx.lifecycle.LiveData;
 import androidx.lifecycle.MutableLiveData;
 import androidx.security.crypto.EncryptedSharedPreferences;
@@ -21,6 +22,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import il.co.bensavit.beep.utils.Logger;
 
@@ -52,6 +54,8 @@ public class TaskRepository {
 
     private final List<TaskEntry> taskEntries = new ArrayList<>();
     private final Map<String, String> lastPersistedTaskLogs = new HashMap<>();
+    @Nullable
+    private final Logger.TaskLogListener taskLogListener;
     private SharedPreferences taskPrefs;
     private boolean isTaskPrefsEncrypted = false;
 
@@ -77,7 +81,10 @@ public class TaskRepository {
         });
         loadTaskEntriesFromDisk();
         if (registerLogListener) {
-            Logger.addTaskLogListener((taskKey, logLine) -> appendTaskLog(taskKey, logLine));
+            this.taskLogListener = this::appendTaskLog;
+            Logger.addTaskLogListener(this.taskLogListener);
+        } else {
+            this.taskLogListener = null;
         }
     }
 
@@ -86,6 +93,26 @@ public class TaskRepository {
             instance = new TaskRepository(context);
         }
         return instance;
+    }
+
+    @VisibleForTesting
+    public static synchronized void resetInstanceForTesting() {
+        TaskRepository current = instance;
+        instance = null;
+        if (current != null) {
+            if (current.taskLogListener != null) {
+                Logger.removeTaskLogListener(current.taskLogListener);
+            }
+            current.executorService.shutdown();
+            try {
+                if (!current.executorService.awaitTermination(2, TimeUnit.SECONDS)) {
+                    current.executorService.shutdownNow();
+                }
+            } catch (InterruptedException e) {
+                current.executorService.shutdownNow();
+                Thread.currentThread().interrupt();
+            }
+        }
     }
 
     public synchronized boolean hasRunningTask() {
