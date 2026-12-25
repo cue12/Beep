@@ -61,15 +61,15 @@ android {
     }
 
     release {
-      signingConfig signingConfigs.debug
+      signingConfig = signingConfigs.debug
       minifyEnabled true
-      shrinkResources true
+      shrinkResources = true
       proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
     }
   }
   packaging {
     jniLibs {
-      useLegacyPackaging false
+      useLegacyPackaging = false
     }
   }
 
@@ -78,15 +78,15 @@ android {
       path "src/main/jni/whisper/CMakeLists.txt"
     }
   }
-  ndkVersion "27.0.12077973"
+  ndkVersion = "27.0.12077973"
   compileOptions {
     sourceCompatibility JavaVersion.VERSION_17
     targetCompatibility JavaVersion.VERSION_17
   }
-    namespace 'il.co.bensavit.beep'
+    namespace = 'il.co.bensavit.beep'
     buildFeatures {
-        viewBinding true
-        buildConfig true
+        viewBinding = true
+        buildConfig = true
     }
     testOptions {
         unitTests {

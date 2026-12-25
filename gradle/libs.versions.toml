@@ -1,7 +1,7 @@
 [versions]
 agp = "9.5.3"
 gpp = "4.1.1"
-errorpronePlugin = "4.1.0"
+errorpronePlugin = "5.2.0"
 errorproneCore = "2.36.0"
 junit = "4.13.2"
 junitVersion = "1.1.5"
