@@ -122,6 +122,7 @@
     <string name="dialog_clear_models_message">זה ימחק את כל המודלים שהורדו. תצטרך להוריד אותם שוב אם תזדקק להם. להמשיך?</string>
     <string name="models_cleared">המודלים שהורדו נוקו.</string>
     <string name="dialog_downloading_model_title">מוריד מודל</string>
+    <string name="button_hide_download">הרץ ברקע</string>
     <string name="dialog_loading_model_title">טוען מודל</string>
     <string name="loading_model_into_memory">טוען מודל %1$s לזיכרון...</string>
     <string name="model_status_ready">מוכן</string>
@@ -171,8 +172,11 @@
     <string name="button_configure">הגדר</string>
     <string name="warning_tiny_model_testing_only">שימו לב: מודל Tiny הינו בעל האיכות הנמוכה ביותר ואינו מיועד להמרות אמיתיות (לבדיקות בלבד). מודלים איכותיים יותר מספקים דיוק גבוה בהרבה, אך דורשים זמן רב יותר להמרת אודיו לטקסט.</string>
     <string name="tutorial_welcome_title">ברוכים הבאים ל-Beep!</string>
-    <string name="tutorial_setup_title">הגדרת בינה מלאכותית לא מקוונת</string>
-    <string name="tutorial_setup_desc">Beep מפעילה את Whisper AI באופן מקומי במכשיר שלך לפרטיות מלאה.\n\nלחץ כאן כדי להתחיל בהורדת המודל הלא מקוון הגדול (~547MB) לדיוק מרבי. ההורדה תמשיך ברקע בזמן שאתה ממשיך במדריך!</string>
+    <string name="dialog_setup_session_title">ברוכים הבאים ל-Beep!</string>
+    <string name="dialog_setup_session_message">Beep משתמשת בבינה מלאכותית של Whisper במכשיר לתמלול פרטי ולא מקוון ללא עיכובים.\n\nמומלץ להוריד את המודל הלא מקוון הגדול (~547MB) לדיוק מרבי. ההורדה תרוץ ברקע בזמן שתרצה לחקור את האפליקציה!</string>
+    <string name="button_download_large_model">הורד מודל גדול והתחל במדריך</string>
+    <string name="button_choose_other_model">אפשרויות נוספות / Gemini</string>
+    <string name="button_skip_setup">דלג על ההגדרה</string>
     <string name="tutorial_setup_download_started">מוריד את המודל הלא מקוון הגדול ברקע...</string>
     <string name="tutorial_welcome_desc">כדי לתמלל:\n1. לחץ לחיצה ארוכה על הודעת קול ב-WhatsApp.\n2. לחץ על \'שתף\' ובחר ב-Beep.\n\n💡 לחץ בחוץ בכל עת כדי לדלג. תוכל לחזור להדרכה בכל עת דרך התפריט הראשי (\'התחל הדרכה\').</string>
     <string name="tutorial_mode_title">מצב אופליין / אונליין</string>

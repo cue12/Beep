@@ -128,6 +128,7 @@ WICHTIG: Bei Verwendung des Online-Modus kann der Datenschutz nicht garantiert w
     <string name="dialog_clear_models_message">Dadurch werden alle heruntergeladenen Modelle gelöscht. Du musst sie bei Bedarf erneut herunterladen. Möchtest du fortfahren?</string>
     <string name="models_cleared">Heruntergeladene Modelle gelöscht.</string>
     <string name="dialog_downloading_model_title">Modell wird heruntergeladen</string>
+    <string name="button_hide_download">Im Hintergrund ausführen</string>
     <string name="dialog_loading_model_title">Modell wird geladen</string>
     <string name="loading_model_into_memory">Modell %1$s wird in den Speicher geladen…</string>
     <string name="model_status_ready">Bereit</string>
@@ -177,8 +178,11 @@ WICHTIG: Bei Verwendung des Online-Modus kann der Datenschutz nicht garantiert w
     <string name="button_configure">Konfigurieren</string>
     <string name="warning_tiny_model_testing_only">Hinweis: Das Tiny-Modell bietet die niedrigste Qualität und sollte nicht für echte Konvertierungen verwendet werden (nur zum Testen). Höherwertige Modelle liefern deutlich genauere Ergebnisse, benötigen aber wesentlich mehr Zeit für die Umwandlung von Audio in Text.</string>
     <string name="tutorial_welcome_title">Willkommen bei Beep!</string>
-    <string name="tutorial_setup_title">Ersteinrichtung Offline-KI</string>
-    <string name="tutorial_setup_desc">Beep führt Whisper-KI lokal auf deinem Gerät für vollständige Privatsphäre aus.\n\nTippe hier, um das große Offline-Modell (~547 MB) für maximale Genauigkeit herunterzuladen. Der Download läuft im Hintergrund weiter, während du das Tutorial fortsetzt!</string>
+    <string name="dialog_setup_session_title">Willkommen bei Beep!</string>
+    <string name="dialog_setup_session_message">Beep verwendet Whisper-KI direkt auf deinem Gerät für private Offline-Transkriptionen ohne Serververzögerungen.\n\nWir empfehlen den Download des großen Offline-Modells (~547 MB) für maximale Genauigkeit. Der Download läuft im Hintergrund, während du die App erkundest!</string>
+    <string name="button_download_large_model">Großes Modell laden &amp; Tutorial</string>
+    <string name="button_choose_other_model">Weitere Optionen / Gemini</string>
+    <string name="button_skip_setup">Einrichtung überspringen</string>
     <string name="tutorial_setup_download_started">Großes Offline-Modell wird im Hintergrund heruntergeladen...</string>
     <string name="tutorial_welcome_desc">So transkribierst du:
 1. Halte eine WhatsApp-Audionachricht gedrückt.

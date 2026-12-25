@@ -1,6 +1,7 @@
 package il.co.bensavit.beep.ui.dialogs;
 
 import android.app.Dialog;
+import android.content.DialogInterface;
 import android.os.Bundle;
 import android.view.View;
 
@@ -17,6 +18,7 @@ import il.co.bensavit.beep.R;
 
 /**
  * Modal DialogFragment rendering a progress indicator during model binary download.
+ * Supports explicit cancellation or dismissing to run the download in the background.
  *
  * <p><b>Architecture Metadata:</b></p>
  * <ul>
@@ -30,6 +32,9 @@ public class DownloadProgressDialogFragment extends DialogFragment {
 
     private static final String ARG_MODEL_NAME = "model_name";
     private LinearProgressIndicator progressIndicator;
+    @Nullable
+    private MainViewModel viewModel;
+    private boolean actionHandled = false;
 
     public static DownloadProgressDialogFragment newInstance(String modelName) {
         DownloadProgressDialogFragment fragment = new DownloadProgressDialogFragment();
@@ -39,18 +44,27 @@ public class DownloadProgressDialogFragment extends DialogFragment {
         return fragment;
     }
 
+    @Override
+    public void onCancel(@NonNull DialogInterface dialog) {
+        super.onCancel(dialog);
+        if (!actionHandled && viewModel != null) {
+            actionHandled = true;
+            viewModel.dismissDownloadDialogToBackground();
+        }
+    }
+
     @NonNull
     @Override
     public Dialog onCreateDialog(@Nullable Bundle savedInstanceState) {
-        setCancelable(false);
+        setCancelable(true);
         String modelName = getArguments() != null ? getArguments().getString(ARG_MODEL_NAME) : "";
-        MainViewModel viewModel = new ViewModelProvider(requireActivity()).get(MainViewModel.class);
+        viewModel = new ViewModelProvider(requireActivity()).get(MainViewModel.class);
 
         View view = getLayoutInflater().inflate(R.layout.dialog_download_progress, null);
         progressIndicator = view.findViewById(R.id.progress_indicator);
 
         viewModel.downloadProgress.observe(this, progress -> {
-            if (progressIndicator != null && progress >= 0) {
+            if (progressIndicator != null && progress != null && progress >= 0) {
                 progressIndicator.setProgress(progress);
             } else if (progress != null && progress < 0) {
                 dismissAllowingStateLoss();
@@ -67,9 +81,17 @@ public class DownloadProgressDialogFragment extends DialogFragment {
                 .setTitle(getString(R.string.dialog_downloading_model_title))
                 .setMessage(getString(R.string.downloading_model, modelName))
                 .setView(view)
-                .setCancelable(false)
+                .setPositiveButton(R.string.button_hide_download, (d, which) -> {
+                    if (!actionHandled && viewModel != null) {
+                        actionHandled = true;
+                        viewModel.dismissDownloadDialogToBackground();
+                    }
+                })
                 .setNegativeButton(R.string.button_cancel, (d, which) -> {
-                    viewModel.cancelDownload();
+                    if (!actionHandled && viewModel != null) {
+                        actionHandled = true;
+                        viewModel.cancelDownload();
+                    }
                 })
                 .create();
     }

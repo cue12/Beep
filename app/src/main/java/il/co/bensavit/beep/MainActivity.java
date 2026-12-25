@@ -19,6 +19,7 @@ import androidx.activity.result.IntentSenderRequest;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.fragment.app.DialogFragment;
+import androidx.fragment.app.Fragment;
 import androidx.core.content.IntentCompat;
 import androidx.core.text.HtmlCompat;
 import androidx.lifecycle.ViewModelProvider;
@@ -69,6 +70,7 @@ import il.co.bensavit.beep.ui.dialogs.GeminiConfigDialogFragment;
 import il.co.bensavit.beep.ui.dialogs.LogWindowDialogFragment;
 import il.co.bensavit.beep.ui.dialogs.ModelLoadingDialogFragment;
 import il.co.bensavit.beep.ui.dialogs.PendingSharedModelTaskDialogFragment;
+import il.co.bensavit.beep.ui.dialogs.SetupSessionDialogFragment;
 import il.co.bensavit.beep.ui.dialogs.TaskOptionsBottomSheetDialogFragment;
 import il.co.bensavit.beep.ui.dialogs.TranscriptionOptionsDialogFragment;
 import il.co.bensavit.beep.utils.FileUtils;
@@ -100,6 +102,7 @@ public class MainActivity extends AppCompatActivity {
     private MaterialTapTargetSequence activeTutorialSequence;
 
     private static final String TAG = "MainActivity";
+    private static final String STATE_SETUP_SESSION_HANDLED = "state_setup_session_handled";
     private static final int[] BUSY_LOCKED_MENU_IDS = new int[]{
             R.id.action_select_ui_language,
             R.id.action_record_audio,
@@ -114,13 +117,19 @@ public class MainActivity extends AppCompatActivity {
             });
 
     private boolean pendingImportPersistAsGlobalDefault = true;
+    private boolean isLocalModelImportPickerActive = false;
     @Nullable
     private Consumer<String> pendingImportOnModelReadyCallback = null;
+    @Nullable
+    private Runnable pendingImportOnFlowFinished = null;
 
     private final ActivityResultLauncher<String[]> localModelPickerLauncher =
             registerForActivityResult(new ActivityResultContracts.OpenDocument(), uri -> {
+                isLocalModelImportPickerActive = false;
                 Consumer<String> callback = pendingImportOnModelReadyCallback;
+                Runnable onFlowFinished = pendingImportOnFlowFinished;
                 pendingImportOnModelReadyCallback = null;
+                pendingImportOnFlowFinished = null;
                 if (uri != null) {
                     viewModel.importLocalModel(uri, pendingImportPersistAsGlobalDefault, success -> {
                         updateModelSubtitle();
@@ -128,13 +137,19 @@ public class MainActivity extends AppCompatActivity {
                             String fileName = ModelRepository.resolveFileNameFromUri(this, uri);
                             callback.accept(fileName);
                         }
+                        if (onFlowFinished != null) {
+                            onFlowFinished.run();
+                        }
                     });
+                } else if (onFlowFinished != null) {
+                    onFlowFinished.run();
                 }
             });
 
     public void launchLocalModelPicker(boolean persistAsGlobalDefault, @Nullable Consumer<String> onModelReadyCallback) {
         this.pendingImportPersistAsGlobalDefault = persistAsGlobalDefault;
         this.pendingImportOnModelReadyCallback = onModelReadyCallback;
+        this.isLocalModelImportPickerActive = true;
         localModelPickerLauncher.launch(new String[]{"*/*"});
     }
 
@@ -142,12 +157,17 @@ public class MainActivity extends AppCompatActivity {
     private ShimmerDrawable cardShimmer;
     private final Runnable showTutorialRunnable = this::showTutorialPrompt;
     private boolean hasLoadedTasks = false;
+    private boolean setupSessionHandled = false;
+    private boolean suppressModelDialogsForPendingTutorial = false;
+    private boolean pendingBackgroundDownloadSnackbar = false;
     @Nullable
     private String pendingScrollTaskKey;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        setupSessionHandled = savedInstanceState != null
+                && savedInstanceState.getBoolean(STATE_SETUP_SESSION_HANDLED, false);
         binding = ActivityMainBinding.inflate(getLayoutInflater());
         setContentView(binding.getRoot());
 
@@ -546,7 +566,7 @@ public class MainActivity extends AppCompatActivity {
         });
 
         viewModel.downloadingModelName.observe(this, modelName -> {
-            if (modelName != null && activeTutorialSequence == null) {
+            if (modelName != null && !shouldSuppressModelProgressDialogs()) {
                 checkAndShowDownloadingProgressDialog();
             } else if (modelName == null) {
                 DialogFragment fragment = (DialogFragment) getSupportFragmentManager().findFragmentByTag("DownloadProgress");
@@ -556,11 +576,11 @@ public class MainActivity extends AppCompatActivity {
 
         viewModel.loadingModelName.observe(this, modelName -> {
             if (modelName != null) {
-                if (getSupportFragmentManager().findFragmentByTag("ModelLoading") == null) {
-                    ModelLoadingDialogFragment.newInstance(modelName).show(getSupportFragmentManager(), "ModelLoading");
+                if (!shouldSuppressModelProgressDialogs()) {
+                    checkAndShowModelLoadingDialog();
                 }
             } else {
-                androidx.fragment.app.DialogFragment fragment = (androidx.fragment.app.DialogFragment) getSupportFragmentManager().findFragmentByTag("ModelLoading");
+                DialogFragment fragment = (DialogFragment) getSupportFragmentManager().findFragmentByTag("ModelLoading");
                 if (fragment != null) fragment.dismissAllowingStateLoss();
             }
         });
@@ -682,6 +702,26 @@ public class MainActivity extends AppCompatActivity {
                     }
                 }
         );
+        getSupportFragmentManager().setFragmentResultListener(
+                SetupSessionDialogFragment.REQUEST_KEY,
+                this,
+                (requestKey, result) -> {
+                    String action = result.getString(SetupSessionDialogFragment.RESULT_ACTION);
+                    if (SetupSessionDialogFragment.ACTION_DOWNLOAD_LARGE_MODEL.equals(action)) {
+                        onDownloadLargeModelRequested();
+                    } else if (SetupSessionDialogFragment.ACTION_CHOOSE_OTHER_MODEL.equals(action)) {
+                        onChooseOtherModelRequested();
+                    } else if (SetupSessionDialogFragment.ACTION_SKIP_SETUP.equals(action)) {
+                        onSkipSetupRequested();
+                    }
+                }
+        );
+    }
+
+    @Override
+    protected void onSaveInstanceState(@NonNull Bundle outState) {
+        super.onSaveInstanceState(outState);
+        outState.putBoolean(STATE_SETUP_SESSION_HANDLED, setupSessionHandled);
     }
 
     @Override
@@ -717,14 +757,73 @@ public class MainActivity extends AppCompatActivity {
                 }
             }
         } else if (Intent.ACTION_MAIN.equals(action)) {
-            binding.toolbar.post(showTutorialRunnable);
+            boolean isModelTransferActive = viewModel.downloadingModelName.getValue() != null
+                    || viewModel.loadingModelName.getValue() != null;
+            boolean hasDialogFragment = hasActiveDialogFragment();
+            boolean isModelPickerActive = ModelPickerAndDownloader.isShowing(this)
+                    || isLocalModelImportPickerActive;
+            if (isModelTransferActive
+                    || hasDialogFragment
+                    || isModelPickerActive
+                    || activeTutorialSequence != null) {
+                return;
+            }
+            if (settingsViewModel.isBareState()
+                    && !settingsViewModel.isTutorialShown()
+                    && !setupSessionHandled) {
+                if (!getSupportFragmentManager().isStateSaved()
+                        && getSupportFragmentManager().findFragmentByTag(SetupSessionDialogFragment.TAG) == null) {
+                    SetupSessionDialogFragment.newInstance().show(getSupportFragmentManager(), SetupSessionDialogFragment.TAG);
+                }
+            } else {
+                binding.toolbar.post(showTutorialRunnable);
+            }
         }
     }
 
+    private boolean hasActiveDialogFragment() {
+        for (Fragment fragment : getSupportFragmentManager().getFragments()) {
+            if (fragment instanceof DialogFragment dialogFragment && fragment.isAdded()) {
+                if (dialogFragment.getDialog() != null && dialogFragment.getDialog().isShowing()) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private boolean shouldSuppressModelProgressDialogs() {
+        return suppressModelDialogsForPendingTutorial || activeTutorialSequence != null;
+    }
+
+    private void onDownloadLargeModelRequested() {
+        setupSessionHandled = true;
+        suppressModelDialogsForPendingTutorial = true;
+        pendingBackgroundDownloadSnackbar = true;
+        settingsViewModel.setGeminiSelected(false);
+        viewModel.loadLocalModel("ggml-large.bin", true, null);
+        binding.toolbar.post(showTutorialRunnable);
+    }
+
+    private void onChooseOtherModelRequested() {
+        setupSessionHandled = true;
+        onDownloadModelClick(null, () -> {
+            if (binding != null) {
+                binding.toolbar.post(showTutorialRunnable);
+            }
+        });
+    }
+
+    private void onSkipSetupRequested() {
+        setupSessionHandled = true;
+        binding.toolbar.post(showTutorialRunnable);
+    }
+
     private void checkAndShowDownloadingProgressDialog() {
-        if (viewModel == null) return;
+        if (viewModel == null || shouldSuppressModelProgressDialogs()) return;
+        if (viewModel.isDownloadDialogDismissedToBackground()) return;
         String downloadingModel = viewModel.downloadingModelName.getValue();
-        if (downloadingModel != null && activeTutorialSequence == null) {
+        if (downloadingModel != null && !getSupportFragmentManager().isStateSaved()) {
             if (getSupportFragmentManager().findFragmentByTag("DriveWebDownload") != null) {
                 return;
             }
@@ -734,8 +833,18 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    private void checkAndShowModelLoadingDialog() {
+        if (viewModel == null || shouldSuppressModelProgressDialogs()) return;
+        if (viewModel.isDownloadDialogDismissedToBackground()) return;
+        String loadingModel = viewModel.loadingModelName.getValue();
+        if (loadingModel != null && !getSupportFragmentManager().isStateSaved()) {
+            if (getSupportFragmentManager().findFragmentByTag("ModelLoading") == null) {
+                ModelLoadingDialogFragment.newInstance(loadingModel).show(getSupportFragmentManager(), "ModelLoading");
+            }
+        }
+    }
+
     private void showTutorialPrompt() {
-        dismissActiveSnackbar();
         if (activeTutorialSequence != null) {
             activeTutorialSequence.dismiss();
             activeTutorialSequence = null;
@@ -748,25 +857,24 @@ public class MainActivity extends AppCompatActivity {
                 showTutorialRunnable,
                 new TutorialManager.TutorialListener() {
                     @Override
-                    public void onSetupDownloadRequested(@NonNull String modelName) {
-                        settingsViewModel.setCurrentModelName(modelName);
-                        viewModel.loadLocalModel(modelName, true, null);
-                        showSnackbar(getString(R.string.tutorial_setup_download_started));
-                    }
-
-                    @Override
                     public void onTutorialCompleted() {
                         activeTutorialSequence = null;
+                        suppressModelDialogsForPendingTutorial = false;
+                        pendingBackgroundDownloadSnackbar = false;
                         checkEmptyState();
                         checkAndShowDownloadingProgressDialog();
+                        checkAndShowModelLoadingDialog();
                         showSnackbar(getString(R.string.tutorial_completed));
                     }
 
                     @Override
                     public void onTutorialSkipped() {
                         activeTutorialSequence = null;
+                        suppressModelDialogsForPendingTutorial = false;
+                        pendingBackgroundDownloadSnackbar = false;
                         checkEmptyState();
                         checkAndShowDownloadingProgressDialog();
+                        checkAndShowModelLoadingDialog();
                         showSnackbar(getString(R.string.tutorial_skipped));
                     }
                 }
@@ -774,11 +882,26 @@ public class MainActivity extends AppCompatActivity {
 
         if (sequence != null) {
             activeTutorialSequence = sequence;
+            suppressModelDialogsForPendingTutorial = false;
             checkEmptyState();
+            dismissActiveSnackbar();
+            if (pendingBackgroundDownloadSnackbar) {
+                pendingBackgroundDownloadSnackbar = false;
+                boolean isTransferActive = viewModel.downloadingModelName.getValue() != null
+                        || viewModel.loadingModelName.getValue() != null;
+                if (isTransferActive) {
+                    showSnackbar(getString(R.string.tutorial_setup_download_started));
+                }
+            }
         } else {
             activeTutorialSequence = null;
+            if (settingsViewModel.isTutorialShown()) {
+                suppressModelDialogsForPendingTutorial = false;
+                pendingBackgroundDownloadSnackbar = false;
+            }
             checkEmptyState();
             checkAndShowDownloadingProgressDialog();
+            checkAndShowModelLoadingDialog();
         }
     }
 
@@ -837,7 +960,31 @@ public class MainActivity extends AppCompatActivity {
         dialog.show(getSupportFragmentManager(), "Logs");
     }
 
-    private void onDownloadModelClick(View view) {
+    private void onDownloadModelClick(@Nullable View view) {
+        if (viewModel != null) {
+            if (viewModel.downloadingModelName.getValue() != null) {
+                viewModel.restoreDownloadDialogFromBackground();
+                checkAndShowDownloadingProgressDialog();
+                return;
+            }
+            if (viewModel.loadingModelName.getValue() != null) {
+                viewModel.restoreDownloadDialogFromBackground();
+                checkAndShowModelLoadingDialog();
+                return;
+            }
+        }
+        onDownloadModelClick(view, null);
+    }
+
+    private void onDownloadModelClick(@Nullable View view, @Nullable Runnable onSetupFlowFinished) {
+        final boolean[] finishedNotified = new boolean[]{false};
+        Runnable notifyFinishedOnce = () -> {
+            pendingImportOnFlowFinished = null;
+            if (onSetupFlowFinished != null && !finishedNotified[0]) {
+                finishedNotified[0] = true;
+                onSetupFlowFinished.run();
+            }
+        };
         ModelPickerAndDownloader.show(this, viewModel, settingsViewModel, view, true, new ModelPickerAndDownloader.OnModelLoadingListener() {
             @Override
             public void onLoadingStarted() {
@@ -848,6 +995,22 @@ public class MainActivity extends AppCompatActivity {
             public void onLoadingFinished() {
                 if (view != null) view.setEnabled(true);
                 updateModelSubtitle();
+                notifyFinishedOnce.run();
+            }
+
+            @Override
+            public void onSetupCancelled() {
+                notifyFinishedOnce.run();
+            }
+
+            @Override
+            public void onGeminiConfigured() {
+                notifyFinishedOnce.run();
+            }
+
+            @Override
+            public void onImportLocalModelRequested() {
+                pendingImportOnFlowFinished = notifyFinishedOnce;
             }
 
             @Override
@@ -1349,6 +1512,7 @@ public class MainActivity extends AppCompatActivity {
         updateModelSubtitle();
         updateBackgroundAnimatorState();
         checkAndShowDownloadingProgressDialog();
+        checkAndShowModelLoadingDialog();
     }
 
     private void updateBackgroundAnimatorState() {
@@ -1367,6 +1531,8 @@ public class MainActivity extends AppCompatActivity {
         if (binding != null && binding.lottieEmptyState.isAnimating()) {
             binding.lottieEmptyState.pauseAnimation();
         }
+        suppressModelDialogsForPendingTutorial = false;
+        pendingBackgroundDownloadSnackbar = false;
         if (activeTutorialSequence != null) {
             activeTutorialSequence.dismiss();
             activeTutorialSequence = null;
@@ -1382,6 +1548,10 @@ public class MainActivity extends AppCompatActivity {
             settingsViewModel.setAdditionalLockChecker(null);
             settingsViewModel.setOfflineModelLockChecker(null);
         }
+        isLocalModelImportPickerActive = false;
+        suppressModelDialogsForPendingTutorial = false;
+        pendingBackgroundDownloadSnackbar = false;
+        pendingImportOnFlowFinished = null;
         dismissActiveSnackbar();
         if (activeTutorialSequence != null) {
             activeTutorialSequence.dismiss();

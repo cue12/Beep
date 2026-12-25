@@ -496,6 +496,18 @@ public class MainViewModel extends AndroidViewModel {
         modelDownloadManager.importLocalModelFromUri(uri, persistAsGlobalDefault, onComplete);
     }
 
+    public boolean isDownloadDialogDismissedToBackground() {
+        return modelDownloadManager.isDownloadDialogDismissedToBackground();
+    }
+
+    public void dismissDownloadDialogToBackground() {
+        modelDownloadManager.dismissDownloadDialogToBackground();
+    }
+
+    public void restoreDownloadDialogFromBackground() {
+        modelDownloadManager.restoreDownloadDialogFromBackground();
+    }
+
     public void cancelDownload() {
         modelDownloadManager.cancelDownload();
     }

@@ -140,6 +140,7 @@ Responsible for handling user interactions, rendering system state, managing the
       * **View Task Log**: Displays execution log entries for the specific task.
       * **Rename File**: Renames the task's source audio file.
       * **Remove Task**: Removes the task entry from memory and `TaskRepository`.
+    * **[SetupSessionDialogFragment](file:///D:/Android/Projects/Beep/app/src/main/java/il/co/bensavit/beep/ui/dialogs/SetupSessionDialogFragment.java)**: Dedicated first-run onboarding setup dialog presented by `MainActivity` when the app is launched in a bare state (`SettingsViewModel.isBareState() == true`). Enforces Single Responsibility Principle (SRP) by isolating engine setup decisions (downloading recommended Large Whisper model, opening model picker/Gemini config, or skipping setup) from interactive UI feature tap-target prompts (`TutorialManager`). Adheres to Unidirectional Data Flow (UDF) by emitting Fragment Result API events (`REQUEST_KEY = "request_key_setup_session"`) upward to `MainActivity`.
   * **Visual Customizations**: Custom animated drawables (`ShimmerDrawable`, `BackdropDrawable`, `BackgroundAnimator`).
 
 ---

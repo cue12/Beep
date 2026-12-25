@@ -4,17 +4,20 @@ import android.view.View;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.fragment.app.FragmentManager;
 
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
 import java.io.File;
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
 
+import il.co.bensavit.beep.MainActivity;
 import il.co.bensavit.beep.MainViewModel;
 import il.co.bensavit.beep.R;
 import il.co.bensavit.beep.SettingsViewModel;
@@ -41,8 +44,25 @@ public final class ModelPickerAndDownloader {
     // Remote models that can be downloaded/selected
     private static final List<String> REMOTE_MODELS = ModelRepository.getRemoteModelNames();
 
+    @Nullable
+    private static WeakReference<AlertDialog> activeDialogRef;
+    @Nullable
+    private static WeakReference<AppCompatActivity> activeDialogActivityRef;
+
     private ModelPickerAndDownloader() {
         // Utility class
+    }
+
+    public static boolean isShowing(@Nullable AppCompatActivity activity) {
+        AlertDialog dialog = activeDialogRef != null ? activeDialogRef.get() : null;
+        AppCompatActivity dialogActivity = activeDialogActivityRef != null ? activeDialogActivityRef.get() : null;
+        if (dialog == null || dialogActivity == null || dialogActivity.isFinishing() || dialogActivity.isDestroyed()) {
+            return false;
+        }
+        if (activity != null && dialogActivity != activity) {
+            return false;
+        }
+        return dialog.isShowing();
     }
 
     public interface OnModelLoadingListener {
@@ -84,16 +104,40 @@ public final class ModelPickerAndDownloader {
         ModelDownloadListAdapter adapter = new ModelDownloadListAdapter(
                 activity, viewModel, REMOTE_MODELS, downloadedModels);
 
-        new MaterialAlertDialogBuilder(activity)
+        final boolean[] actionHandled = new boolean[]{false};
+        AlertDialog dialog = new MaterialAlertDialogBuilder(activity)
                 .setTitle(R.string.dialog_download_model_title)
-                .setAdapter(adapter, (dialog, which) -> {
+                .setAdapter(adapter, (d, which) -> {
+                    if (actionHandled[0]) return;
+                    actionHandled[0] = true;
                     String selection = adapter.getItem(which);
                     handleModelSelection(activity, viewModel, settingsViewModel, selection, applyToGlobalSettings, listener);
                 })
-                .setNeutralButton(R.string.action_configure_gemini, (dialog, which) -> showGeminiConfig(activity, applyToGlobalSettings, listener))
-                .setNegativeButton(R.string.button_cancel, (dialog, which) -> notifySetupCancelled(listener))
-                .setOnCancelListener(dialog -> notifySetupCancelled(listener))
-                .show();
+                .setNeutralButton(R.string.action_configure_gemini, (d, which) -> {
+                    if (actionHandled[0]) return;
+                    actionHandled[0] = true;
+                    showGeminiConfig(activity, applyToGlobalSettings, listener);
+                })
+                .setNegativeButton(R.string.button_cancel, (d, which) -> {
+                    if (actionHandled[0]) return;
+                    actionHandled[0] = true;
+                    notifySetupCancelled(listener);
+                })
+                .setOnCancelListener(d -> {
+                    if (actionHandled[0]) return;
+                    actionHandled[0] = true;
+                    notifySetupCancelled(listener);
+                })
+                .create();
+        dialog.setOnDismissListener(d -> {
+            if (activeDialogRef != null && activeDialogRef.get() == dialog) {
+                activeDialogRef = null;
+                activeDialogActivityRef = null;
+            }
+        });
+        activeDialogRef = new WeakReference<>(dialog);
+        activeDialogActivityRef = new WeakReference<>(activity);
+        dialog.show();
     }
 
     private static List<String> getDownloadedModels(AppCompatActivity activity) {
@@ -121,15 +165,15 @@ public final class ModelPickerAndDownloader {
         }
 
         if (ACTION_IMPORT_LOCAL_MODEL.equals(selection)) {
-            if (activity instanceof il.co.bensavit.beep.MainActivity mainActivity) {
+            if (listener != null) {
+                listener.onImportLocalModelRequested();
+            }
+            if (activity instanceof MainActivity mainActivity) {
                 mainActivity.launchLocalModelPicker(applyToGlobalSettings, selectedModelName -> {
                     if (listener != null) {
                         listener.onModelReady(selectedModelName);
                     }
                 });
-            }
-            if (listener != null) {
-                listener.onImportLocalModelRequested();
             }
             return;
         }

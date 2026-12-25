@@ -10,6 +10,7 @@ import androidx.core.os.HandlerCompat;
 import androidx.lifecycle.LiveData;
 import androidx.lifecycle.MutableLiveData;
 
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
 
@@ -68,6 +69,8 @@ public class ModelDownloadManager {
 
     private final MutableLiveData<DriveConfirmationRequest> _driveConfirmationRequest = new MutableLiveData<>(null);
     public final LiveData<DriveConfirmationRequest> driveConfirmationRequest = _driveConfirmationRequest;
+
+    private final AtomicBoolean downloadDialogDismissedToBackground = new AtomicBoolean(false);
 
     public ModelDownloadManager(
             @NonNull Context context,
@@ -174,6 +177,7 @@ public class ModelDownloadManager {
             return;
         }
 
+        downloadDialogDismissedToBackground.set(false);
         final boolean initializeNativeNow = persistAsGlobalDefault;
         if (Looper.myLooper() == Looper.getMainLooper()) {
             _loadingModelName.setValue(modelName);
@@ -259,6 +263,7 @@ public class ModelDownloadManager {
             @Override
             public void onComplete(boolean success) {
                 mainHandler.post(() -> {
+                    downloadDialogDismissedToBackground.set(false);
                     _loadingModelName.setValue(null);
                     _downloadingModelName.setValue(null);
                     _downloadProgress.setValue(-1);
@@ -325,6 +330,7 @@ public class ModelDownloadManager {
             return;
         }
 
+        downloadDialogDismissedToBackground.set(false);
         final boolean initializeNativeNow = persistAsGlobalDefault;
         if (Looper.myLooper() == Looper.getMainLooper()) {
             _loadingModelName.setValue(initialModelName);
@@ -377,6 +383,7 @@ public class ModelDownloadManager {
             @Override
             public void onComplete(boolean success) {
                 mainHandler.post(() -> {
+                    downloadDialogDismissedToBackground.set(false);
                     _loadingModelName.setValue(null);
                     _downloadingModelName.setValue(null);
                     _downloadProgress.setValue(-1);
@@ -394,7 +401,20 @@ public class ModelDownloadManager {
         });
     }
 
+    public boolean isDownloadDialogDismissedToBackground() {
+        return downloadDialogDismissedToBackground.get();
+    }
+
+    public void dismissDownloadDialogToBackground() {
+        downloadDialogDismissedToBackground.set(true);
+    }
+
+    public void restoreDownloadDialogFromBackground() {
+        downloadDialogDismissedToBackground.set(false);
+    }
+
     public void cancelDownload() {
+        downloadDialogDismissedToBackground.set(false);
         _driveConfirmationRequest.postValue(null);
         _downloadingModelName.postValue(null);
         _loadingModelName.postValue(null);

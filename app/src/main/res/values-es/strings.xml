@@ -122,6 +122,7 @@
     <string name="dialog_clear_models_message">Esto eliminará todos los modelos descargados. Deberá descargarlos de nuevo si los necesita. ¿Proceder?</string>
     <string name="models_cleared">Modelos descargados borrados.</string>
     <string name="dialog_downloading_model_title">Descargando modelo</string>
+    <string name="button_hide_download">Ejecutar en segundo plano</string>
     <string name="dialog_loading_model_title">Cargando modelo</string>
     <string name="loading_model_into_memory">Cargando el modelo %1$s en la memoria...</string>
     <string name="model_status_ready">Listo</string>
@@ -171,8 +172,11 @@
     <string name="button_configure">Configurar</string>
     <string name="warning_tiny_model_testing_only">Nota: El modelo Tiny es el de menor calidad y no debe usarse para conversiones reales (solo pruebas). Los modelos de mayor calidad ofrecen mucha mejor precisión, pero tardan mucho más tiempo en convertir audio a texto.</string>
     <string name="tutorial_welcome_title">¡Bienvenido a Beep!</string>
-    <string name="tutorial_setup_title">Configuración inicial de IA sin conexión</string>
-    <string name="tutorial_setup_desc">Beep ejecuta Whisper AI de forma local en tu dispositivo para mayor privacidad.\n\nPresiona aquí para descargar el modelo grande sin conexión (~547MB) para obtener la máxima precisión. La descarga continuará en segundo plano mientras realizas el tutorial.</string>
+    <string name="dialog_setup_session_title">¡Bienvenido a Beep!</string>
+    <string name="dialog_setup_session_message">Beep utiliza Whisper AI en el dispositivo para transcripciones privadas sin conexión y sin demoras en la nube.\n\nRecomendamos descargar el modelo grande sin conexión (~547MB) para obtener la máxima precisión. La descarga se ejecutará en segundo plano mientras exploras la aplicación.</string>
+    <string name="button_download_large_model">Descargar modelo grande y tutorial</string>
+    <string name="button_choose_other_model">Más opciones / Gemini</string>
+    <string name="button_skip_setup">Omitir configuración</string>
     <string name="tutorial_setup_download_started">Descargando el modelo grande sin conexión en segundo plano...</string>
     <string name="tutorial_welcome_desc">Para transcribir:\n1. Mantenga presionado un mensaje de audio de WhatsApp.\n2. Toque \'Compartir\' y seleccione \'Beep\'.\n\n💡 Toque fuera en cualquier momento para omitir. Puede reiniciar el tutorial cuando desee desde el menú principal (\'Iniciar tutorial\').</string>
     <string name="tutorial_mode_title">Modo fuera de línea / en línea</string>

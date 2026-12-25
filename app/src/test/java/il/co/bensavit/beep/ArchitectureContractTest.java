@@ -8,8 +8,10 @@ import org.junit.Test;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.util.Locale;
 
 import il.co.bensavit.beep.services.TranscriptionWorker;
+import il.co.bensavit.beep.ui.TutorialManager;
 
 /**
  * Architectural Guardrail Test enforcing SSOT, SRP, and UDF compliance across
@@ -107,6 +109,43 @@ public class ArchitectureContractTest {
         assertZeroDependencyOnSettingsManager(il.co.bensavit.beep.services.engine.LocalWhisperEngine.class);
         assertZeroDependencyOnSettingsManager(il.co.bensavit.beep.services.engine.GeminiApiEngine.class);
         assertZeroDependencyOnSettingsManager(il.co.bensavit.beep.services.NativeWhisperExecutor.class);
+    }
+
+    @Test
+    public void testTutorialManagerDoesNotDependOnModelDownloadOrBareState() {
+        Class<TutorialManager> clazz = TutorialManager.class;
+        assertNotNull("TutorialManager class should exist", clazz);
+
+        for (Field field : clazz.getDeclaredFields()) {
+            String fieldType = field.getType().getName();
+            assertFalse(
+                    "TutorialManager MUST NOT hold model download/repository fields (SRP violation): " + field.getName(),
+                    fieldType.contains("ModelDownloadManager") || fieldType.contains("ModelRepository")
+            );
+        }
+
+        for (Method method : clazz.getDeclaredMethods()) {
+            String lower = method.getName().toLowerCase(Locale.ROOT);
+            assertFalse(
+                    "TutorialManager MUST NOT contain setup or download helper methods (SRP violation): " + method.getName(),
+                    lower.contains("setup") || lower.contains("download")
+            );
+            for (Class<?> paramType : method.getParameterTypes()) {
+                String paramName = paramType.getName();
+                assertFalse(
+                        "TutorialManager#" + method.getName() + " MUST NOT accept model download/repository types (SRP violation)",
+                        paramName.contains("ModelDownloadManager") || paramName.contains("ModelRepository")
+                );
+            }
+        }
+
+        for (Method listenerMethod : TutorialManager.TutorialListener.class.getDeclaredMethods()) {
+            String lower = listenerMethod.getName().toLowerCase(Locale.ROOT);
+            assertFalse(
+                    "TutorialListener MUST NOT expose setup or download callbacks (SRP violation): " + listenerMethod.getName(),
+                    lower.contains("setup") || lower.contains("download")
+            );
+        }
     }
 
     private static void assertZeroDependencyOnSettingsManager(Class<?> clazz) {

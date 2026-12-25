@@ -124,6 +124,7 @@
     <string name="dialog_clear_models_message">This will delete all downloaded models. You will need to download them again if needed. Proceed?</string>
     <string name="models_cleared">Downloaded models cleared.</string>
     <string name="dialog_downloading_model_title">Downloading Model</string>
+    <string name="button_hide_download">Run in Background</string>
     <string name="dialog_loading_model_title">Loading Model</string>
     <string name="loading_model_into_memory">Loading model %1$s into memory...</string>
     <string name="model_status_ready">Ready</string>
@@ -173,8 +174,11 @@
     <string name="button_configure">Configure</string>
     <string name="warning_tiny_model_testing_only">Note: The Tiny model is of the lowest quality and should not be used for real conversions (testing only). Higher-quality models provide much better accuracy, but take much more time to convert audio to text.</string>
     <string name="tutorial_welcome_title">Welcome to Beep!</string>
-    <string name="tutorial_setup_title">Initial Offline AI Setup</string>
-    <string name="tutorial_setup_desc">Beep runs Whisper AI locally on your device for complete privacy.\n\nTap here to start downloading the Large offline model (~547MB) for maximum accuracy. The download will run in the background while we continue the tutorial!</string>
+    <string name="dialog_setup_session_title">Welcome to Beep!</string>
+    <string name="dialog_setup_session_message">Beep uses on-device Whisper AI for private, offline transcriptions with zero cloud server delays.\n\nWe recommend downloading the Large offline model (~547MB) for maximum accuracy. The download will run in the background while you explore the app!</string>
+    <string name="button_download_large_model">Download Large Model &amp; Tutorial</string>
+    <string name="button_choose_other_model">More Options / Gemini</string>
+    <string name="button_skip_setup">Skip Setup</string>
     <string name="tutorial_setup_download_started">Downloading Large Offline Model in background...</string>
     <string name="tutorial_welcome_desc">To transcribe:\n1. Long-press a WhatsApp audio message.\n2. Tap \'Share\' and select \'Beep\'.\n\n💡 Tap outside anytime to skip. You can restart the tutorial anytime from the main menu (\'Start Tutorial\').</string>
     <string name="tutorial_mode_title">Offline / Online Mode</string>
