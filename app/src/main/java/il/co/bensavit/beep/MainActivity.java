@@ -35,15 +35,9 @@ import java.io.File;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.function.Consumer;
-import java.util.regex.Pattern;
-
-import java.io.File;
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.List;
-import java.util.Objects;
 import java.util.regex.Pattern;
 
 import il.co.bensavit.beep.data.AppExecutionState;
@@ -285,8 +279,8 @@ public class MainActivity extends AppCompatActivity {
     private void setupRecyclerView() {
         binding.recyclerViewTasks.setLayoutManager(new LinearLayoutManager(this));
         RecyclerView.ItemAnimator itemAnimator = binding.recyclerViewTasks.getItemAnimator();
-        if (itemAnimator instanceof SimpleItemAnimator) {
-            ((SimpleItemAnimator) itemAnimator).setSupportsChangeAnimations(false);
+        if (itemAnimator instanceof SimpleItemAnimator simpleItemAnimator) {
+            simpleItemAnimator.setSupportsChangeAnimations(false);
         }
 
         taskAdapter = new TranscriptionTaskAdapter(new TaskActionListener() {
@@ -395,7 +389,7 @@ public class MainActivity extends AppCompatActivity {
         activeSnackbar.addCallback(new Snackbar.Callback() {
             @Override
             public void onDismissed(Snackbar transientBottomBar, int event) {
-                if (activeSnackbar == transientBottomBar) {
+                if (Objects.equals(activeSnackbar, transientBottomBar)) {
                     activeSnackbar = null;
                 }
             }
@@ -1272,24 +1266,16 @@ public class MainActivity extends AppCompatActivity {
         }
 
         switch (action) {
-            case TaskOptionsBottomSheetDialogFragment.ACTION_COPY_TEXT:
-                copyAllTaskTextToClipboard(item);
-                break;
-            case TaskOptionsBottomSheetDialogFragment.ACTION_PLAY_AUDIO:
+            case TaskOptionsBottomSheetDialogFragment.ACTION_COPY_TEXT -> copyAllTaskTextToClipboard(item);
+            case TaskOptionsBottomSheetDialogFragment.ACTION_PLAY_AUDIO -> {
                 if (item.file != null) {
                     showAudioRecordDialog(item.file);
                 }
-                break;
-            case TaskOptionsBottomSheetDialogFragment.ACTION_TRANSLATE:
-                shareTextForTranslation(item);
-                break;
-            case TaskOptionsBottomSheetDialogFragment.ACTION_RESEND_TASK:
-                showResendTaskDialog(item);
-                break;
-            case TaskOptionsBottomSheetDialogFragment.ACTION_VIEW_LOG:
-                showTaskLogDialog(item);
-                break;
-            case TaskOptionsBottomSheetDialogFragment.ACTION_RENAME_FILE:
+            }
+            case TaskOptionsBottomSheetDialogFragment.ACTION_TRANSLATE -> shareTextForTranslation(item);
+            case TaskOptionsBottomSheetDialogFragment.ACTION_RESEND_TASK -> showResendTaskDialog(item);
+            case TaskOptionsBottomSheetDialogFragment.ACTION_VIEW_LOG -> showTaskLogDialog(item);
+            case TaskOptionsBottomSheetDialogFragment.ACTION_RENAME_FILE -> {
                 if (item.isRunning() || (item.file != null && viewModel.isFileBeingTranscribed(item.file))) {
                     showSnackbar(getString(R.string.cannot_change_settings_while_transcribing));
                     return;
@@ -1308,8 +1294,8 @@ public class MainActivity extends AppCompatActivity {
                             newFile -> viewModel.updateTaskEntryFile(item.taskKey, newFile)
                     );
                 }
-                break;
-            case TaskOptionsBottomSheetDialogFragment.ACTION_REMOVE_TASK:
+            }
+            case TaskOptionsBottomSheetDialogFragment.ACTION_REMOVE_TASK -> {
                 if (item.isRunning()) {
                     new MaterialAlertDialogBuilder(MainActivity.this)
                             .setTitle(R.string.dialog_cancel_and_remove_task_title)
@@ -1320,7 +1306,7 @@ public class MainActivity extends AppCompatActivity {
                 } else {
                     viewModel.removeTaskEntry(item.taskKey);
                 }
-                break;
+            }
         }
     }
 
@@ -1364,7 +1350,7 @@ public class MainActivity extends AppCompatActivity {
         String targetPackage = null;
         for (android.content.pm.ResolveInfo info : matches) {
             if (info.activityInfo != null && info.activityInfo.packageName != null) {
-                String pkg = info.activityInfo.packageName.toLowerCase();
+                String pkg = info.activityInfo.packageName.toLowerCase(Locale.ROOT);
                 if (pkg.contains("translate") || pkg.contains("deepl") || pkg.contains("translator")) {
                     targetPackage = info.activityInfo.packageName;
                     break;

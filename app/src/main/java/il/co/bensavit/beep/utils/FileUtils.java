@@ -226,7 +226,7 @@ public class FileUtils {
                 .setPositiveButton(R.string.rename, (dialog, which) -> {
                     String newBaseName = input.getText() != null ? input.getText().toString().trim() : "";
                     if (!newBaseName.isEmpty()) {
-                        if (!extension.isEmpty() && newBaseName.toLowerCase().endsWith(extension.toLowerCase())) {
+                        if (!extension.isEmpty() && newBaseName.toLowerCase(Locale.ROOT).endsWith(extension.toLowerCase(Locale.ROOT))) {
                             newBaseName = newBaseName.substring(0, newBaseName.length() - extension.length()).trim();
                         }
                         if (!newBaseName.isEmpty()) {

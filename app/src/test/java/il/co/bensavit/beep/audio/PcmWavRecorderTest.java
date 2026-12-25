@@ -322,7 +322,9 @@ public class PcmWavRecorderTest {
                     public int read(@NonNull byte[] buffer, int offset, int size) {
                         try {
                             Thread.sleep(100);
-                        } catch (InterruptedException ignored) {}
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                        }
                         return 0;
                     }
 
@@ -376,7 +378,9 @@ public class PcmWavRecorderTest {
                     public int read(@NonNull byte[] buffer, int offset, int size) {
                         try {
                             Thread.sleep(100);
-                        } catch (InterruptedException ignored) {}
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                        }
                         return 0;
                     }
 

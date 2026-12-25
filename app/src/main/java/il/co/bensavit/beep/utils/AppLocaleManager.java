@@ -120,7 +120,9 @@ public final class AppLocaleManager {
                 int firstCodePoint = name.codePointAt(0);
                 return new String(Character.toChars(firstCodePoint)).toUpperCase(systemLocale) + name.substring(Character.charCount(firstCodePoint));
             }
-        } catch (Throwable ignored) {}
+        } catch (Throwable ignored) {
+            // Fall back to null if the system locale display name cannot be resolved.
+        }
         return null;
     }
 
@@ -136,7 +138,9 @@ public final class AppLocaleManager {
                 int firstCodePoint = name.codePointAt(0);
                 return new String(Character.toChars(firstCodePoint)).toUpperCase(locale) + name.substring(Character.charCount(firstCodePoint));
             }
-        } catch (Throwable ignored) {}
+        } catch (Throwable ignored) {
+            // Fall back to the raw language tag if locale formatting fails.
+        }
         return languageTag;
     }
 

@@ -45,6 +45,6 @@ public final class GeminiModelCatalog {
         selectableModels.add(modelId);
       }
     }
-    return new ArrayList<>(selectableModels);
+    return Collections.unmodifiableList(new ArrayList<>(selectableModels));
   }
 }

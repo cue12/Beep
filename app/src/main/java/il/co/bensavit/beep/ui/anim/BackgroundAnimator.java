@@ -4,6 +4,8 @@ import android.animation.ArgbEvaluator;
 import android.animation.ValueAnimator;
 import android.view.View;
 
+import java.util.Objects;
+
 /**
  * Controller for animating canvas backdrop colors dynamically.
  *
@@ -135,7 +137,7 @@ public class BackgroundAnimator {
     }
 
     private void ensureBackdropDrawable(View root) {
-        if (backdropDrawable == null || root.getBackground() != backdropDrawable) {
+        if (backdropDrawable == null || !Objects.equals(root.getBackground(), backdropDrawable)) {
             backdropDrawable = new BackdropDrawable();
             root.setBackground(backdropDrawable);
         }

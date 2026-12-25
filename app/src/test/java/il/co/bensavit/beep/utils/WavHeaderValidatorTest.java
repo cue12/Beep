@@ -8,6 +8,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
 
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
@@ -61,10 +62,10 @@ public class WavHeaderValidatorTest {
     try (FileOutputStream fos = new FileOutputStream(file)) {
       byte[] header = new byte[44];
       ByteBuffer bb = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN);
-      bb.put("RIFF".getBytes());
+      bb.put("RIFF".getBytes(StandardCharsets.US_ASCII));
       bb.putInt(36 + 100);
-      bb.put("WAVE".getBytes());
-      bb.put("fmt ".getBytes());
+      bb.put("WAVE".getBytes(StandardCharsets.US_ASCII));
+      bb.put("fmt ".getBytes(StandardCharsets.US_ASCII));
       bb.putInt(16);
       bb.putShort((short) 1); // PCM
       bb.putShort(numChannels);
@@ -74,7 +75,7 @@ public class WavHeaderValidatorTest {
       short blockAlign = (short) (numChannels * (bitsPerSample / 8));
       bb.putShort(blockAlign);
       bb.putShort(bitsPerSample);
-      bb.put("data".getBytes());
+      bb.put("data".getBytes(StandardCharsets.US_ASCII));
       bb.putInt(100);
       fos.write(header);
       fos.write(new byte[100]);

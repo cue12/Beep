@@ -70,7 +70,7 @@ public class WhisperContext implements AutoCloseable {
         Log.d(LOG_TAG, "Selecting " + numThreads + " threads");
 
         List<WhisperSegment> segments = new ArrayList<>();
-        final StringBuffer accumulatedText = new StringBuffer();
+        final StringBuilder accumulatedText = new StringBuilder();
 
         WhisperLib.fullTranscribe(currentPtr, numThreads, language, data, new WhisperLib.TranscriptionCallback() {
           @Override
@@ -134,7 +134,7 @@ public class WhisperContext implements AutoCloseable {
         Log.d(LOG_TAG, "Selecting " + numThreads + " threads for file transcription");
 
         List<WhisperSegment> segments = new ArrayList<>();
-        final StringBuffer accumulatedText = new StringBuffer();
+        final StringBuilder accumulatedText = new StringBuilder();
 
         int result = WhisperLib.fullTranscribeFile(currentPtr, numThreads, language, filePath, new WhisperLib.TranscriptionCallback() {
           @Override

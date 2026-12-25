@@ -99,6 +99,8 @@ public class ShimmerDrawable extends Drawable {
     }
 
     /**
+     * Returns whether shimmer animation rendering is globally enabled.
+     *
      * @return True if shimmer animation rendering is globally enabled.
      */
     public static boolean isGlobalEnabled() {
@@ -129,12 +131,12 @@ public class ShimmerDrawable extends Drawable {
         shimmer.setStrokeWidth(DEFAULT_STROKE_WIDTH_DP * density);
 
         // Auto-detect corner radius if MaterialButton, MaterialCardView, or TextInputLayout
-        if (view instanceof com.google.android.material.button.MaterialButton) {
-            shimmer.setCornerRadius(((com.google.android.material.button.MaterialButton) view).getCornerRadius());
-        } else if (view instanceof com.google.android.material.card.MaterialCardView) {
-            shimmer.setCornerRadius(((com.google.android.material.card.MaterialCardView) view).getRadius());
-        } else if (view instanceof com.google.android.material.textfield.TextInputLayout) {
-            shimmer.setCornerRadius(((com.google.android.material.textfield.TextInputLayout) view).getBoxCornerRadiusTopStart());
+        if (view instanceof com.google.android.material.button.MaterialButton materialButton) {
+            shimmer.setCornerRadius(materialButton.getCornerRadius());
+        } else if (view instanceof com.google.android.material.card.MaterialCardView materialCardView) {
+            shimmer.setCornerRadius(materialCardView.getRadius());
+        } else if (view instanceof com.google.android.material.textfield.TextInputLayout textInputLayout) {
+            shimmer.setCornerRadius(textInputLayout.getBoxCornerRadiusTopStart());
         } else {
             shimmer.setCornerRadius(12f * density);
         }

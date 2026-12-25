@@ -301,7 +301,9 @@ public class TaskExecutionCoordinator implements TaskStateListener {
         }
         try {
             WorkManager.getInstance(appContext).cancelUniqueWork(TranscriptionTaskViewModel.TRANSCRIPTION_QUEUE_NAME);
-        } catch (Throwable ignored) {}
+        } catch (Throwable ignored) {
+            // WorkManager may not be initialized in unit tests.
+        }
         notifiedCompletions.clear();
         locallyInitiatedKeys.clear();
         taskRepository.clearAllTasks();

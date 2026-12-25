@@ -80,8 +80,7 @@ public class LightTextureDrawable extends Drawable {
     public static void attachTo(@NonNull View view) {
         float density = view.getContext().getResources().getDisplayMetrics().density;
         float radius = 12f * density;
-        if (view instanceof com.google.android.material.card.MaterialCardView) {
-            com.google.android.material.card.MaterialCardView card = (com.google.android.material.card.MaterialCardView) view;
+        if (view instanceof com.google.android.material.card.MaterialCardView card) {
             radius = card.getRadius();
             card.setCardBackgroundColor(android.graphics.Color.TRANSPARENT);
         }

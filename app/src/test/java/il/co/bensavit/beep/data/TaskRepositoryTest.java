@@ -620,4 +620,66 @@ public class TaskRepositoryTest {
         repository.updateTaskResult("k_off", TaskStatus.SUCCEEDED, "Done", "ggml-base.bin", 500L);
         assertFalse("Completed offline task must no longer mark model as in use", repository.isOfflineModelInUse("ggml-base.bin"));
     }
+
+    @Test
+    public void backgroundThreadConstructionAndUpdates_safelyUpdateIsAnyTaskRunningLiveData() throws Exception {
+        Context bgCtx = createTestContext();
+        SharedPreferences bgPrefs = bgCtx.getSharedPreferences("beep_tasks_bg", Context.MODE_PRIVATE);
+        AtomicReference<TaskRepository> repoRef = new AtomicReference<>();
+        AtomicReference<Throwable> errorRef = new AtomicReference<>();
+        CountDownLatch initLatch = new CountDownLatch(1);
+        CountDownLatch addLatch = new CountDownLatch(1);
+        CountDownLatch completeLatch = new CountDownLatch(1);
+
+        Thread worker = new Thread(() -> {
+            try {
+                TaskRepository bgRepo = new TaskRepository(bgCtx, bgPrefs, false, false);
+                repoRef.set(bgRepo);
+                initLatch.countDown();
+
+                bgRepo.addTask(new File("/storage/bg.wav"), "k_bg", "w_bg", "base", 1000L);
+                addLatch.countDown();
+
+                bgRepo.updateTaskResult("k_bg", TaskStatus.SUCCEEDED, "Done", "base", 250L);
+                completeLatch.countDown();
+            } catch (Throwable t) {
+                errorRef.set(t);
+                initLatch.countDown();
+                addLatch.countDown();
+                completeLatch.countDown();
+            }
+        }, "test-bg-worker");
+
+        worker.start();
+        assertTrue("Background initialization timed out", initLatch.await(5, TimeUnit.SECONDS));
+        assertTrue("Background addTask timed out", addLatch.await(5, TimeUnit.SECONDS));
+        assertTrue("Background updateTaskResult timed out", completeLatch.await(5, TimeUnit.SECONDS));
+        worker.join(5000);
+
+        assertNull("Background thread operations must not throw", errorRef.get());
+        TaskRepository bgRepo = repoRef.get();
+        assertNotNull(bgRepo);
+        assertEquals(Boolean.FALSE, bgRepo.isAnyTaskRunningLiveData.getValue());
+
+        // Verify live transitions to true and back to false from a background thread
+        CountDownLatch runningLatch = new CountDownLatch(1);
+        Thread worker2 = new Thread(() -> {
+            try {
+                bgRepo.addTask(new File("/storage/bg2.wav"), "k_bg2", "w_bg2", "base", 2000L);
+            } catch (Throwable t) {
+                errorRef.set(t);
+            } finally {
+                runningLatch.countDown();
+            }
+        }, "test-bg-worker-2");
+        worker2.start();
+        assertTrue("Second background addTask timed out", runningLatch.await(5, TimeUnit.SECONDS));
+        worker2.join(5000);
+
+        assertNull("Second background addTask must not throw", errorRef.get());
+        assertEquals(Boolean.TRUE, bgRepo.isAnyTaskRunningLiveData.getValue());
+
+        bgRepo.updateTaskResult("k_bg2", TaskStatus.CANCELLED, null, "base", 300L);
+        assertEquals(Boolean.FALSE, bgRepo.isAnyTaskRunningLiveData.getValue());
+    }
 }

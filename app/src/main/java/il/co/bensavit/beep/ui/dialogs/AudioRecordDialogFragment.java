@@ -258,6 +258,7 @@ public class AudioRecordDialogFragment extends DialogFragment {
                                             startActivity(intent);
                                         }
                                     } catch (Exception ignored) {
+                                        // Ignore if system settings activity cannot be resolved on this device.
                                     }
                                 })
                                 .setNegativeButton(R.string.button_cancel, null)
@@ -342,8 +343,8 @@ public class AudioRecordDialogFragment extends DialogFragment {
     @Nullable
     private Button getPositiveButton() {
         Dialog dialog = getDialog();
-        if (dialog instanceof AlertDialog) {
-            return ((AlertDialog) dialog).getButton(AlertDialog.BUTTON_POSITIVE);
+        if (dialog instanceof AlertDialog alertDialog) {
+            return alertDialog.getButton(AlertDialog.BUTTON_POSITIVE);
         }
         return null;
     }
@@ -673,6 +674,7 @@ public class AudioRecordDialogFragment extends DialogFragment {
                 currentPosMs = getEffectivePlaybackPositionMs();
                 durationMs = player.getDuration();
             } catch (Exception ignored) {
+                // MediaPlayer may be in an invalid state during teardown/reconfiguration.
             }
         } else if (isAudioFile) {
             currentPosMs = Math.max(0, savedPlaybackPosMs);
@@ -828,6 +830,7 @@ public class AudioRecordDialogFragment extends DialogFragment {
             try {
                 savedPlaybackPosMs = Math.max(0, player.getCurrentPosition());
             } catch (Exception ignored) {
+                // MediaPlayer may be in an invalid state while querying playback position.
             }
         }
     }
@@ -843,6 +846,7 @@ public class AudioRecordDialogFragment extends DialogFragment {
                     player.pause();
                 }
             } catch (Exception ignored) {
+                // Ignore invalid MediaPlayer state when pausing.
             }
             captureCurrentPlaybackPosition();
             currentState = AudioState.PAUSED;
@@ -1033,6 +1037,7 @@ public class AudioRecordDialogFragment extends DialogFragment {
                     player.pause();
                 }
             } catch (Exception ignored) {
+                // Ignore invalid MediaPlayer state when pausing before seek.
             }
         }
 
@@ -1193,6 +1198,7 @@ public class AudioRecordDialogFragment extends DialogFragment {
                     player.stop();
                 }
             } catch (Exception ignored) {
+                // Ignore invalid MediaPlayer state when stopping during teardown.
             }
             releaseMediaPlayer();
         }
@@ -1260,6 +1266,7 @@ public class AudioRecordDialogFragment extends DialogFragment {
             try {
                 player.release();
             } catch (Exception ignored) {
+                // Best-effort MediaPlayer release during teardown.
             }
             player = null;
         }

@@ -11,6 +11,8 @@ import androidx.core.os.HandlerCompat;
 import androidx.lifecycle.LiveData;
 import androidx.lifecycle.MutableLiveData;
 
+import com.google.errorprone.annotations.FormatMethod;
+
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -150,6 +152,7 @@ public class ModelDownloadManager {
         this.mainHandler = mainHandler;
     }
 
+    @FormatMethod
     private String getStringSafely(int resId, @NonNull String fallback, Object... formatArgs) {
         if (context != null && context.getResources() != null) {
             try {
@@ -160,6 +163,7 @@ public class ModelDownloadManager {
                     return localized;
                 }
             } catch (Throwable ignored) {
+                // Fall back to default English string if Android resources are unavailable.
             }
         }
         return formatArgs.length > 0 ? String.format(fallback, formatArgs) : fallback;
@@ -196,7 +200,7 @@ public class ModelDownloadManager {
         try {
             step.run();
         } catch (Throwable t) {
-            if (t != primaryError) {
+            if (!t.equals(primaryError)) {
                 primaryError.addSuppressed(t);
             }
         }
@@ -217,11 +221,11 @@ public class ModelDownloadManager {
     }
 
     private static void rethrowUnchecked(@NonNull Throwable t) {
-        if (t instanceof RuntimeException) {
-            throw (RuntimeException) t;
+        if (t instanceof RuntimeException runtimeException) {
+            throw runtimeException;
         }
-        if (t instanceof Error) {
-            throw (Error) t;
+        if (t instanceof Error error) {
+            throw error;
         }
         throw new RuntimeException(t);
     }

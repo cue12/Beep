@@ -161,14 +161,20 @@ public class AudioConverter {
             if (decoder != null) {
                 try {
                     decoder.stop();
-                } catch (Exception ignored) {}
+                } catch (Exception ignored) {
+                    // Best-effort MediaCodec stop during teardown.
+                }
                 try {
                     decoder.release();
-                } catch (Exception ignored) {}
+                } catch (Exception ignored) {
+                    // Best-effort MediaCodec release during teardown.
+                }
             }
             try {
                 extractor.release();
-            } catch (Exception ignored) {}
+            } catch (Exception ignored) {
+                // Best-effort MediaExtractor release during teardown.
+            }
 
             if (!success && outputFile != null && outputFile.exists()) {
                 boolean deleted = outputFile.delete();

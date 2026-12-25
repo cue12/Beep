@@ -21,7 +21,9 @@ class ServiceUtils {
     if (context != null) {
       try {
         return context.getString(resId);
-      } catch (Throwable ignored) {}
+      } catch (Throwable ignored) {
+        // Fall back to default string if context resources are unavailable.
+      }
     }
     return fallback;
   }

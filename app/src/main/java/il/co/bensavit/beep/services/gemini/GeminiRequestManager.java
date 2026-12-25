@@ -4,6 +4,7 @@ import com.google.common.util.concurrent.ListenableFuture;
 
 import java.net.HttpURLConnection;
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -24,8 +25,8 @@ public class GeminiRequestManager {
 
   public static final class RequestHandle {
     private final String requestId;
-    private final Set<ListenableFuture<?>> futures = ConcurrentHashMap.newKeySet();
-    private final Set<Future<?>> tasks = ConcurrentHashMap.newKeySet();
+    private final IdentityHashMap<ListenableFuture<?>, Boolean> futures = new IdentityHashMap<>();
+    private final IdentityHashMap<Future<?>, Boolean> tasks = new IdentityHashMap<>();
     private final Set<HttpURLConnection> connections = ConcurrentHashMap.newKeySet();
     private final Set<Runnable> cancellationCallbacks = ConcurrentHashMap.newKeySet();
     private boolean cancelled;
@@ -63,7 +64,7 @@ public class GeminiRequestManager {
       if (cancelled || finished) {
         return false;
       }
-      futures.add(future);
+      futures.put(future, Boolean.TRUE);
       return true;
     }
 
@@ -71,7 +72,7 @@ public class GeminiRequestManager {
       if (cancelled || finished) {
         return false;
       }
-      tasks.add(task);
+      tasks.put(task, Boolean.TRUE);
       return true;
     }
 
@@ -83,11 +84,11 @@ public class GeminiRequestManager {
       return true;
     }
 
-    private void removeFuture(ListenableFuture<?> future) {
+    private synchronized void removeFuture(ListenableFuture<?> future) {
       futures.remove(future);
     }
 
-    private void removeTask(Future<?> task) {
+    private synchronized void removeTask(Future<?> task) {
       tasks.remove(task);
     }
 
@@ -105,8 +106,8 @@ public class GeminiRequestManager {
           return;
         }
         cancelled = true;
-        futuresToCancel = new ArrayList<>(futures);
-        tasksToCancel = new ArrayList<>(tasks);
+        futuresToCancel = new ArrayList<>(futures.keySet());
+        tasksToCancel = new ArrayList<>(tasks.keySet());
         connectionsToClose = new ArrayList<>(connections);
         callbacks = new ArrayList<>(cancellationCallbacks);
         futures.clear();
@@ -129,8 +130,8 @@ public class GeminiRequestManager {
         }
         wasCancelled = cancelled;
         finished = true;
-        futuresToCancel = new ArrayList<>(futures);
-        tasksToCancel = new ArrayList<>(tasks);
+        futuresToCancel = new ArrayList<>(futures.keySet());
+        tasksToCancel = new ArrayList<>(tasks.keySet());
         connectionsToClose = new ArrayList<>(connections);
         futures.clear();
         tasks.clear();

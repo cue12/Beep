@@ -176,6 +176,8 @@ public class SettingsViewModel extends AndroidViewModel {
     }
 
     /**
+     * Updates the selected local Whisper model unless offline model changes are locked.
+     *
      * @return {@code true} if the global model was updated, {@code false} if the change was blocked by the offline-model lock.
      */
     public boolean setCurrentModelName(String modelName) {

@@ -188,7 +188,7 @@ public final class TaskCardUiStateMapper {
                 && previousItem.status == entry.status
                 && Objects.equals(previousItem.resolvedModelName, resolvedModel)
                 && Objects.equals(previousItem.rawResultText, entry.resultText)
-                && previousItem.parsedResult == parsedResult
+                && Objects.equals(previousItem.parsedResult, parsedResult)
                 && previousItem.elapsedTimeMs == effectiveElapsedTimeMs
                 && previousItem.timestamp == entry.timestamp
                 && previousItem.isSummaryExpanded == isSummaryExpanded

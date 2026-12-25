@@ -275,7 +275,9 @@ public class NativeWhisperExecutor {
       if (priorityCaptured) {
         try {
           Process.setThreadPriority(originalPriority);
-        } catch (Throwable ignored) {}
+        } catch (Throwable ignored) {
+          // Best-effort thread priority restoration on worker exit.
+        }
       }
     }
   }

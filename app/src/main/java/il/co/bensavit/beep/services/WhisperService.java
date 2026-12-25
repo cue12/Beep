@@ -6,6 +6,8 @@ import android.os.Looper;
 
 import androidx.core.os.HandlerCompat;
 
+import com.google.errorprone.annotations.InlineMe;
+
 import il.co.bensavit.beep.R;
 import il.co.bensavit.beep.app.App;
 import il.co.bensavit.beep.single.LocalWhisper;
@@ -98,7 +100,8 @@ public class WhisperService {
    * @deprecated Execution is now strictly asynchronous. Use {@link #transcribeWithGemini(File, String, String, TranscriptionCallback, Context)} instead.
    */
   @Deprecated
-  public String transcribeWithGemini(File sampleFile, String apiKey, String selectedModel, TranscriptionCallback callback, Context context, boolean runAsync) {
+  @InlineMe(replacement = "this.transcribeWithGemini(sampleFile, apiKey, selectedModel, callback, context, null)")
+  public final String transcribeWithGemini(File sampleFile, String apiKey, String selectedModel, TranscriptionCallback callback, Context context, boolean runAsync) {
     return transcribeWithGemini(sampleFile, apiKey, selectedModel, callback, context, null);
   }
 
@@ -120,7 +123,8 @@ public class WhisperService {
    * @deprecated Execution is now strictly asynchronous. Use {@link #transcribeWithGemini(File, String, String, TranscriptionCallback, Context, String)} instead.
    */
   @Deprecated
-  public String transcribeWithGemini(File sampleFile, String apiKey, String selectedModel, TranscriptionCallback callback, Context context, String requestId, boolean runAsync) {
+  @InlineMe(replacement = "this.transcribeWithGemini(sampleFile, apiKey, selectedModel, callback, context, requestId)")
+  public final String transcribeWithGemini(File sampleFile, String apiKey, String selectedModel, TranscriptionCallback callback, Context context, String requestId, boolean runAsync) {
     return transcribeWithGemini(sampleFile, apiKey, selectedModel, callback, context, requestId);
   }
 

@@ -29,6 +29,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
@@ -302,7 +303,7 @@ public class HistoryFilePicker extends BottomSheetDialogFragment {
 
     private void trackConfirmationDialog(@NonNull AlertDialog dialog) {
         dialog.setOnDismissListener(d -> {
-            if (mActiveConfirmationDialog == d) {
+            if (Objects.equals(mActiveConfirmationDialog, d)) {
                 mActiveConfirmationDialog = null;
             }
         });
@@ -339,7 +340,7 @@ public class HistoryFilePicker extends BottomSheetDialogFragment {
     private class FileAdapter extends RecyclerView.Adapter<FileViewHolder> {
         private final List<HistoryItem> items = new ArrayList<>();
 
-        public void setFiles(List<HistoryItem> newItems) {
+        void setFiles(List<HistoryItem> newItems) {
             items.clear();
             items.addAll(newItems);
             notifyDataSetChanged();
@@ -370,7 +371,7 @@ public class HistoryFilePicker extends BottomSheetDialogFragment {
         private final View playButton;
         private final View renameButton;
 
-        public FileViewHolder(@NonNull View itemView) {
+        FileViewHolder(@NonNull View itemView) {
             super(itemView);
             fileName = itemView.findViewById(R.id.text_filename);
             fileInfo = itemView.findViewById(R.id.text_file_info);
@@ -378,7 +379,7 @@ public class HistoryFilePicker extends BottomSheetDialogFragment {
             renameButton = itemView.findViewById(R.id.button_rename);
         }
 
-        public void bind(HistoryItem item) {
+        void bind(HistoryItem item) {
             File file = item.getFile();
             fileName.setText(file.getName());
             String date = DateFormat.getDateTimeInstance().format(item.getDate());

@@ -308,7 +308,9 @@ public class GeminiModelFallbackPolicy {
           return new JSONObject(jsonStr);
         }
       }
-    } catch (Exception ignored) {}
+    } catch (Exception ignored) {
+      // Malformed JSON inside error text; return null so callers use fallback error handling.
+    }
     return null;
   }
 }

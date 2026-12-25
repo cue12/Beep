@@ -6,8 +6,10 @@ import android.util.Log;
 import androidx.annotation.RequiresApi;
 
 import java.io.BufferedReader;
-import java.io.FileReader;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -49,7 +51,7 @@ public class CpuInfo {
         try {
           return getMaxCpuFrequency(Integer.parseInt(line.trim()));
         } catch (IOException e) {
-          e.printStackTrace();
+          Log.w(LOG_TAG, "Failed to read max CPU frequency for core " + line.trim(), e);
         }
         return 0;
       }
@@ -109,7 +111,7 @@ public class CpuInfo {
   }
 
   private static CpuInfo readCpuInfo() throws IOException {
-    try (BufferedReader reader = new BufferedReader(new FileReader("/proc/cpuinfo"))) {
+    try (BufferedReader reader = Files.newBufferedReader(Paths.get("/proc/cpuinfo"), StandardCharsets.UTF_8)) {
       List<String> lines = new ArrayList<>();
       String line;
       while ((line = reader.readLine()) != null) {
@@ -121,7 +123,7 @@ public class CpuInfo {
 
   private static int getMaxCpuFrequency(int cpuIndex) throws IOException {
     String path = "/sys/devices/system/cpu/cpu" + cpuIndex + "/cpufreq/cpuinfo_max_freq";
-    try (BufferedReader reader = new BufferedReader(new FileReader(path))) {
+    try (BufferedReader reader = Files.newBufferedReader(Paths.get(path), StandardCharsets.UTF_8)) {
       return Integer.parseInt(reader.readLine());
     }
   }

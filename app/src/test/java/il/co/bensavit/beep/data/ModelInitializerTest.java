@@ -34,6 +34,7 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.LockSupport;
 
 import il.co.bensavit.beep.MainViewModel;
 import il.co.bensavit.beep.app.RobolectricTestApp;
@@ -465,8 +466,9 @@ public class ModelInitializerTest {
             try {
                 synchronized (WhisperService.INSTANCE) {
                     whisperLockAcquired.countDown();
-                    assertTrue("Timed out waiting to release WhisperService monitor",
-                            releaseWhisperLock.await(5, TimeUnit.SECONDS));
+                    if (!releaseWhisperLock.await(5, TimeUnit.SECONDS)) {
+                        throw new IllegalStateException("Timed out waiting to release WhisperService monitor");
+                    }
                     LocalWhisper.INSTANCE.release();
                 }
             } catch (Throwable t) {
@@ -541,8 +543,9 @@ public class ModelInitializerTest {
             try {
                 synchronized (LocalWhisper.INSTANCE) {
                     lockAcquired.countDown();
-                    assertTrue("Timed out waiting to perform model switch under lock",
-                            allowModelSwitch.await(5, TimeUnit.SECONDS));
+                    if (!allowModelSwitch.await(5, TimeUnit.SECONDS)) {
+                        throw new IllegalStateException("Timed out waiting to perform model switch under lock");
+                    }
                     LocalWhisper.INSTANCE.setModelPath("models/ggml-small.bin");
                     setLocalWhisperContext(WhisperContext.createForTesting(1L));
                     settingsManager.setModelName("ggml-small.bin");
@@ -563,10 +566,7 @@ public class ModelInitializerTest {
         }, "Test-PreWarm-WaitingWorker");
         preWarmWorker.start();
 
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
-        while (preWarmWorker.getState() != Thread.State.BLOCKED && System.nanoTime() < deadline) {
-            Thread.yield();
-        }
+        awaitBlockedState(preWarmWorker, 2);
         assertEquals("Pre-warm worker should block on LocalWhisper monitor after pre-lock checks", Thread.State.BLOCKED, preWarmWorker.getState());
 
         allowModelSwitch.countDown();
@@ -694,8 +694,9 @@ public class ModelInitializerTest {
             try {
                 synchronized (LocalWhisper.INSTANCE) {
                     lockAcquired.countDown();
-                    assertTrue("Timed out waiting to simulate model load under lock",
-                            allowRelease.await(5, TimeUnit.SECONDS));
+                    if (!allowRelease.await(5, TimeUnit.SECONDS)) {
+                        throw new IllegalStateException("Timed out waiting to simulate model load under lock");
+                    }
                     // Simulate ModelRepository finishing native load while settingsManager still holds ggml-base.bin
                     // and ModelDownloadManager.isModelTransferActive() is true.
                     LocalWhisper.INSTANCE.setModelPath("models/ggml-small.bin");
@@ -717,10 +718,7 @@ public class ModelInitializerTest {
         }, "Test-PreWarm-WaitingForModelLoad");
         preWarmWorker.start();
 
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
-        while (preWarmWorker.getState() != Thread.State.BLOCKED && System.nanoTime() < deadline) {
-            Thread.yield();
-        }
+        awaitBlockedState(preWarmWorker, 2);
         assertEquals("Pre-warm worker should block on LocalWhisper monitor", Thread.State.BLOCKED, preWarmWorker.getState());
 
         // Start a model transfer so isModelTransferActive() is true before releasing LocalWhisper.INSTANCE,
@@ -759,8 +757,9 @@ public class ModelInitializerTest {
             try {
                 synchronized (LocalWhisper.INSTANCE) {
                     lockAcquired.countDown();
-                    assertTrue("Timed out waiting to simulate override task setup",
-                            allowRelease.await(5, TimeUnit.SECONDS));
+                    if (!allowRelease.await(5, TimeUnit.SECONDS)) {
+                        throw new IllegalStateException("Timed out waiting to simulate override task setup");
+                    }
                     // Simulate LocalWhisperEngine switching to an override model and starting an offline task
                     // whose audio preparation runs before LocalWhisper.notifyTaskStarted() (activeTaskCount == 0).
                     File audioFile = new File(StorageUtils.getSharedDir(app), "override.wav");
@@ -784,10 +783,7 @@ public class ModelInitializerTest {
         }, "Test-PreWarm-WaitingForOverrideTask");
         preWarmWorker.start();
 
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
-        while (preWarmWorker.getState() != Thread.State.BLOCKED && System.nanoTime() < deadline) {
-            Thread.yield();
-        }
+        awaitBlockedState(preWarmWorker, 2);
         assertEquals("Pre-warm worker should block on LocalWhisper monitor", Thread.State.BLOCKED, preWarmWorker.getState());
 
         allowRelease.countDown();
@@ -823,8 +819,9 @@ public class ModelInitializerTest {
             try {
                 synchronized (LocalWhisper.INSTANCE) {
                     lockAcquired.countDown();
-                    assertTrue("Timed out waiting to release lock",
-                            allowRelease.await(5, TimeUnit.SECONDS));
+                    if (!allowRelease.await(5, TimeUnit.SECONDS)) {
+                        throw new IllegalStateException("Timed out waiting to release lock");
+                    }
                 }
             } catch (Throwable t) {
                 threadFailure.compareAndSet(null, t);
@@ -842,10 +839,7 @@ public class ModelInitializerTest {
         }, "Test-PreWarm-MidFlightWorker");
         preWarmWorker.start();
 
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
-        while (preWarmWorker.getState() != Thread.State.BLOCKED && System.nanoTime() < deadline) {
-            Thread.yield();
-        }
+        awaitBlockedState(preWarmWorker, 2);
         assertEquals("Pre-warm worker should block on LocalWhisper monitor after reading ggml-tiny.bin",
                 Thread.State.BLOCKED, preWarmWorker.getState());
 
@@ -934,8 +928,9 @@ public class ModelInitializerTest {
             try {
                 synchronized (LocalWhisper.INSTANCE) {
                     lockAcquired.countDown();
-                    assertTrue("Timed out waiting to release lock",
-                            allowRelease.await(5, TimeUnit.SECONDS));
+                    if (!allowRelease.await(5, TimeUnit.SECONDS)) {
+                        throw new IllegalStateException("Timed out waiting to release lock");
+                    }
                 }
             } catch (Throwable t) {
                 threadFailure.compareAndSet(null, t);
@@ -954,10 +949,7 @@ public class ModelInitializerTest {
         }, "Test-PendingThrow-Worker");
         preWarmWorker.start();
 
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
-        while (preWarmWorker.getState() != Thread.State.BLOCKED && System.nanoTime() < deadline) {
-            Thread.yield();
-        }
+        awaitBlockedState(preWarmWorker, 2);
         assertEquals("Pre-warm worker should block on LocalWhisper monitor",
                 Thread.State.BLOCKED, preWarmWorker.getState());
 
@@ -1015,8 +1007,9 @@ public class ModelInitializerTest {
             try {
                 synchronized (LocalWhisper.INSTANCE) {
                     lockAcquired.countDown();
-                    assertTrue("Timed out waiting to release lock",
-                            allowRelease.await(5, TimeUnit.SECONDS));
+                    if (!allowRelease.await(5, TimeUnit.SECONDS)) {
+                        throw new IllegalStateException("Timed out waiting to release lock");
+                    }
                 }
             } catch (Throwable t) {
                 threadFailure.compareAndSet(null, t);
@@ -1035,10 +1028,7 @@ public class ModelInitializerTest {
         }, "Test-RescheduleThrow-Worker");
         preWarmWorker.start();
 
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
-        while (preWarmWorker.getState() != Thread.State.BLOCKED && System.nanoTime() < deadline) {
-            Thread.yield();
-        }
+        awaitBlockedState(preWarmWorker, 2);
         assertEquals("Pre-warm worker should block on LocalWhisper monitor",
                 Thread.State.BLOCKED, preWarmWorker.getState());
 
@@ -1080,5 +1070,12 @@ public class ModelInitializerTest {
         initializer.preInitLocalModel();
         assertEquals("inFlight flag must remain reset after secondary reschedule failure",
                 1, recordingExecutor.getQueuedCount());
+    }
+
+    private static void awaitBlockedState(Thread thread, long timeoutSeconds) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds);
+        while (thread.getState() != Thread.State.BLOCKED && System.nanoTime() < deadline) {
+            LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(1));
+        }
     }
 }

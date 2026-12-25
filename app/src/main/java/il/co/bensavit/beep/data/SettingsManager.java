@@ -188,7 +188,9 @@ public class SettingsManager {
             } catch (Throwable e) {
                 try {
                     Log.e(TAG, "Failed to initialize EncryptedSharedPreferences, falling back to standard prefs", e);
-                } catch (Throwable ignored) {}
+                } catch (Throwable ignored) {
+                    // Logging may fail in pure JVM unit tests without android.util.Log.
+                }
                 securePrefs = prefs;
             }
         }
@@ -257,7 +259,7 @@ public class SettingsManager {
         }
 
         // Migration from legacy unencrypted SharedPreferences if exists
-        if (secure != prefs && prefs.contains(KEY_GEMINI_API_KEY)) {
+        if (!secure.equals(prefs) && prefs.contains(KEY_GEMINI_API_KEY)) {
             String legacyKey = prefs.getString(KEY_GEMINI_API_KEY, "");
             if (!legacyKey.isEmpty()) {
                 secure.edit().putString(KEY_GEMINI_API_KEY, legacyKey).apply();
@@ -273,7 +275,7 @@ public class SettingsManager {
         SharedPreferences secure = getSecurePrefs();
         secure.edit().putString(KEY_GEMINI_API_KEY, key != null ? key : "").apply();
         // Remove from legacy unencrypted prefs if present
-        if (secure != prefs && prefs.contains(KEY_GEMINI_API_KEY)) {
+        if (!secure.equals(prefs) && prefs.contains(KEY_GEMINI_API_KEY)) {
             prefs.edit().remove(KEY_GEMINI_API_KEY).apply();
         }
         updateBareState();

@@ -11,6 +11,7 @@ import org.junit.rules.TemporaryFolder;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
@@ -148,7 +149,7 @@ public class SettingsManagerBareStateTest {
         assertTrue(modelsDir.mkdirs() || modelsDir.exists());
         File modelFile = new File(modelsDir, modelName);
         try (FileOutputStream os = new FileOutputStream(modelFile)) {
-            os.write("dummy model content".getBytes());
+            os.write("dummy model content".getBytes(StandardCharsets.UTF_8));
         }
 
         assertFalse(settings.isBareState());

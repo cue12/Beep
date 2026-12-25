@@ -18,6 +18,7 @@ import org.robolectric.annotation.Config;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -786,10 +787,10 @@ public class SharedMediaImporterTest {
         try (java.io.FileOutputStream fos = new java.io.FileOutputStream(file)) {
             byte[] header = new byte[44];
             java.nio.ByteBuffer bb = java.nio.ByteBuffer.wrap(header).order(java.nio.ByteOrder.LITTLE_ENDIAN);
-            bb.put("RIFF".getBytes());
+            bb.put("RIFF".getBytes(StandardCharsets.US_ASCII));
             bb.putInt(36 + 100);
-            bb.put("WAVE".getBytes());
-            bb.put("fmt ".getBytes());
+            bb.put("WAVE".getBytes(StandardCharsets.US_ASCII));
+            bb.put("fmt ".getBytes(StandardCharsets.US_ASCII));
             bb.putInt(16);
             bb.putShort((short) 1); // PCM
             bb.putShort(numChannels);
@@ -799,7 +800,7 @@ public class SharedMediaImporterTest {
             short blockAlign = (short) (numChannels * (bitsPerSample / 8));
             bb.putShort(blockAlign);
             bb.putShort(bitsPerSample);
-            bb.put("data".getBytes());
+            bb.put("data".getBytes(StandardCharsets.US_ASCII));
             bb.putInt(100);
             fos.write(header);
             fos.write(new byte[100]);

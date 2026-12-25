@@ -161,8 +161,8 @@ public class ModelInitializer {
             }
         };
 
-        ExecutorService executor = (application instanceof App)
-                ? ((App) application).getExecutorService()
+        ExecutorService executor = (application instanceof App app)
+                ? app.getExecutorService()
                 : null;
         if (executor != null) {
             boolean submitted = false;

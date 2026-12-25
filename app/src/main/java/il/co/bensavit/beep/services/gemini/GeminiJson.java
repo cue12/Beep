@@ -8,6 +8,6 @@ final class GeminiJson {
 
   static String optNonNullString(JSONObject obj, String key) {
     Object value = obj.opt(key);
-    return value instanceof String ? (String) value : "";
+    return value instanceof String string ? string : "";
   }
 }

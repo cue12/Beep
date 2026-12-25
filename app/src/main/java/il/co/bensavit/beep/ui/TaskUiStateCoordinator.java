@@ -45,7 +45,6 @@ public class TaskUiStateCoordinator {
     private final Context appContext;
     private final TaskRepository taskRepository;
     private final SettingsManager settingsManager;
-    private final TaskExecutionCoordinator taskExecutionCoordinator;
 
     private final MutableLiveData<String> _newlyAddedTaskKey = new MutableLiveData<>(null);
     public final LiveData<String> newlyAddedTaskKey = _newlyAddedTaskKey;
@@ -67,7 +66,6 @@ public class TaskUiStateCoordinator {
         this.appContext = context != null ? context.getApplicationContext() : null;
         this.taskRepository = taskRepository;
         this.settingsManager = settingsManager;
-        this.taskExecutionCoordinator = taskExecutionCoordinator;
 
         setupTaskUiItemsMediator();
     }

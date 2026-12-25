@@ -15,6 +15,7 @@ import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 
 import il.co.bensavit.beep.MainActivity;
@@ -59,7 +60,7 @@ public final class ModelPickerAndDownloader {
         if (dialog == null || dialogActivity == null || dialogActivity.isFinishing() || dialogActivity.isDestroyed()) {
             return false;
         }
-        if (activity != null && dialogActivity != activity) {
+        if (activity != null && !dialogActivity.equals(activity)) {
             return false;
         }
         return dialog.isShowing();
@@ -130,7 +131,7 @@ public final class ModelPickerAndDownloader {
                 })
                 .create();
         dialog.setOnDismissListener(d -> {
-            if (activeDialogRef != null && activeDialogRef.get() == dialog) {
+            if (activeDialogRef != null && Objects.equals(activeDialogRef.get(), dialog)) {
                 activeDialogRef = null;
                 activeDialogActivityRef = null;
             }

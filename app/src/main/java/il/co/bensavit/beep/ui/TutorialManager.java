@@ -150,8 +150,8 @@ public class TutorialManager {
             return false;
         }
 
-        if (activity instanceof FragmentActivity) {
-            FragmentManager fm = ((FragmentActivity) activity).getSupportFragmentManager();
+        if (activity instanceof FragmentActivity fragmentActivity) {
+            FragmentManager fm = fragmentActivity.getSupportFragmentManager();
             if (isAnyDialogShowingInManager(fm)) {
                 return true;
             }
@@ -167,8 +167,7 @@ public class TutorialManager {
             if (fragment == null) {
                 continue;
             }
-            if (fragment instanceof DialogFragment && fragment.isAdded()) {
-                DialogFragment df = (DialogFragment) fragment;
+            if (fragment instanceof DialogFragment df && fragment.isAdded()) {
                 if (df.getDialog() != null && df.getDialog().isShowing()) {
                     return true;
                 }
@@ -192,8 +191,8 @@ public class TutorialManager {
         binding.toolbar.removeCallbacks(showTutorialRunnable);
 
         Object oldTag = binding.toolbar.getTag(R.id.tag_tutorial_dismiss_cleanup);
-        if (oldTag instanceof Runnable) {
-            ((Runnable) oldTag).run();
+        if (oldTag instanceof Runnable runnable) {
+            runnable.run();
         }
 
         final boolean[] triggered = new boolean[]{false};
@@ -213,8 +212,8 @@ public class TutorialManager {
 
             binding.toolbar.setTag(R.id.tag_tutorial_dismiss_cleanup, null);
 
-            if (activity instanceof FragmentActivity && fragmentCallbacksRef[0] != null) {
-                FragmentManager fm = ((FragmentActivity) activity).getSupportFragmentManager();
+            if (activity instanceof FragmentActivity fragmentActivity && fragmentCallbacksRef[0] != null) {
+                FragmentManager fm = fragmentActivity.getSupportFragmentManager();
                 fm.unregisterFragmentLifecycleCallbacks(fragmentCallbacksRef[0]);
                 fragmentCallbacksRef[0] = null;
             }
@@ -254,8 +253,8 @@ public class TutorialManager {
 
         binding.toolbar.setTag(R.id.tag_tutorial_dismiss_cleanup, cleanup);
 
-        if (activity instanceof FragmentActivity) {
-            FragmentManager fm = ((FragmentActivity) activity).getSupportFragmentManager();
+        if (activity instanceof FragmentActivity fragmentActivity) {
+            FragmentManager fm = fragmentActivity.getSupportFragmentManager();
             fragmentCallbacksRef[0] = new FragmentManager.FragmentLifecycleCallbacks() {
                 @Override
                 public void onFragmentDestroyed(@NonNull FragmentManager fm, @NonNull Fragment f) {
@@ -296,8 +295,7 @@ public class TutorialManager {
     public static View findActivePromptView(Activity activity) {
         if (activity == null) return null;
         View decorView = activity.getWindow().getDecorView();
-        if (decorView instanceof ViewGroup) {
-            ViewGroup root = (ViewGroup) decorView;
+        if (decorView instanceof ViewGroup root) {
             for (int i = root.getChildCount() - 1; i >= 0; i--) {
                 View child = root.getChildAt(i);
                 if (child.getId() == uk.co.samuelwall.materialtaptargetprompt.R.id.material_target_prompt_view) {

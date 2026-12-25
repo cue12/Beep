@@ -4,6 +4,7 @@ import java.io.File;
 import java.io.RandomAccessFile;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.Locale;
 
 /**
  * Pure functional utility for validating WAV audio file headers with zero side effects.
@@ -36,7 +37,7 @@ public final class WavHeaderValidator {
    * @return true if file exists, is non-null, and strictly complies with 16kHz mono 16-bit PCM WAV specification; false otherwise
    */
   public static boolean is16kHzMonoWav(File file) {
-    if (file == null || !file.exists() || !file.getName().toLowerCase().endsWith(".wav")) {
+    if (file == null || !file.exists() || !file.getName().toLowerCase(Locale.ROOT).endsWith(".wav")) {
       return false;
     }
     try (RandomAccessFile raf = new RandomAccessFile(file, "r")) {

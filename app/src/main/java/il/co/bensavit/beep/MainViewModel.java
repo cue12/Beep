@@ -684,30 +684,22 @@ public class MainViewModel extends AndroidViewModel {
                     @Override
                     public void onFailed(@NonNull SharedMediaImporter.ImportError error, @Nullable Throwable cause) {
                         switch (error) {
-                            case REJECTED:
-                                showUserMessage(getApplication().getString(R.string.error_stream_read_failed));
-                                break;
-                            case STREAM_READ_FAILED:
-                                showUserMessage(
-                                        getApplication().getString(R.string.error_stream_read_failed),
-                                        getApplication().getString(R.string.action_view_logs_short),
-                                        uiMessageManager::requestShowLogWindow
-                                );
-                                break;
-                            case MEDIACODEC_FAILED:
-                                showUserMessage(
-                                        getApplication().getString(R.string.error_mediacodec_decoder_failed),
-                                        getApplication().getString(R.string.action_view_logs_short),
-                                        uiMessageManager::requestShowLogWindow
-                                );
-                                break;
-                            case CONVERSION_FAILED:
-                                showUserMessage(
-                                        getApplication().getString(R.string.error_conversion_failed),
-                                        getApplication().getString(R.string.action_view_logs_short),
-                                        uiMessageManager::requestShowLogWindow
-                                );
-                                break;
+                            case REJECTED -> showUserMessage(getApplication().getString(R.string.error_stream_read_failed));
+                            case STREAM_READ_FAILED -> showUserMessage(
+                                    getApplication().getString(R.string.error_stream_read_failed),
+                                    getApplication().getString(R.string.action_view_logs_short),
+                                    uiMessageManager::requestShowLogWindow
+                            );
+                            case MEDIACODEC_FAILED -> showUserMessage(
+                                    getApplication().getString(R.string.error_mediacodec_decoder_failed),
+                                    getApplication().getString(R.string.action_view_logs_short),
+                                    uiMessageManager::requestShowLogWindow
+                            );
+                            case CONVERSION_FAILED -> showUserMessage(
+                                    getApplication().getString(R.string.error_conversion_failed),
+                                    getApplication().getString(R.string.action_view_logs_short),
+                                    uiMessageManager::requestShowLogWindow
+                            );
                         }
                     }
 

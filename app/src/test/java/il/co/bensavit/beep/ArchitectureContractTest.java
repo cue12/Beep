@@ -29,7 +29,7 @@ public class ArchitectureContractTest {
         for (Method method : methods) {
             assertFalse(
                     "TranscriptionTaskViewModel MUST NOT contain methods referencing WorkInfo observers or bindWorkInfoObserver: " + method.getName(),
-                    method.getName().toLowerCase().contains("workinfo")
+                    method.getName().toLowerCase(Locale.ROOT).contains("workinfo")
             );
         }
     }
@@ -55,7 +55,7 @@ public class ArchitectureContractTest {
         for (Field field : fields) {
             assertFalse(
                     "TaskExecutionCoordinator MUST NOT maintain a duplicate progress map field: " + field.getName(),
-                    field.getName().toLowerCase().contains("progressmap") || field.getName().toLowerCase().contains("progressbacking")
+                    field.getName().toLowerCase(Locale.ROOT).contains("progressmap") || field.getName().toLowerCase(Locale.ROOT).contains("progressbacking")
             );
         }
     }
@@ -184,7 +184,7 @@ public class ArchitectureContractTest {
         for (Field field : clazz.getDeclaredFields()) {
             assertFalse(
                     "TranscriptionWorker MUST NOT define WorkManager Data keys for API secrets (rely on encrypted TaskRepository TaskExecutionConfig): " + field.getName(),
-                    field.getName().toUpperCase().contains("API_KEY")
+                    field.getName().toUpperCase(Locale.ROOT).contains("API_KEY")
             );
         }
     }

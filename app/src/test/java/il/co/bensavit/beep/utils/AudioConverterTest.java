@@ -10,6 +10,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
@@ -60,14 +61,14 @@ public class AudioConverterTest {
         ByteBuffer bb = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN);
         byte[] riff = new byte[4];
         bb.get(riff);
-        assertEquals("RIFF", new String(riff));
+        assertEquals("RIFF", new String(riff, StandardCharsets.US_ASCII));
 
         int riffSize = bb.getInt();
         assertEquals(640 + 36, riffSize);
 
         byte[] wave = new byte[4];
         bb.get(wave);
-        assertEquals("WAVE", new String(wave));
+        assertEquals("WAVE", new String(wave, StandardCharsets.US_ASCII));
     }
 
     @Test
@@ -86,10 +87,10 @@ public class AudioConverterTest {
         try (FileOutputStream fos = new FileOutputStream(wavFile)) {
             byte[] header = new byte[60];
             ByteBuffer bb = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN);
-            bb.put("RIFF".getBytes());
+            bb.put("RIFF".getBytes(StandardCharsets.US_ASCII));
             bb.putInt(52 + pcmData.length);
-            bb.put("WAVE".getBytes());
-            bb.put("fmt ".getBytes());
+            bb.put("WAVE".getBytes(StandardCharsets.US_ASCII));
+            bb.put("fmt ".getBytes(StandardCharsets.US_ASCII));
             bb.putInt(16);
             bb.putShort((short) 1);
             bb.putShort((short) 1);
@@ -97,10 +98,10 @@ public class AudioConverterTest {
             bb.putInt(32000);
             bb.putShort((short) 2);
             bb.putShort((short) 16);
-            bb.put("JUNK".getBytes());
+            bb.put("JUNK".getBytes(StandardCharsets.US_ASCII));
             bb.putInt(8);
             bb.put(new byte[8]);
-            bb.put("data".getBytes());
+            bb.put("data".getBytes(StandardCharsets.US_ASCII));
             bb.putInt(pcmData.length);
             fos.write(header);
             fos.write(pcmData);
@@ -132,10 +133,10 @@ public class AudioConverterTest {
         try (FileOutputStream fos = new FileOutputStream(file)) {
             byte[] header = new byte[44];
             ByteBuffer bb = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN);
-            bb.put("RIFF".getBytes());
+            bb.put("RIFF".getBytes(StandardCharsets.US_ASCII));
             bb.putInt(36 + pcmData.length);
-            bb.put("WAVE".getBytes());
-            bb.put("fmt ".getBytes());
+            bb.put("WAVE".getBytes(StandardCharsets.US_ASCII));
+            bb.put("fmt ".getBytes(StandardCharsets.US_ASCII));
             bb.putInt(16);
             bb.putShort((short) 1); // PCM format
             bb.putShort(numChannels);
@@ -145,7 +146,7 @@ public class AudioConverterTest {
             short blockAlign = (short) (numChannels * (bitsPerSample / 8));
             bb.putShort(blockAlign);
             bb.putShort(bitsPerSample);
-            bb.put("data".getBytes());
+            bb.put("data".getBytes(StandardCharsets.US_ASCII));
             bb.putInt(pcmData.length);
             fos.write(header);
             fos.write(pcmData);

@@ -22,6 +22,7 @@ import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.Config;
 
 import java.lang.reflect.Field;
+import java.util.Locale;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -107,7 +108,7 @@ public class SetupSessionDialogFragmentTest {
             );
             assertFalse(
                     "SetupSessionDialogFragment MUST NOT retain raw listener fields (use Fragment Result API): " + field.getName(),
-                    field.getName().toLowerCase().contains("listener")
+                    field.getName().toLowerCase(Locale.ROOT).contains("listener")
             );
         }
     }

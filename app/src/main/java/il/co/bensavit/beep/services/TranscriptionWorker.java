@@ -15,6 +15,8 @@ import androidx.work.ForegroundInfo;
 import androidx.work.Worker;
 import androidx.work.WorkerParameters;
 
+import com.google.common.util.concurrent.FutureCallback;
+import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
 
 import java.io.File;
@@ -226,7 +228,21 @@ public class TranscriptionWorker extends Worker {
                         progressBuilder.putString(KEY_MODEL_NAME, selectedModel);
                     }
                     try {
-                        setProgressAsync(progressBuilder.build());
+                        Futures.addCallback(
+                                setProgressAsync(progressBuilder.build()),
+                                new FutureCallback<>() {
+                                    @Override
+                                    public void onSuccess(Void result) {
+                                        // Progress update persisted successfully.
+                                    }
+
+                                    @Override
+                                    public void onFailure(@NonNull Throwable t) {
+                                        Logger.w(TAG, "Failed to update WorkManager progress: " + t.getMessage());
+                                    }
+                                },
+                                Runnable::run
+                        );
                         Context context = getApplicationContext();
                         NotificationManager notificationManager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
                         if (notificationManager != null) {

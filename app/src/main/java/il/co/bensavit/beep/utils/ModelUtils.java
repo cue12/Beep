@@ -1,10 +1,15 @@
 package il.co.bensavit.beep.utils;
 
 import android.content.Context;
+
+import com.google.common.base.CharMatcher;
+import com.google.common.base.Splitter;
+
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.InputStream;
 import java.security.MessageDigest;
+import java.util.Locale;
 
 import il.co.bensavit.beep.R;
 
@@ -29,18 +34,16 @@ public class ModelUtils {
     if ("auto".equals(cleanModelId)) return context.getString(R.string.gemini_auto);
 
     String name = cleanModelId.replace(".bin", "").replace("ggml-", "").replace("-", " ").replace("_", " ");
-    String[] parts = name.split(" ");
+    Iterable<String> parts = Splitter.on(' ').omitEmptyStrings().split(name);
     StringBuilder sb = new StringBuilder();
     for (String part : parts) {
-      if (!part.isEmpty()) {
-        sb.append(Character.toUpperCase(part.charAt(0))).append(part.substring(1)).append(" ");
-      }
+      sb.append(Character.toUpperCase(part.charAt(0))).append(part.substring(1)).append(" ");
     }
     return sb.toString().trim();
   }
 
   public static boolean isTinyModel(String modelName) {
-    return modelName != null && modelName.toLowerCase().contains("tiny");
+    return modelName != null && modelName.toLowerCase(Locale.ROOT).contains("tiny");
   }
 
   public static String formatModelSubtitle(Context context, String modelName, boolean isOnlineMode, boolean isReady) {
@@ -58,8 +61,8 @@ public class ModelUtils {
       if (modelName == null || modelName.trim().isEmpty()) {
         return context.getString(R.string.model_none_loaded);
       }
-      String whisperModelName = modelName.toLowerCase().startsWith("whisper") 
-          ? modelName 
+      String whisperModelName = modelName.toLowerCase(Locale.ROOT).startsWith("whisper")
+          ? modelName
           : "Whisper " + modelName;
       if (isReady) {
         return context.getString(R.string.model_subtitle, whisperModelName);
@@ -97,11 +100,11 @@ public class ModelUtils {
     if (dotIndex > 0) {
       fileName = fileName.substring(0, dotIndex);
     }
-    String[] tokens = fileName.split("[._-]");
+    Iterable<String> tokens = Splitter.on(CharMatcher.anyOf("._-")).omitEmptyStrings().split(fileName);
     if (context != null) {
       String[] languageCodes = context.getResources().getStringArray(R.array.language_codes);
       for (String token : tokens) {
-        String candidate = token.toLowerCase();
+        String candidate = token.toLowerCase(Locale.ROOT);
         if ("auto".equalsIgnoreCase(candidate)) continue;
         for (String code : languageCodes) {
           if (code.equalsIgnoreCase(candidate)) {
@@ -111,7 +114,7 @@ public class ModelUtils {
       }
     } else {
       for (String token : tokens) {
-        String candidate = token.toLowerCase();
+        String candidate = token.toLowerCase(Locale.ROOT);
         if (candidate.matches("^[a-z]{2}$") && !"bin".equals(candidate)) {
           return candidate;
         }

@@ -100,7 +100,7 @@ public class ModelDownloadListAdapter extends ArrayAdapter<String> {
 
         if (ModelPickerAndDownloader.ACTION_IMPORT_LOCAL_MODEL.equals(item)) {
             nameTv.setText(R.string.action_import_local_model);
-            nameTv.setPaintFlags(nameTv.getPaintFlags() & (~Paint.STRIKE_THRU_TEXT_FLAG));
+            nameTv.setPaintFlags(nameTv.getPaintFlags() & ~Paint.STRIKE_THRU_TEXT_FLAG);
             nameTv.setAlpha(1.0f);
             statusTv.setText(R.string.import_local_model_subtitle);
             statusIv.setVisibility(View.VISIBLE);
@@ -111,7 +111,7 @@ public class ModelDownloadListAdapter extends ArrayAdapter<String> {
         }
 
         nameTv.setText(ModelUtils.formatModelDisplayName(getContext(), item));
-        nameTv.setPaintFlags(nameTv.getPaintFlags() & (~Paint.STRIKE_THRU_TEXT_FLAG));
+        nameTv.setPaintFlags(nameTv.getPaintFlags() & ~Paint.STRIKE_THRU_TEXT_FLAG);
         nameTv.setAlpha(1.0f);
         statusIv.setVisibility(View.VISIBLE);
         statusIv.setImageResource(0);

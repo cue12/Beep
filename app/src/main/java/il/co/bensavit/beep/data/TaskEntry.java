@@ -87,8 +87,7 @@ public class TaskEntry {
     @Override
     public boolean equals(Object o) {
         if (this == o) return true;
-        if (o == null || getClass() != o.getClass()) return false;
-        TaskEntry entry = (TaskEntry) o;
+        if (!(o instanceof TaskEntry entry)) return false;
         return elapsedTimeMs == entry.elapsedTimeMs
                 && isSummaryExpanded == entry.isSummaryExpanded
                 && isTranscriptionExpanded == entry.isTranscriptionExpanded

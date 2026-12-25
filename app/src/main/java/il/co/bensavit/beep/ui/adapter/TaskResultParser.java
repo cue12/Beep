@@ -318,31 +318,15 @@ public final class TaskResultParser {
                     }
                     char escaped = input.charAt(index++);
                     switch (escaped) {
-                        case '"':
-                            sb.append('"');
-                            break;
-                        case '\\':
-                            sb.append('\\');
-                            break;
-                        case '/':
-                            sb.append('/');
-                            break;
-                        case 'b':
-                            sb.append('\b');
-                            break;
-                        case 'f':
-                            sb.append('\f');
-                            break;
-                        case 'n':
-                            sb.append('\n');
-                            break;
-                        case 'r':
-                            sb.append('\r');
-                            break;
-                        case 't':
-                            sb.append('\t');
-                            break;
-                        case 'u':
+                        case '"' -> sb.append('"');
+                        case '\\' -> sb.append('\\');
+                        case '/' -> sb.append('/');
+                        case 'b' -> sb.append('\b');
+                        case 'f' -> sb.append('\f');
+                        case 'n' -> sb.append('\n');
+                        case 'r' -> sb.append('\r');
+                        case 't' -> sb.append('\t');
+                        case 'u' -> {
                             if (index + 4 > input.length()) {
                                 return null;
                             }
@@ -353,9 +337,10 @@ public final class TaskResultParser {
                                 return null;
                             }
                             index += 4;
-                            break;
-                        default:
+                        }
+                        default -> {
                             return null;
+                        }
                     }
                 } else {
                     sb.append(c);

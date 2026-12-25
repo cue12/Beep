@@ -19,10 +19,12 @@ import androidx.fragment.app.DialogFragment;
 import androidx.lifecycle.ViewModelProvider;
 
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import com.google.common.io.CharStreams;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.util.Scanner;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 
 import il.co.bensavit.beep.BuildConfig;
 import il.co.bensavit.beep.MainActivity;
@@ -154,8 +156,8 @@ public class AboutDialogFragment extends DialogFragment {
 
     private void showLicensesDialog() {
         try (InputStream is = requireContext().getAssets().open("NOTICE.txt");
-             Scanner s = new Scanner(is, java.nio.charset.StandardCharsets.UTF_8.name()).useDelimiter("\\A")) {
-            String content = s.hasNext() ? s.next() : "";
+             InputStreamReader reader = new InputStreamReader(is, StandardCharsets.UTF_8)) {
+            String content = CharStreams.toString(reader);
 
             View view = getLayoutInflater().inflate(R.layout.dialog_log_window, null);
             TextView textView = view.findViewById(R.id.text_logs);

@@ -2,10 +2,12 @@ package il.co.bensavit.beep.services.gemini;
 
 import android.content.Context;
 
+import com.google.common.io.CharStreams;
+
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
-import java.util.Scanner;
 
 import il.co.bensavit.beep.utils.Logger;
 
@@ -56,8 +58,8 @@ public class GeminiPromptRepository {
   private String readAssetTextFile(Context context, String fileName) {
     if (context == null) return "";
     try (InputStream is = context.getAssets().open(fileName);
-         Scanner s = new Scanner(is, StandardCharsets.UTF_8.name()).useDelimiter("\\A")) {
-      return s.hasNext() ? s.next() : "";
+         InputStreamReader reader = new InputStreamReader(is, StandardCharsets.UTF_8)) {
+      return CharStreams.toString(reader);
     } catch (IOException e) {
       Logger.e(TAG, "Error reading asset file: " + fileName, e);
       return "";

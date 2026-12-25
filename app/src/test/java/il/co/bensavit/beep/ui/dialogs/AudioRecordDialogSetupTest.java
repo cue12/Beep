@@ -1073,7 +1073,11 @@ public class AudioRecordDialogSetupTest {
             if (taskRepository.getTasksSnapshot().size() >= 2) {
                 break;
             }
-            try { Thread.sleep(20); } catch (InterruptedException ignored) {}
+            try {
+                Thread.sleep(20);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
         }
         Shadows.shadowOf(Looper.getMainLooper()).idle();
         fragmentManager.executePendingTransactions();

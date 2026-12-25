@@ -2,6 +2,8 @@ package il.co.bensavit.beep.services;
 
 import android.content.Context;
 
+import com.google.errorprone.annotations.InlineMe;
+
 import java.io.File;
 import java.util.List;
 import java.util.function.Consumer;
@@ -92,7 +94,8 @@ public class GeminiService {
    * @deprecated Execution is now strictly asynchronous. Use {@link #transcribeWithGemini(File, String, String, TranscriptionCallback, Context, String)} instead.
    */
   @Deprecated
-  public void transcribeWithGemini(File sampleFile, String apiKey, String selectedModel, TranscriptionCallback callback, Context context, String requestId, boolean runAsync) {
+  @InlineMe(replacement = "this.transcribeWithGemini(sampleFile, apiKey, selectedModel, callback, context, requestId)")
+  public final void transcribeWithGemini(File sampleFile, String apiKey, String selectedModel, TranscriptionCallback callback, Context context, String requestId, boolean runAsync) {
     transcribeWithGemini(sampleFile, apiKey, selectedModel, callback, context, requestId);
   }
 }

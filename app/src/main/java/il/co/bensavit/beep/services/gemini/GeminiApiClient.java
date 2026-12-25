@@ -10,11 +10,15 @@ import com.google.ai.client.generativeai.GenerativeModel;
 import com.google.ai.client.generativeai.java.ChatFutures;
 import com.google.ai.client.generativeai.java.GenerativeModelFutures;
 
+import com.google.common.io.CharStreams;
+
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
@@ -23,7 +27,6 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Scanner;
 import java.util.Set;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicReference;
@@ -84,7 +87,9 @@ public class GeminiApiClient {
         handler.post(runnable);
         return;
       }
-    } catch (Throwable ignored) {}
+    } catch (Throwable ignored) {
+      // Main looper may be unavailable in pure JVM unit tests; fall back to inline execution.
+    }
     runnable.run();
   }
 
@@ -226,7 +231,7 @@ public class GeminiApiClient {
       Consumer<String> onError
   ) {
     if (apiKey == null || apiKey.trim().isEmpty()) {
-      postModelError(requestId, requestHandle, onError, "API Key is missing");
+      postModelError(onError, "API Key is missing");
       return;
     }
 
@@ -245,7 +250,9 @@ public class GeminiApiClient {
             }
             String urlStr = MODELS_ENDPOINT + "?pageSize=" + MODELS_PAGE_SIZE;
             if (nextPageToken != null) {
-              urlStr += "&pageToken=" + URLEncoder.encode(nextPageToken, StandardCharsets.UTF_8.name());
+              @SuppressWarnings("JdkObsolete") // URLEncoder.encode(String, Charset) requires API 33+.
+              String encodedToken = URLEncoder.encode(nextPageToken, StandardCharsets.UTF_8.name());
+              urlStr += "&pageToken=" + encodedToken;
             }
 
             HttpURLConnection conn = null;
@@ -268,14 +275,14 @@ public class GeminiApiClient {
               }
               int responseCode = conn.getResponseCode();
               if (responseCode != 200) {
-                postModelError(requestId, requestHandle, onError, readErrorMessage(conn, responseCode));
+                postModelError(onError, readErrorMessage(conn, responseCode));
                 return;
               }
 
               String result;
               try (InputStream in = conn.getInputStream();
-                   Scanner s = new Scanner(in, StandardCharsets.UTF_8.name()).useDelimiter("\\A")) {
-                result = s.hasNext() ? s.next() : "";
+                   InputStreamReader reader = new InputStreamReader(in, StandardCharsets.UTF_8)) {
+                result = CharStreams.toString(reader);
               }
 
               nextPageToken = parseModelsPage(result, modelIds, () -> isRequestCancelled(requestId, requestHandle));
@@ -310,7 +317,7 @@ public class GeminiApiClient {
             String errorMsg = (e.getMessage() != null && !e.getMessage().trim().isEmpty())
                 ? e.getMessage()
                 : "Unknown error occurred";
-            postModelError(requestId, requestHandle, onError, errorMsg);
+            postModelError(onError, errorMsg);
           }
         } finally {
           Future<?> submittedTask = taskReference.get();
@@ -344,7 +351,7 @@ public class GeminiApiClient {
         String errorMsg = (e.getMessage() != null && !e.getMessage().trim().isEmpty())
             ? e.getMessage()
             : "Unknown error occurred";
-        postModelError(requestId, requestHandle, onError, errorMsg);
+        postModelError(onError, errorMsg);
       }
     }
   }
@@ -399,12 +406,14 @@ public class GeminiApiClient {
   private static String readErrorMessage(HttpURLConnection conn, int responseCode) {
     try (InputStream err = conn.getErrorStream()) {
       if (err != null) {
-        try (Scanner s = new Scanner(err, StandardCharsets.UTF_8.name()).useDelimiter("\\A")) {
-          String errBody = s.hasNext() ? s.next() : "";
+        try (InputStreamReader reader = new InputStreamReader(err, StandardCharsets.UTF_8)) {
+          String errBody = CharStreams.toString(reader);
           return parseErrorMessage(errBody, responseCode);
         }
       }
-    } catch (Exception ignored) {}
+    } catch (IOException | RuntimeException ignored) {
+      // Fall back to HTTP status code if the error stream cannot be read.
+    }
     return "Server responded with " + responseCode;
   }
 
@@ -452,8 +461,6 @@ public class GeminiApiClient {
   }
 
   private void postModelError(
-      String requestId,
-      GeminiRequestManager.RequestHandle requestHandle,
       Consumer<String> onError,
       String error
   ) {

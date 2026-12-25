@@ -3,6 +3,8 @@ package il.co.bensavit.beep.ui.dialogs;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import com.google.errorprone.annotations.InlineMe;
+
 import il.co.bensavit.beep.R;
 import il.co.bensavit.beep.data.AppExecutionState;
 import il.co.bensavit.beep.ui.dialogs.AudioRecordDialogFragment.AudioState;
@@ -357,82 +359,81 @@ public final class AudioRecordControlStateEvaluator {
         boolean canSeekBack = !isExecutionRecording && context.hasTargetFile && context.isAudioFile && context.currentPosMs > 0;
         boolean canSeekForward = !isExecutionRecording && context.hasTargetFile && context.isAudioFile && context.durationMs > 0 && context.currentPosMs < context.durationMs;
 
-        switch (context.state) {
-            case PLAYING:
-                return new ControlState(
-                        showRecorderControls,
-                        showRecorderControls,
-                        false,
-                        false,
-                        true,
-                        canSeekBack,
-                        canSeekForward,
-                        true,
-                        false,
-                        false,
-                        positiveTextRes,
-                        isBareStateNoticeVisible,
-                        isTimerVisible
-                );
-
-            case RECORDING:
-                if (!showRecorderControls) {
-                    return new ControlState(false, false, false, false, false, false, false, false, false, false, positiveTextRes, isBareStateNoticeVisible, isTimerVisible);
-                }
-                return new ControlState(
-                        true,
-                        true,
-                        false,
-                        false,
-                        true,
-                        false,
-                        false,
-                        true,
-                        false,
-                        false,
-                        positiveTextRes,
-                        isBareStateNoticeVisible,
-                        isTimerVisible
-                );
-
-            case PAUSED:
-                return new ControlState(
-                        showRecorderControls,
-                        showRecorderControls,
-                        showRecorderControls && isExecutionIdle,
-                        showRecorderControls && context.hasTargetFile && isExecutionIdle,
-                        !isExecutionRecording && context.hasTargetFile && context.isAudioFile,
-                        canSeekBack,
-                        canSeekForward,
-                        false,
-                        context.hasTargetFile && canEnqueueTranscription,
-                        false,
-                        positiveTextRes,
-                        isBareStateNoticeVisible,
-                        isTimerVisible
-                );
-
-            default:
-                return new ControlState(
-                        showRecorderControls,
-                        showRecorderControls,
-                        false,
-                        false,
-                        false,
-                        false,
-                        false,
-                        false,
-                        false,
-                        false,
-                        positiveTextRes,
-                        isBareStateNoticeVisible,
-                        isTimerVisible
-                );
-        }
+        return switch (context.state) {
+            case PLAYING -> new ControlState(
+                    showRecorderControls,
+                    showRecorderControls,
+                    false,
+                    false,
+                    true,
+                    canSeekBack,
+                    canSeekForward,
+                    true,
+                    false,
+                    false,
+                    positiveTextRes,
+                    isBareStateNoticeVisible,
+                    isTimerVisible
+            );
+            case RECORDING -> !showRecorderControls
+                    ? new ControlState(false, false, false, false, false, false, false, false, false, false, positiveTextRes, isBareStateNoticeVisible, isTimerVisible)
+                    : new ControlState(
+                            true,
+                            true,
+                            false,
+                            false,
+                            true,
+                            false,
+                            false,
+                            true,
+                            false,
+                            false,
+                            positiveTextRes,
+                            isBareStateNoticeVisible,
+                            isTimerVisible
+                    );
+            case PAUSED -> new ControlState(
+                    showRecorderControls,
+                    showRecorderControls,
+                    showRecorderControls && isExecutionIdle,
+                    showRecorderControls && context.hasTargetFile && isExecutionIdle,
+                    !isExecutionRecording && context.hasTargetFile && context.isAudioFile,
+                    canSeekBack,
+                    canSeekForward,
+                    false,
+                    context.hasTargetFile && canEnqueueTranscription,
+                    false,
+                    positiveTextRes,
+                    isBareStateNoticeVisible,
+                    isTimerVisible
+            );
+            default -> new ControlState(
+                    showRecorderControls,
+                    showRecorderControls,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    positiveTextRes,
+                    isBareStateNoticeVisible,
+                    isTimerVisible
+            );
+        };
     }
 
     @NonNull
     @Deprecated
+    @InlineMe(
+            replacement = "AudioRecordControlStateEvaluator.evaluate(new EvaluationContext(state, isReadOnlyPlayback, hasTargetFile, currentPosMs, durationMs, isFileBeingTranscribed, executionState, false, true, false))",
+            imports = {
+                    "il.co.bensavit.beep.ui.dialogs.AudioRecordControlStateEvaluator",
+                    "il.co.bensavit.beep.ui.dialogs.AudioRecordControlStateEvaluator.EvaluationContext"
+            }
+    )
     public static ControlState evaluate(
             @Nullable AudioState state,
             boolean isReadOnlyPlayback,
@@ -458,6 +459,13 @@ public final class AudioRecordControlStateEvaluator {
 
     @NonNull
     @Deprecated
+    @InlineMe(
+            replacement = "AudioRecordControlStateEvaluator.evaluate(new EvaluationContext(state, isReadOnlyPlayback, hasTargetFile, currentPosMs, durationMs, isFileBeingTranscribed, executionState, isBareState, true, false))",
+            imports = {
+                    "il.co.bensavit.beep.ui.dialogs.AudioRecordControlStateEvaluator",
+                    "il.co.bensavit.beep.ui.dialogs.AudioRecordControlStateEvaluator.EvaluationContext"
+            }
+    )
     public static ControlState evaluate(
             @Nullable AudioState state,
             boolean isReadOnlyPlayback,
@@ -484,6 +492,13 @@ public final class AudioRecordControlStateEvaluator {
 
     @NonNull
     @Deprecated
+    @InlineMe(
+            replacement = "AudioRecordControlStateEvaluator.evaluate(new EvaluationContext(state, isReadOnlyPlayback, hasTargetFile, currentPosMs, durationMs, isFileBeingTranscribed, executionState, isBareState, isAudioFile, false))",
+            imports = {
+                    "il.co.bensavit.beep.ui.dialogs.AudioRecordControlStateEvaluator",
+                    "il.co.bensavit.beep.ui.dialogs.AudioRecordControlStateEvaluator.EvaluationContext"
+            }
+    )
     public static ControlState evaluate(
             @Nullable AudioState state,
             boolean isReadOnlyPlayback,
@@ -511,6 +526,13 @@ public final class AudioRecordControlStateEvaluator {
 
     @NonNull
     @Deprecated
+    @InlineMe(
+            replacement = "AudioRecordControlStateEvaluator.evaluate(new EvaluationContext(state, isReadOnlyPlayback, hasTargetFile, currentPosMs, durationMs, isFileBeingTranscribed, executionState, isBareState, isAudioFile, isImageFile))",
+            imports = {
+                    "il.co.bensavit.beep.ui.dialogs.AudioRecordControlStateEvaluator",
+                    "il.co.bensavit.beep.ui.dialogs.AudioRecordControlStateEvaluator.EvaluationContext"
+            }
+    )
     public static ControlState evaluate(
             @Nullable AudioState state,
             boolean isReadOnlyPlayback,

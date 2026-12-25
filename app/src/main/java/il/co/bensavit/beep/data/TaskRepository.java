@@ -1,8 +1,11 @@
 package il.co.bensavit.beep.data;
 
+import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Looper;
+import androidx.annotation.AnyThread;
+import androidx.annotation.MainThread;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.VisibleForTesting;
@@ -50,7 +53,8 @@ public class TaskRepository {
     private final Context appContext;
     private final ExecutorService executorService = Executors.newSingleThreadExecutor();
     private final MutableLiveData<List<TaskEntry>> _tasksLiveData = new MutableLiveData<>(new ArrayList<>());
-    public final LiveData<Boolean> isAnyTaskRunningLiveData;
+    private final MutableLiveData<Boolean> _isAnyTaskRunningLiveData = new MutableLiveData<>(false);
+    public final LiveData<Boolean> isAnyTaskRunningLiveData = _isAnyTaskRunningLiveData;
 
     private final List<TaskEntry> taskEntries = new ArrayList<>();
     private final Map<String, String> lastPersistedTaskLogs = new HashMap<>();
@@ -69,16 +73,6 @@ public class TaskRepository {
             this.taskPrefs = injectedPrefs;
             this.isTaskPrefsEncrypted = isEncrypted;
         }
-        this.isAnyTaskRunningLiveData = androidx.lifecycle.Transformations.map(_tasksLiveData, tasks -> {
-            if (tasks != null) {
-                for (TaskEntry entry : tasks) {
-                    if (entry != null && entry.status == TaskStatus.RUNNING) {
-                        return true;
-                    }
-                }
-            }
-            return false;
-        });
         loadTaskEntriesFromDisk();
         if (registerLogListener) {
             this.taskLogListener = this::appendTaskLog;
@@ -226,6 +220,7 @@ public class TaskRepository {
         try {
             executorService.submit(() -> {}).get();
         } catch (Exception ignored) {
+            // Test helper: ignore interruption/execution errors when draining persistence queue.
         }
     }
 
@@ -281,11 +276,13 @@ public class TaskRepository {
                                 modelName
                         );
                         long timestamp = obj.optLong("timestamp", 0);
-                        if (timestamp == 0 && taskKey.contains("_")) {
+                        int lastUnderscore = taskKey.lastIndexOf('_');
+                        if (timestamp == 0 && lastUnderscore >= 0 && lastUnderscore + 1 < taskKey.length()) {
                             try {
-                                String[] parts = taskKey.split("_");
-                                timestamp = Long.parseLong(parts[parts.length - 1]);
-                            } catch (Exception ignored) {}
+                                timestamp = Long.parseLong(taskKey.substring(lastUnderscore + 1));
+                            } catch (Exception ignored) {
+                                // Ignore non-numeric taskKey suffix and fall back to file mtime.
+                            }
                         }
 
                         File file = new File(filePath);
@@ -370,7 +367,7 @@ public class TaskRepository {
                 prefs.edit().putString(PREF_KEY_SAVED_TASKS, array.toString()).apply();
                 if (encrypted) {
                     SharedPreferences legacyPrefs = appContext.getSharedPreferences(PREFS_NAME_TASKS, Context.MODE_PRIVATE);
-                    if (legacyPrefs != prefs && legacyPrefs.contains(PREF_KEY_SAVED_TASKS)) {
+                    if (!Objects.equals(legacyPrefs, prefs) && legacyPrefs.contains(PREF_KEY_SAVED_TASKS)) {
                         legacyPrefs.edit().remove(PREF_KEY_SAVED_TASKS).apply();
                     }
                 }
@@ -380,15 +377,30 @@ public class TaskRepository {
         });
     }
 
-    private void dispatchImmediateOnMainThread(@NonNull List<TaskEntry> snapshot) {
-        _tasksLiveData.setValue(snapshot);
+    private static boolean computeIsAnyTaskRunning(@NonNull List<TaskEntry> snapshot) {
+        for (TaskEntry entry : snapshot) {
+            if (entry != null && entry.status == TaskStatus.RUNNING) {
+                return true;
+            }
+        }
+        return false;
     }
 
+    @MainThread
+    private void dispatchImmediateOnMainThread(@NonNull List<TaskEntry> snapshot, boolean isAnyTaskRunning) {
+        _tasksLiveData.setValue(snapshot);
+        _isAnyTaskRunningLiveData.setValue(isAnyTaskRunning);
+    }
+
+    @AnyThread
+    @SuppressLint("ThreadConstraint")
     private void dispatchLiveDataSnapshot(@NonNull List<TaskEntry> snapshot) {
+        boolean isAnyTaskRunning = computeIsAnyTaskRunning(snapshot);
         if (Looper.getMainLooper() != null && Looper.myLooper() == Looper.getMainLooper()) {
-            dispatchImmediateOnMainThread(snapshot);
+            dispatchImmediateOnMainThread(snapshot, isAnyTaskRunning);
         } else {
             _tasksLiveData.postValue(snapshot);
+            _isAnyTaskRunningLiveData.postValue(isAnyTaskRunning);
         }
     }
 

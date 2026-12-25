@@ -32,6 +32,7 @@ public class Logger {
                             sMainHandler = new Handler(mainLooper);
                         }
                     } catch (Throwable ignored) {
+                        // Looper may be unavailable in pure JVM unit tests.
                     }
                 }
             }
@@ -111,6 +112,7 @@ public class Logger {
         try {
             Log.println(level, tag, msg);
         } catch (Throwable ignored) {
+            // android.util.Log is unmocked in pure JVM unit tests.
         }
         for (TaskLogListener listener : taskLogListeners) {
             try {
@@ -119,6 +121,7 @@ public class Logger {
                 try {
                     Log.e("Logger", "TaskLogListener error", t);
                 } catch (Throwable ignored) {
+                    // android.util.Log is unmocked in pure JVM unit tests.
                 }
             }
         }
@@ -135,6 +138,7 @@ public class Logger {
         try {
             Log.println(level, tag, msg);
         } catch (Throwable ignored) {
+            // android.util.Log is unmocked in pure JVM unit tests.
         }
 
         Looper mainLooper;
@@ -161,6 +165,7 @@ public class Logger {
                             try {
                                 Log.e("Logger", "Listener thrown exception", t);
                             } catch (Throwable ignored) {
+                                // android.util.Log is unmocked in pure JVM unit tests.
                             }
                         }
                     });
@@ -171,6 +176,7 @@ public class Logger {
                 try {
                     Log.e("Logger", "Listener thrown exception", t);
                 } catch (Throwable ignored) {
+                    // android.util.Log is unmocked in pure JVM unit tests.
                 }
             }
         }

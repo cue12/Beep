@@ -12,6 +12,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.RandomAccessFile;
+import java.util.Objects;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -340,7 +341,7 @@ public class PcmWavRecorder {
             }
         } finally {
             synchronized (lifecycleLock) {
-                if (stopCompletionLatch == latchToSignal) {
+                if (Objects.equals(stopCompletionLatch, latchToSignal)) {
                     stopCompletionLatch = null;
                     recordingThread = null;
                 }
@@ -433,6 +434,7 @@ public class PcmWavRecorder {
                 record.stop();
             }
         } catch (Exception ignored) {
+            // Best-effort stop during recorder teardown.
         }
         safeReleaseRecord(record);
     }
@@ -444,6 +446,7 @@ public class PcmWavRecorder {
         try {
             record.release();
         } catch (Exception ignored) {
+            // Best-effort release during recorder teardown.
         }
     }
 
@@ -454,6 +457,7 @@ public class PcmWavRecorder {
         try {
             raf.close();
         } catch (Exception ignored) {
+            // Best-effort close during recorder teardown.
         }
     }
 }

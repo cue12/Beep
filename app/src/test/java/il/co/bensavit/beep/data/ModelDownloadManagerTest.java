@@ -66,9 +66,6 @@ public class ModelDownloadManagerTest {
 
     private static final class FakeModelRepository extends ModelRepository {
         boolean cancelDownloadCalled = false;
-        String resolvedModelName = null;
-        String resolvedDirectUrl = null;
-        String resolvedCookies = null;
         String deletedModelName = null;
         String loadedModelName = null;
         Boolean lastInitializeNativeContext = null;
@@ -106,9 +103,7 @@ public class ModelDownloadManagerTest {
 
         @Override
         public void onDriveUrlResolved(String modelName, String directUrl, String cookies) {
-            this.resolvedModelName = modelName;
-            this.resolvedDirectUrl = directUrl;
-            this.resolvedCookies = cookies;
+            // No-op in base fake; tests needing resolved values override this method.
         }
 
         @Override

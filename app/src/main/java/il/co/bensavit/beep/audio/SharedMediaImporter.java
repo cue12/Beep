@@ -185,7 +185,9 @@ public class SharedMediaImporter {
             callback.onWorkerFinished(); // ✅ Always run when worker finishes (success or failure)
             try {
                 Process.setThreadPriority(originalPriority);
-            } catch (Throwable ignored) {}
+            } catch (Throwable ignored) {
+                // Best-effort thread priority restoration on worker exit.
+            }
         }
     }
 

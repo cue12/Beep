@@ -191,8 +191,8 @@ public class TranscriptionTaskViewHolder extends RecyclerView.ViewHolder {
         View.OnLongClickListener copyListener = v -> {
             if (boundItem == null) return true;
             String copyText = "";
-            if (v instanceof TextView) {
-                CharSequence text = ((TextView) v).getText();
+            if (v instanceof TextView textView) {
+                CharSequence text = textView.getText();
                 if (text != null && text.length() > 0) {
                     copyText = text.toString();
                 }

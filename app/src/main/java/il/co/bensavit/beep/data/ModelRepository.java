@@ -15,8 +15,10 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -118,17 +120,21 @@ public class ModelRepository {
         }
     }
 
-    private static final Map<String, ModelInfo> REMOTE_MODEL_IDS = new LinkedHashMap<String, ModelInfo>() {{
+    private static final Map<String, ModelInfo> REMOTE_MODEL_IDS;
+
+    static {
+        Map<String, ModelInfo> models = new LinkedHashMap<>();
         // OCI Storage hosts:
-        put("ggml-tiny.bin", ModelInfo.oci("ggml-tiny.bin", "bd577a113a864445d4c299885e0cb97d4ba92b5f"));
-        put("ggml-tiny.en.bin", ModelInfo.oci("ggml-tiny.en.bin", "c78c86eb1a8faa21b369bcd33207cc90d64ae9df"));
-        put("ggml-base.bin", ModelInfo.oci("ggml-base.bin", "465707469ff3a37a2b9b8d8f89f2f99de7299dac"));
-        put("ggml-small.bin", ModelInfo.oci("ggml-small.bin", "55356645c2b361a969dfd0ef2c5a50d530afd8d5"));
-        put("ggml-large.bin", ModelInfo.oci("ggml-large-v3-turbo-q5_0.bin", "e050f7970618a659205450ad97eb95a18d69c9ee"));
+        models.put("ggml-tiny.bin", ModelInfo.oci("ggml-tiny.bin", "bd577a113a864445d4c299885e0cb97d4ba92b5f"));
+        models.put("ggml-tiny.en.bin", ModelInfo.oci("ggml-tiny.en.bin", "c78c86eb1a8faa21b369bcd33207cc90d64ae9df"));
+        models.put("ggml-base.bin", ModelInfo.oci("ggml-base.bin", "465707469ff3a37a2b9b8d8f89f2f99de7299dac"));
+        models.put("ggml-small.bin", ModelInfo.oci("ggml-small.bin", "55356645c2b361a969dfd0ef2c5a50d530afd8d5"));
+        models.put("ggml-large.bin", ModelInfo.oci("ggml-large-v3-turbo-q5_0.bin", "e050f7970618a659205450ad97eb95a18d69c9ee"));
 
         // Google Drive host support is also fully available:
-        // put("ggml-medium.bin", ModelInfo.drive("1ejXxgcByOOivap4v6h-O9R47mbKHvgx4", "fd9727b6e1217c2f614f9b698455c4ffd82463b4"));
-    }};
+        // models.put("ggml-medium.bin", ModelInfo.drive("1ejXxgcByOOivap4v6h-O9R47mbKHvgx4", "fd9727b6e1217c2f614f9b698455c4ffd82463b4"));
+        REMOTE_MODEL_IDS = Collections.unmodifiableMap(models);
+    }
 
     public static final String SUFFIX_CORRUPTED = "_CORRUPTED";
 
@@ -247,8 +253,11 @@ public class ModelRepository {
             fileName = "imported_model.bin";
         }
         try {
-            fileName = java.net.URLDecoder.decode(fileName, java.nio.charset.StandardCharsets.UTF_8.name());
+            @SuppressWarnings("JdkObsolete") // URLDecoder.decode(String, Charset) requires API 33+.
+            String decoded = java.net.URLDecoder.decode(fileName, java.nio.charset.StandardCharsets.UTF_8.name());
+            fileName = decoded;
         } catch (Throwable ignored) {
+            // Keep raw filename if URL decoding fails on malformed percent-escapes.
         }
         if (fileName.contains("/")) {
             fileName = fileName.substring(fileName.lastIndexOf('/') + 1);
@@ -257,7 +266,7 @@ public class ModelRepository {
             fileName = fileName.substring(fileName.lastIndexOf('\\') + 1);
         }
         fileName = fileName.replaceAll("[\\\\/:*?\"<>|]", "_");
-        if (!fileName.toLowerCase().endsWith(".bin")) {
+        if (!fileName.toLowerCase(Locale.ROOT).endsWith(".bin")) {
             fileName = fileName + ".bin";
         }
         return fileName;
@@ -283,7 +292,7 @@ public class ModelRepository {
                     ? customTargetFileName.trim()
                     : resolveFileNameFromUri(application, uri);
 
-            if (!modelName.toLowerCase().endsWith(".bin")) {
+            if (!modelName.toLowerCase(Locale.ROOT).endsWith(".bin")) {
                 modelName = modelName + ".bin";
             }
 
@@ -311,6 +320,7 @@ public class ModelRepository {
                     totalBytes = afd.getLength();
                 }
             } catch (Throwable ignored) {
+                // Content provider may not expose file length; progress will stay indeterminate.
             }
 
             try (java.io.InputStream in = application.getContentResolver().openInputStream(uri);
@@ -678,7 +688,7 @@ public class ModelRepository {
                                         if (dstFile.exists() && !dstFile.delete()) {
                                             Logger.w(TAG, "Failed to delete partial downloaded model file: " + dstFile.getAbsolutePath());
                                         }
-                                        try { manager.remove(downloadId); } catch (Throwable ignored) {}
+                                        safeRemoveDownload(manager, downloadId);
                                         return false;
                                     }
 
@@ -692,10 +702,10 @@ public class ModelRepository {
                                         if (dstFile.renameTo(corruptedFile)) {
                                             Logger.i(TAG, "Renamed corrupted file to: " + corruptedFile.getName());
                                         }
-                                        try { manager.remove(downloadId); } catch (Throwable ignored) {}
+                                        safeRemoveDownload(manager, downloadId);
                                         return false;
                                     }
-                                    try { manager.remove(downloadId); } catch (Throwable ignored) {}
+                                    safeRemoveDownload(manager, downloadId);
                                     return true;
                                 } else {
                                     Logger.e(TAG, "DownloadManager status SUCCESSFUL for " + modelName + ", but COLUMN_LOCAL_URI string was null");
@@ -703,13 +713,13 @@ public class ModelRepository {
                             } else {
                                 Logger.e(TAG, "DownloadManager status SUCCESSFUL for " + modelName + ", but COLUMN_LOCAL_URI index was -1");
                             }
-                            try { manager.remove(downloadId); } catch (Throwable ignored) {}
+                            safeRemoveDownload(manager, downloadId);
                             return false;
                         } else if (status == DownloadManager.STATUS_FAILED) {
                             int reasonIdx = cursor.getColumnIndex(DownloadManager.COLUMN_REASON);
                             int reasonCode = (reasonIdx != -1) ? cursor.getInt(reasonIdx) : -1;
                             Logger.e(TAG, "DownloadManager failed for model " + modelName + " (downloadId: " + downloadId + ", reason code: " + reasonCode + ")");
-                            try { manager.remove(downloadId); } catch (Throwable ignored) {}
+                            safeRemoveDownload(manager, downloadId);
                             return false;
                         } else {
                             int downloadedIdx = cursor.getColumnIndex(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR);
@@ -742,5 +752,13 @@ public class ModelRepository {
         }
         Logger.i(TAG, "Download wait cancelled for model: " + modelName);
         return false;
+    }
+
+    private static void safeRemoveDownload(@NonNull DownloadManager manager, long downloadId) {
+        try {
+            manager.remove(downloadId);
+        } catch (Throwable ignored) {
+            // Best-effort cleanup of completed/failed DownloadManager entry.
+        }
     }
 }

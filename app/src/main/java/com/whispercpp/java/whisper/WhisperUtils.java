@@ -6,6 +6,7 @@ import android.util.Log;
 import androidx.annotation.RequiresApi;
 
 import java.io.File;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 
 /**
@@ -35,7 +36,7 @@ public class WhisperUtils {
   public static String cpuInfo() {
     try {
       Path path = new File("/proc/cpuinfo").toPath();
-      return new String(java.nio.file.Files.readAllBytes(path));
+      return new String(java.nio.file.Files.readAllBytes(path), StandardCharsets.UTF_8);
     } catch (Exception e) {
       Log.w(LOG_TAG, "Couldn't read /proc/cpuinfo", e);
       return null;
