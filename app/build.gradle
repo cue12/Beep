@@ -42,13 +42,18 @@ android {
 
   androidResources {
     generateLocaleConfig = true
+    localeFilters += ["en", "es", "he", "iw", "de", "nl"] // Include Hebrew's legacy resource qualifier (iw).
+  }
+
+  bundle {
+    language {
+      // Keep all supported UI language resources in the base APK for the in-app language picker.
+      enableSplit = false
+    }
   }
 
   buildTypes {
     debug {
-      androidResources {
-        localeFilters += ["en", "es", "he", "iw", "de", "nl"] // Include Hebrew's legacy resource qualifier (iw).
-      }
       ndk {
         // Build only common ABIs for development to save time.
         abiFilters 'arm64-v8a', 'x86_64'

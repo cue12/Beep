@@ -37,12 +37,12 @@ public class UiLanguagePickerDialogFragment extends DialogFragment {
         String currentTag = viewModel.getUiLanguage();
 
         CharSequence[] items = new CharSequence[supportedLocales.size()];
-        int selectedIndex = 0;
+        int selectedIndex = -1;
 
         for (int i = 0; i < supportedLocales.size(); i++) {
             AppLocaleManager.AppLocale locale = supportedLocales.get(i);
             items[i] = locale.getDisplayName();
-            if (locale.getTag().equalsIgnoreCase(currentTag)) {
+            if (AppLocaleManager.matchesSelectableOption(locale.getTag(), currentTag)) {
                 selectedIndex = i;
             }
         }
@@ -57,7 +57,7 @@ public class UiLanguagePickerDialogFragment extends DialogFragment {
                     }
                     if (isAdded() && which >= 0 && which < supportedLocales.size()) {
                         AppLocaleManager.AppLocale selectedLocale = supportedLocales.get(which);
-                        if (!selectedLocale.getTag().equalsIgnoreCase(currentTag)) {
+                        if (!AppLocaleManager.matchesSelectableOption(selectedLocale.getTag(), currentTag)) {
                             viewModel.setUiLanguage(selectedLocale.getTag());
                         }
                     }

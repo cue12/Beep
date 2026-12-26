@@ -1,6 +1,10 @@
 package il.co.bensavit.beep.utils;
 
+import android.app.LocaleManager;
 import android.content.Context;
+import android.content.res.Resources;
+import android.os.Build;
+import android.os.LocaleList;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -14,10 +18,11 @@ import java.util.Locale;
 import il.co.bensavit.beep.R;
 
 /**
- * Utility class encapsulating application UI locale configuration and AppCompat runtime language updates.
+ * Utility class encapsulating application UI locale configuration and runtime language updates.
  *
  * <p>Single Responsibility (SRP): Manages discovery of supported resource languages, translation of locale tags
- * to human-readable display names, and delegation of locale changes to {@link AppCompatDelegate#setApplicationLocales(LocaleListCompat)}.</p>
+ * to human-readable display names, and delegation of locale changes to Android 13+ {@link LocaleManager}
+ * or {@link AppCompatDelegate#setApplicationLocales(LocaleListCompat)} on earlier API levels.</p>
  */
 public final class AppLocaleManager {
 
@@ -84,20 +89,20 @@ public final class AppLocaleManager {
 
         // Option 1: System Default with contextual language description
         String systemDefaultBaseLabel = context.getString(R.string.ui_language_system_default);
-        String systemLanguageName = getSystemDefaultLocaleDisplayName();
+        String systemLanguageName = getSystemDefaultLocaleDisplayName(context);
         String systemDefaultLabel = systemLanguageName != null && !systemLanguageName.isEmpty()
                 ? systemDefaultBaseLabel + " (" + systemLanguageName + ")"
                 : systemDefaultBaseLabel;
         locales.add(new AppLocale(TAG_SYSTEM_DEFAULT, systemDefaultLabel, true));
 
         // Option 2: English
-        locales.add(new AppLocale(TAG_ENGLISH, getLocaleDisplayName("en"), false));
+        locales.add(new AppLocale(TAG_ENGLISH, getLocaleDisplayName(TAG_ENGLISH), false));
 
         // Option 3: Spanish
-        locales.add(new AppLocale(TAG_SPANISH, getLocaleDisplayName("es"), false));
+        locales.add(new AppLocale(TAG_SPANISH, getLocaleDisplayName(TAG_SPANISH), false));
 
         // Option 4: Hebrew
-        locales.add(new AppLocale(TAG_HEBREW, getLocaleDisplayName("he"), false));
+        locales.add(new AppLocale(TAG_HEBREW, getLocaleDisplayName(TAG_HEBREW), false));
 
         // Option 5: German
         locales.add(new AppLocale(TAG_GERMAN, getLocaleDisplayName(TAG_GERMAN), false));
@@ -109,12 +114,12 @@ public final class AppLocaleManager {
     }
 
     /**
-     * Returns the native display name of the current system default locale.
+     * Returns the native display name of the current device system locale, independent of per-app overrides.
      */
     @Nullable
-    private static String getSystemDefaultLocaleDisplayName() {
+    private static String getSystemDefaultLocaleDisplayName(@Nullable Context context) {
         try {
-            Locale systemLocale = Locale.getDefault();
+            Locale systemLocale = resolveSystemDefaultLocale(context);
             String name = systemLocale.getDisplayLanguage(systemLocale);
             if (name != null && !name.isEmpty()) {
                 int firstCodePoint = name.codePointAt(0);
@@ -124,6 +129,33 @@ public final class AppLocaleManager {
             // Fall back to null if the system locale display name cannot be resolved.
         }
         return null;
+    }
+
+    @NonNull
+    private static Locale resolveSystemDefaultLocale(@Nullable Context context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && context != null) {
+            LocaleManager localeManager = context.getSystemService(LocaleManager.class);
+            if (localeManager != null) {
+                LocaleList systemLocales = localeManager.getSystemLocales();
+                if (!systemLocales.isEmpty()) {
+                    Locale primary = systemLocales.get(0);
+                    if (primary != null) {
+                        return primary;
+                    }
+                }
+            }
+        }
+        Resources systemResources = Resources.getSystem();
+        if (systemResources != null) {
+            LocaleList systemLocales = systemResources.getConfiguration().getLocales();
+            if (!systemLocales.isEmpty()) {
+                Locale primary = systemLocales.get(0);
+                if (primary != null) {
+                    return primary;
+                }
+            }
+        }
+        return Locale.getDefault();
     }
 
     /**
@@ -152,7 +184,7 @@ public final class AppLocaleManager {
         if (tag == null || tag.trim().isEmpty() || TAG_SYSTEM_DEFAULT.equalsIgnoreCase(tag)) {
             return TAG_SYSTEM_DEFAULT;
         }
-        String normalized = tag.replace('_', '-');
+        String normalized = tag.trim().replace('_', '-');
         String[] parts = normalized.split("-");
         String lang = parts[0].toLowerCase(Locale.ROOT);
         if ("iw".equalsIgnoreCase(lang)) {
@@ -161,8 +193,33 @@ public final class AppLocaleManager {
             parts[0] = "id";
         } else if ("ji".equalsIgnoreCase(lang)) {
             parts[0] = "yi";
+        } else {
+            parts[0] = lang;
         }
         return String.join("-", parts);
+    }
+
+    /**
+     * Returns the normalized primary language tag suitable for matching against supported picker options
+     * (e.g. "he-IL" or "iw_IL" -> "he", "en-US" -> "en", null/"system" -> "system").
+     */
+    @NonNull
+    public static String resolvePrimaryLanguageTag(@Nullable String tag) {
+        String normalized = normalizeLanguageTag(tag);
+        if (TAG_SYSTEM_DEFAULT.equalsIgnoreCase(normalized)) {
+            return TAG_SYSTEM_DEFAULT;
+        }
+        int dashIndex = normalized.indexOf('-');
+        String primary = dashIndex > 0 ? normalized.substring(0, dashIndex) : normalized;
+        return primary.toLowerCase(Locale.ROOT);
+    }
+
+    /**
+     * Returns {@code true} if {@code candidateTag} represents the same selectable language option
+     * as {@code currentTag}, ignoring region/script subtags and legacy ISO aliases.
+     */
+    public static boolean matchesSelectableOption(@Nullable String candidateTag, @Nullable String currentTag) {
+        return resolvePrimaryLanguageTag(candidateTag).equalsIgnoreCase(resolvePrimaryLanguageTag(currentTag));
     }
 
     /**
@@ -171,7 +228,30 @@ public final class AppLocaleManager {
      * @param languageTag Language tag ("system", "en", "es", "he", "de", "nl").
      */
     public static void applyLocale(@Nullable String languageTag) {
+        applyLocale(null, languageTag);
+    }
+
+    /**
+     * Applies the selected UI language tag to the application.
+     * Uses Android 13+ {@link LocaleManager} directly when a {@link Context} is provided to avoid
+     * depending on {@link AppCompatDelegate}'s active delegate list, and falls back to
+     * {@link AppCompatDelegate#setApplicationLocales(LocaleListCompat)} on earlier API levels.
+     *
+     * @param context     Application or Activity context.
+     * @param languageTag Language tag ("system", "en", "es", "he", "de", "nl").
+     */
+    public static void applyLocale(@Nullable Context context, @Nullable String languageTag) {
         String normalizedTag = normalizeLanguageTag(languageTag);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && context != null) {
+            LocaleManager localeManager = context.getSystemService(LocaleManager.class);
+            if (localeManager != null) {
+                LocaleList targetLocales = TAG_SYSTEM_DEFAULT.equalsIgnoreCase(normalizedTag)
+                        ? LocaleList.getEmptyLocaleList()
+                        : LocaleList.forLanguageTags(normalizedTag);
+                localeManager.setApplicationLocales(targetLocales);
+                return;
+            }
+        }
         if (TAG_SYSTEM_DEFAULT.equalsIgnoreCase(normalizedTag)) {
             // Empty LocaleListCompat tells AppCompatDelegate to follow device system locale
             AppCompatDelegate.setApplicationLocales(LocaleListCompat.getEmptyLocaleList());
@@ -186,7 +266,18 @@ public final class AppLocaleManager {
      */
     @NonNull
     public static String getCurrentLocaleTag() {
-        LocaleListCompat locales = AppCompatDelegate.getApplicationLocales();
+        return getCurrentLocaleTag(null);
+    }
+
+    /**
+     * Returns the current application language tag.
+     * Uses Android 13+ {@link LocaleManager} directly when a {@link Context} is provided so
+     * reads work reliably even before any Activity is created.
+     * Returns "system" if set to system default.
+     */
+    @NonNull
+    public static String getCurrentLocaleTag(@Nullable Context context) {
+        LocaleListCompat locales = resolveApplicationLocales(context);
         if (locales.isEmpty()) {
             return TAG_SYSTEM_DEFAULT;
         }
@@ -199,5 +290,16 @@ public final class AppLocaleManager {
             return TAG_SYSTEM_DEFAULT;
         }
         return normalizeLanguageTag(tag);
+    }
+
+    @NonNull
+    private static LocaleListCompat resolveApplicationLocales(@Nullable Context context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && context != null) {
+            LocaleManager localeManager = context.getSystemService(LocaleManager.class);
+            if (localeManager != null) {
+                return LocaleListCompat.wrap(localeManager.getApplicationLocales());
+            }
+        }
+        return AppCompatDelegate.getApplicationLocales();
     }
 }

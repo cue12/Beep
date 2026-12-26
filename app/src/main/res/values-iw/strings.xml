@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">ביפ</string>
+    <string name="no_active_transcription_tasks">אין משימות תמלול פעילות</string>
     <string name="button_history">היסטוריה</string>
     <string name="button_load_model">טען מודל</string>
     <string name="button_clear">נקה</string>
@@ -21,6 +22,7 @@
     <string name="action_choose_gemini_model">בחר מודל Gemini</string>
     <string name="dialog_choose_gemini_model_title">בחר מודל Gemini</string>
     <string name="dialog_choose_gemini_model_current">מודל נוכחי: %1$s</string>
+    <string name="dialog_choose_gemini_model_unavailable">מודל נוכחי: %1$s (לא זמין; בחר מודל זמין)</string>
     <string name="action_gemini_help">קבלת מפתח API של Gemini (מדריך)</string>
     <string name="dialog_gemini_config_title">מפתח API של Gemini</string>
     <string name="dialog_gemini_config_hint">הזן את מפתח ה-API שלך</string>
@@ -108,6 +110,7 @@
     <string name="copying_shared_file">מעתיק קובץ ששותף...</string>
     <string name="converting_shared_file">ממיר פורמט שמע...</string>
     <string name="transcription_starting">מכין תמלול...</string>
+    <string name="transcribing_progress">מתמלל…</string>
     <string name="transcription_cancelled">התמלול בוטל.</string>
     <string name="error_conversion_failed">שגיאה: המרת האודיו ל-WAV נכשלה. ייתכן שהפורמט אינו נתמך.</string>
     <string name="error_copy_failed">שגיאה: העתקת הקובץ ששותף נכשלה. ראה יומנים לפרטים נוספים.</string>
@@ -217,7 +220,7 @@
     <string name="cannot_change_settings_while_transcribing">לא ניתן לשנות הגדרות בזמן שתמלול פעיל.</string>
     <string name="cannot_change_offline_model_while_active">לא ניתן לשנות מודל אופליין כאשר עסקה אופליין או אירוע שיתוף פעילים.</string>
     <string name="check_for_updates">בדוק עדכונים</string>
-    <string name="update_checking">בודק עדכונים...</string>
+    <string name="update_checking">בודק עדכונים…</string>
     <string name="update_latest">אתה משתמש בגרסה העדכנית ביותר של Beep!</string>
     <string name="update_downloaded">עדכון חדש הורד.</string>
     <string name="update_restart">הפעל מחדש</string>
@@ -226,6 +229,7 @@
     <string name="header_description">🖼️ תיאור</string>
     <string name="header_transcription">💬 תמלול</string>
     <string name="error_language_model_conflict">השפה שנבחרה מתנגשת עם המודל הייעודי לשפה הנוכחי (%1$s).</string>
+    <string name="dialog_task_options_title">אפשרויות משימה</string>
     <string name="option_copy_all_text">העתק את כל הטקסט ללוח</string>
     <string name="option_play_audio">נגן אודיו</string>
     <string name="option_translate">תרגם / שתף לתרגום</string>
@@ -233,6 +237,11 @@
     <string name="option_rename_file">שנה שם קובץ אודיו</string>
     <string name="option_remove_task">הסר משימה</string>
     <string name="no_text_to_copy">אין טקסט זמין להעתקה</string>
+    <string name="dialog_resend_title">שליחה מחדש של משימת תמלול</string>
+    <string name="dialog_resend_message">לתמלל מחדש את \"%1$s\" באמצעות הגדרות המודל הנוכחיות, או לבחור מודל אחר?</string>
+    <string name="button_resend_current">שלח מחדש (מודל נוכחי)</string>
+    <string name="button_choose_model">בחר מודל ושלח מחדש</string>
+    <string name="no_translation_app">פותח תפריט שיתוף לתרגום…</string>
     <string name="action_transcription_options">הגדרות</string>
     <string name="dialog_transcription_options_title">הגדרות</string>
     <string name="section_gemini_options">אפשרויות Gemini</string>

@@ -299,12 +299,12 @@ public class SettingsManager {
     }
 
     public String getUiLanguage() {
-        return AppLocaleManager.getCurrentLocaleTag();
+        return AppLocaleManager.getCurrentLocaleTag(appContext);
     }
 
     public void setUiLanguage(String languageTag) {
         String normalized = AppLocaleManager.normalizeLanguageTag(languageTag);
-        AppLocaleManager.applyLocale(normalized);
+        AppLocaleManager.applyLocale(appContext, normalized);
         publish(_uiLanguage, getUiLanguage());
     }
 

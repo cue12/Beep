@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Beep</string>
+    <string name="no_active_transcription_tasks">No hay tareas de transcripción activas</string>
     <string name="button_history">Historial</string>
     <string name="button_load_model">Cargar modelo</string>
     <string name="button_clear">Limpiar</string>
@@ -21,6 +22,7 @@
     <string name="action_choose_gemini_model">Elegir modelo de Gemini</string>
     <string name="dialog_choose_gemini_model_title">Elegir modelo de Gemini</string>
     <string name="dialog_choose_gemini_model_current">Modelo actual: %1$s</string>
+    <string name="dialog_choose_gemini_model_unavailable">Modelo actual: %1$s (no disponible; elija un modelo disponible)</string>
     <string name="action_gemini_help">Obtener clave API de Gemini (Tutorial)</string>
     <string name="dialog_gemini_config_title">Clave API de Gemini</string>
     <string name="dialog_gemini_config_hint">Ingrese su clave API</string>
@@ -108,6 +110,7 @@
     <string name="copying_shared_file">Copiando archivo compartido...</string>
     <string name="converting_shared_file">Convirtiendo formato de audio...</string>
     <string name="transcription_starting">Preparando transcripción...</string>
+    <string name="transcribing_progress">Transcribiendo…</string>
     <string name="transcription_cancelled">Transcripción cancelada.</string>
     <string name="error_conversion_failed">Error: No se pudo convertir el audio a WAV. El formato podría no ser compatible.</string>
     <string name="error_copy_failed">Error: No se pudo copiar el archivo compartido. Ver registros para más detalles.</string>
@@ -217,7 +220,7 @@
     <string name="cannot_change_settings_while_transcribing">No se puede cambiar la configuración mientras hay una transcripción en curso.</string>
     <string name="cannot_change_offline_model_while_active">No se puede cambiar el modelo offline mientras haya una transacción offline o un evento de uso compartido activo.</string>
     <string name="check_for_updates">Buscar actualizaciones</string>
-    <string name="update_checking">Buscando actualizaciones...</string>
+    <string name="update_checking">Buscando actualizaciones…</string>
     <string name="update_latest">¡Está utilizando la última versión de Beep!</string>
     <string name="update_downloaded">Se ha descargado una actualización.</string>
     <string name="update_restart">REINICIAR</string>
@@ -226,6 +229,7 @@
     <string name="header_description">🖼️ Descripción</string>
     <string name="header_transcription">💬 Transcripción</string>
     <string name="error_language_model_conflict">El idioma seleccionado entra en conflicto con el modelo específico de idioma actual (%1$s).</string>
+    <string name="dialog_task_options_title">Opciones de tarea</string>
     <string name="option_copy_all_text">Copiar todo el texto al portapapeles</string>
     <string name="option_play_audio">Reproducir audio</string>
     <string name="option_translate">Traducir / Compartir para traducción</string>
@@ -233,6 +237,11 @@
     <string name="option_rename_file">Cambiar nombre de archivo de audio</string>
     <string name="option_remove_task">Eliminar tarea</string>
     <string name="no_text_to_copy">No hay texto disponible para copiar</string>
+    <string name="dialog_resend_title">Reenviar tarea de transcripción</string>
+    <string name="dialog_resend_message">¿Volver a transcribir \"%1$s\" usando la configuración actual del modelo o seleccionar un modelo diferente?</string>
+    <string name="button_resend_current">Reenviar (modelo actual)</string>
+    <string name="button_choose_model">Elegir modelo y reenviar</string>
+    <string name="no_translation_app">Abriendo el selector para compartir la traducción…</string>
     <string name="action_transcription_options">Ajustes</string>
     <string name="dialog_transcription_options_title">Ajustes</string>
     <string name="section_gemini_options">Opciones de Gemini</string>

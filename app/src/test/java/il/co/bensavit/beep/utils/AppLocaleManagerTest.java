@@ -1,7 +1,10 @@
 package il.co.bensavit.beep.utils;
 
 import android.app.Application;
+import android.app.LocaleManager;
 import android.content.Context;
+import android.os.Build;
+import android.os.LocaleList;
 
 import androidx.appcompat.app.AppCompatDelegate;
 import androidx.core.os.LocaleListCompat;
@@ -17,6 +20,8 @@ import org.robolectric.annotation.Config;
 import il.co.bensavit.beep.data.SettingsManager;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
 @RunWith(RobolectricTestRunner.class)
@@ -25,11 +30,22 @@ public class AppLocaleManagerTest {
 
     @Before
     public void clearApplicationLocales() {
-        AppCompatDelegate.setApplicationLocales(LocaleListCompat.getEmptyLocaleList());
+        resetLocales();
     }
 
     @After
     public void resetApplicationLocales() {
+        resetLocales();
+    }
+
+    private static void resetLocales() {
+        Context context = RuntimeEnvironment.getApplication();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            LocaleManager localeManager = context.getSystemService(LocaleManager.class);
+            if (localeManager != null) {
+                localeManager.setApplicationLocales(LocaleList.getEmptyLocaleList());
+            }
+        }
         AppCompatDelegate.setApplicationLocales(LocaleListCompat.getEmptyLocaleList());
     }
 
@@ -59,6 +75,22 @@ public class AppLocaleManagerTest {
         assertEquals("system", AppLocaleManager.normalizeLanguageTag(null));
         assertEquals("system", AppLocaleManager.normalizeLanguageTag("system"));
         assertEquals("es", AppLocaleManager.normalizeLanguageTag("es"));
+    }
+
+    @Test
+    public void matchesSelectableOption_handlesRegionalTagsAndLegacyIsoAliases() {
+        assertEquals("he", AppLocaleManager.resolvePrimaryLanguageTag("he-IL"));
+        assertEquals("he", AppLocaleManager.resolvePrimaryLanguageTag("iw_IL"));
+        assertEquals("en", AppLocaleManager.resolvePrimaryLanguageTag("en-US"));
+        assertEquals("system", AppLocaleManager.resolvePrimaryLanguageTag(null));
+
+        assertTrue(AppLocaleManager.matchesSelectableOption("he", "he-IL"));
+        assertTrue(AppLocaleManager.matchesSelectableOption("he", "iw-IL"));
+        assertTrue(AppLocaleManager.matchesSelectableOption("en", "en-US"));
+        assertTrue(AppLocaleManager.matchesSelectableOption("es", "es-ES"));
+        assertTrue(AppLocaleManager.matchesSelectableOption("system", "system"));
+        assertFalse(AppLocaleManager.matchesSelectableOption("system", "he-IL"));
+        assertFalse(AppLocaleManager.matchesSelectableOption("en", "he-IL"));
     }
 
     @Test
@@ -103,5 +135,28 @@ public class AppLocaleManagerTest {
 
         assertEquals("he-IL", settingsManager.getUiLanguage());
         assertEquals("he-IL", AppCompatDelegate.getApplicationLocales().get(0).toLanguageTag());
+    }
+
+    @Test
+    @Config(application = Application.class, sdk = 34)
+    public void api33Plus_settingsManager_readsAndWritesLocaleManagerWithoutActiveActivity() {
+        Context context = RuntimeEnvironment.getApplication();
+        LocaleManager localeManager = context.getSystemService(LocaleManager.class);
+        assertNotNull(localeManager);
+
+        // Simulate a locale already set via Android System Settings before any Activity exists
+        localeManager.setApplicationLocales(LocaleList.forLanguageTags("he-IL"));
+
+        SettingsManager settingsManager = new SettingsManager(context);
+        assertEquals("he-IL", settingsManager.getUiLanguage());
+        assertEquals("he-IL", settingsManager.uiLanguageLiveData.getValue());
+
+        settingsManager.setUiLanguage("de");
+        assertEquals("de", settingsManager.getUiLanguage());
+        assertEquals("de", localeManager.getApplicationLocales().toLanguageTags());
+
+        settingsManager.setUiLanguage(AppLocaleManager.TAG_SYSTEM_DEFAULT);
+        assertEquals(AppLocaleManager.TAG_SYSTEM_DEFAULT, settingsManager.getUiLanguage());
+        assertTrue(localeManager.getApplicationLocales().isEmpty());
     }
 }
