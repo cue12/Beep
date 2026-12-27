@@ -145,6 +145,14 @@ android {
     }
 }
 
+androidComponents {
+  onVariants(selector().withBuildType('releaseTest')) { variant ->
+    // Match 64-bit managed device targets and avoid compiling/packaging unused 32-bit native ABIs.
+    variant.externalNativeBuild?.abiFilters?.set(['arm64-v8a', 'x86_64'])
+    variant.packaging.jniLibs.excludes.addAll(['**/armeabi-v7a/**', '**/x86/**'])
+  }
+}
+
 dependencies {
   errorprone libs.errorprone.core
   compileOnly libs.errorprone.annotations

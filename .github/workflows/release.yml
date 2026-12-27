@@ -5,6 +5,9 @@ on:
     tags:
       - 'v*'
 
+permissions:
+  contents: read
+
 jobs:
   verify:
     name: Build, Error Prone, Lint & Unit Tests
@@ -89,9 +92,23 @@ jobs:
           REPORT="app/build/outputs/androidTest-results/managedDevice/releasetest/pixel6Api${{ matrix.api-level }}/TEST-pixel6Api${{ matrix.api-level }}.xml"
           test -f "$REPORT"
           cat "$REPORT"
-          grep -q '<testcase .*classname="il.co.bensavit.beep.AppUiLanguageInstrumentedTest"' "$REPORT"
-          ! grep -q 'tests="0"' "$REPORT"
-          grep -q 'failures="0" errors="0" skipped="0"' "$REPORT"
+          python3 - "$REPORT" <<'PY'
+          import sys, xml.etree.ElementTree as ET
+          root = ET.parse(sys.argv[1]).getroot()
+          assert root.tag in ("testsuites", "testsuite"), f"Unexpected root tag: {root.tag}"
+          suites = [root] if root.tag == "testsuite" else root.findall("testsuite")
+          assert suites, "Expected at least one <testsuite> element in report"
+          assert sum(int(s.attrib.get("tests", "0")) for s in suites) >= 1, f"Expected >= 1 test, got: {[s.attrib for s in suites]}"
+          for suite in suites:
+              for attr in ("failures", "errors"):
+                  assert int(suite.attrib.get(attr, "-1")) == 0, f"Non-zero {attr}: {suite.attrib}"
+              assert int(suite.attrib.get("skipped", "0")) == 0, f"Non-zero skipped: {suite.attrib}"
+          testcases = root.findall(".//testcase[@classname='il.co.bensavit.beep.AppUiLanguageInstrumentedTest']")
+          assert testcases, "Expected AppUiLanguageInstrumentedTest testcase in report"
+          for tc in testcases:
+              for tag in ("failure", "error", "skipped"):
+                  assert tc.find(tag) is None, f"Testcase {tc.attrib} reported <{tag}>"
+          PY
 
       - name: Upload Instrumented Test Reports on Failure
         if: failure()
