@@ -98,7 +98,6 @@
     <string name="error_failed_to_decode">Error: No se pudo decodificar el archivo de audio. Asegúrese de que sea un archivo WAV válido.</string>
     <string name="error_unexpected_decoding">Error: Problema inesperado durante la decodificación de audio.</string>
     <string name="error_transcription_failed">Error: Falló la transcripción.</string>
-    <string name="transcribing_with_gemini">Transcribiendo con Gemini: %1$s</string>
     <string name="error_gemini_key_not_found">Error: Clave API de Gemini no encontrada. Por favor, configure Gemini desde el menú.</string>
     <string name="error_gemini_model_not_found">Error: Modelo de Gemini no encontrado (404). El modelo \'%1$s\' puede estar retirado o no disponible. Por favor, actualícelo en la configuración de Gemini.</string>
     <string name="error_gemini_model_retired">Error: Modelo de Gemini no encontrado (404). El modelo \'%1$s\' podría estar retirado. Por favor, verifique la configuración de Gemini.</string>
@@ -268,4 +267,17 @@
     <string name="cannot_delete_model_in_use">No se puede eliminar el modelo %1$s mientras está en uso por una tarea activa o en cola.</string>
     <string name="cannot_import_model_in_use">No se puede importar el modelo %1$s mientras está en uso por una tarea activa o en cola.</string>
     <string name="model_queued_for_next_task">El modelo %1$s está listo y se cargará para la próxima tarea.</string>
+    <string name="gemini_stage_transcribing">Transcribiendo audio…</string>
+    <string name="gemini_stage_transcribing_step">Paso 1 de 2: Transcribiendo audio…</string>
+    <string name="gemini_stage_generating_summary">Paso 2 de 2: Generando resumen…</string>
+    <string name="gemini_stage_describing_image">Describiendo imagen…</string>
+    <string name="gemini_stage_summarizing_text">Resumiendo texto…</string>
+    <string name="gemini_fallback_quota">Cuota de %1$s agotada — probando siguiente modelo (%2$d/%3$d)…</string>
+    <string name="gemini_fallback_busy">%1$s ocupado — probando siguiente modelo (%2$d/%3$d)…</string>
+    <string name="gemini_fallback_unavailable">%1$s no disponible — probando siguiente modelo (%2$d/%3$d)…</string>
+    <string name="gemini_fallback_timeout">Tiempo agotado en %1$s — probando siguiente modelo (%2$d/%3$d)…</string>
+    <string name="model_badge_attempt_format">%1$s • %2$d/%3$d</string>
+    <string name="notification_model_stage_format">%1$s • %2$s</string>
+    <string name="running_elapsed_time_format">%1$02d:%2$02d</string>
+    <string name="running_elapsed_time_hours_format">%1$d:%2$02d:%3$02d</string>
 </resources>

@@ -101,7 +101,6 @@ BELANGRIJK: Privacy kan niet worden gegarandeerd wanneer je de onlinemodus gebru
     <string name="error_failed_to_decode">Fout: Audiobestand decoderen mislukt. Controleer of het een geldig WAV-bestand is.</string>
     <string name="error_unexpected_decoding">Fout: Onverwachte fout tijdens het decoderen van audio.</string>
     <string name="error_transcription_failed">Fout: Transcriptie mislukt.</string>
-    <string name="transcribing_with_gemini">Transcriberen met Gemini: %1$s</string>
     <string name="error_gemini_key_not_found">Fout: Gemini API-sleutel niet gevonden. Stel Gemini in via het menu.</string>
     <string name="error_gemini_model_not_found">Fout: Gemini-model niet gevonden (404). Model \'%1$s\' is mogelijk beëindigd of niet beschikbaar. Werk het bij in de Gemini-instellingen.</string>
     <string name="error_gemini_model_retired">Fout: Gemini-model niet gevonden (404). Model \'%1$s\' is mogelijk beëindigd. Controleer de Gemini-instellingen.</string>
@@ -279,4 +278,17 @@ Je kunt deze zelfstudie later opnieuw starten via \'Zelfstudie starten\' in het 
     <string name="cannot_delete_model_in_use">Kan model %1$s niet verwijderen terwijl het wordt gebruikt door een actieve of wachtende taak.</string>
     <string name="cannot_import_model_in_use">Kan model %1$s niet importeren terwijl het wordt gebruikt door een actieve of wachtende taak.</string>
     <string name="model_queued_for_next_task">Model %1$s is gereed en wordt geladen voor de volgende taak.</string>
+    <string name="gemini_stage_transcribing">Audio transcriberen…</string>
+    <string name="gemini_stage_transcribing_step">Stap 1 van 2: Audio transcriberen…</string>
+    <string name="gemini_stage_generating_summary">Stap 2 van 2: Samenvatting maken…</string>
+    <string name="gemini_stage_describing_image">Afbeelding beschrijven…</string>
+    <string name="gemini_stage_summarizing_text">Tekst samenvatten…</string>
+    <string name="gemini_fallback_quota">Quotum van %1$s bereikt — volgend model proberen (%2$d/%3$d)…</string>
+    <string name="gemini_fallback_busy">%1$s is bezet — volgend model proberen (%2$d/%3$d)…</string>
+    <string name="gemini_fallback_unavailable">%1$s niet beschikbaar — volgend model proberen (%2$d/%3$d)…</string>
+    <string name="gemini_fallback_timeout">Time-out bij %1$s — volgend model proberen (%2$d/%3$d)…</string>
+    <string name="model_badge_attempt_format">%1$s • %2$d/%3$d</string>
+    <string name="notification_model_stage_format">%1$s • %2$s</string>
+    <string name="running_elapsed_time_format">%1$02d:%2$02d</string>
+    <string name="running_elapsed_time_hours_format">%1$d:%2$02d:%3$02d</string>
 </resources>

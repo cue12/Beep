@@ -99,4 +99,22 @@ public class TranscriptionTaskAdapter extends ListAdapter<TaskCardUiState, Trans
         }
         super.onBindViewHolder(holder, position, payloads);
     }
+
+    @Override
+    public void onViewAttachedToWindow(@NonNull TranscriptionTaskViewHolder holder) {
+        super.onViewAttachedToWindow(holder);
+        holder.onAttached();
+    }
+
+    @Override
+    public void onViewDetachedFromWindow(@NonNull TranscriptionTaskViewHolder holder) {
+        holder.onDetached();
+        super.onViewDetachedFromWindow(holder);
+    }
+
+    @Override
+    public void onViewRecycled(@NonNull TranscriptionTaskViewHolder holder) {
+        holder.onDetached();
+        super.onViewRecycled(holder);
+    }
 }

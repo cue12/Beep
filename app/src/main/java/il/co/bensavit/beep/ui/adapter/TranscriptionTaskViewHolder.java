@@ -9,8 +9,13 @@ import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.annotation.VisibleForTesting;
 import androidx.appcompat.widget.PopupMenu;
 import androidx.core.text.HtmlCompat;
+import androidx.lifecycle.DefaultLifecycleObserver;
+import androidx.lifecycle.Lifecycle;
+import androidx.lifecycle.LifecycleOwner;
+import androidx.lifecycle.ViewTreeLifecycleOwner;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.transition.TransitionManager;
 
@@ -27,6 +32,7 @@ import il.co.bensavit.beep.ui.anim.LightTextureDrawable;
 import il.co.bensavit.beep.ui.anim.ShimmerDrawable;
 import il.co.bensavit.beep.utils.FileUtils;
 import il.co.bensavit.beep.utils.ModelUtils;
+import il.co.bensavit.beep.utils.MonotonicClock;
 
 /**
  * Stateless ViewHolder responsible solely for rendering immutable {@link TaskCardUiState}
@@ -44,11 +50,14 @@ import il.co.bensavit.beep.utils.ModelUtils;
 public class TranscriptionTaskViewHolder extends RecyclerView.ViewHolder {
 
     private static final Pattern HTML_TAG_PATTERN = Pattern.compile("<[a-zA-Z/][^>]*>");
+    private static final int MODEL_BADGE_TEXT_ACTIVE = 0xFF1E40AF;
+    private static final int MODEL_BADGE_TEXT_FALLBACK = 0xFF92400E;
 
     private final TextView fileNameTv;
     private final TextView percentTv;
     private final TextView elapsedTimeTv;
     private final CircularProgressIndicator progressBar;
+    private final TextView modelBadgeTv;
     private final TextView statusTv;
 
     private final View resultContainer;
@@ -71,6 +80,42 @@ public class TranscriptionTaskViewHolder extends RecyclerView.ViewHolder {
     private TaskCardUiState boundItem;
     @Nullable
     private String boundRenderedResultText;
+    @Nullable
+    private String boundRunningModelName;
+    private boolean isAttachedToWindow;
+    private boolean isHostVisible = true;
+    @Nullable
+    private Lifecycle observedLifecycle;
+    private final DefaultLifecycleObserver hostLifecycleObserver = new DefaultLifecycleObserver() {
+        @Override
+        public void onStart(@NonNull LifecycleOwner owner) {
+            setHostVisible(true);
+        }
+
+        @Override
+        public void onStop(@NonNull LifecycleOwner owner) {
+            setHostVisible(false);
+        }
+    };
+    @VisibleForTesting
+    final Runnable liveTimerRunnable = new Runnable() {
+        @Override
+        public void run() {
+            TaskCardUiState item = boundItem;
+            if (!canRunLiveTimer()
+                    || item == null
+                    || !item.isRunning()
+                    || item.runStartTimeMs <= 0L
+                    || !item.progress.isIndeterminate()) {
+                return;
+            }
+            long elapsedMs = Math.max(0L, MonotonicClock.elapsedRealtimeMs() - item.runStartTimeMs);
+            elapsedTimeTv.setText(formatRunningElapsedTime(itemView.getContext(), elapsedMs));
+            elapsedTimeTv.setVisibility(View.VISIBLE);
+            long delayMs = Math.max(100L, 1000L - (elapsedMs % 1000L));
+            itemView.postDelayed(this, delayMs);
+        }
+    };
 
     public TranscriptionTaskViewHolder(@NonNull View itemView) {
         super(itemView);
@@ -82,6 +127,7 @@ public class TranscriptionTaskViewHolder extends RecyclerView.ViewHolder {
         percentTv = itemView.findViewById(R.id.text_progress_percent);
         elapsedTimeTv = itemView.findViewById(R.id.text_elapsed_time);
         progressBar = itemView.findViewById(R.id.task_progress_bar);
+        modelBadgeTv = itemView.findViewById(R.id.text_model_badge);
         statusTv = itemView.findViewById(R.id.text_status);
 
         resultContainer = itemView.findViewById(R.id.container_result);
@@ -103,14 +149,30 @@ public class TranscriptionTaskViewHolder extends RecyclerView.ViewHolder {
         summaryBody.setMovementMethod(LinkMovementMethod.getInstance());
         transcriptionBody.setMovementMethod(LinkMovementMethod.getInstance());
         resultTv.setMovementMethod(LinkMovementMethod.getInstance());
+
+        isAttachedToWindow = itemView.isAttachedToWindow();
+        itemView.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            @Override
+            public void onViewAttachedToWindow(@NonNull View v) {
+                onAttached();
+            }
+
+            @Override
+            public void onViewDetachedFromWindow(@NonNull View v) {
+                onDetached();
+            }
+        });
     }
 
     public void bind(@NonNull TaskCardUiState item, @NonNull TaskActionListener actionListener) {
         boolean isSameTask = boundItem != null && Objects.equals(boundItem.taskKey, item.taskKey);
         if (!isSameTask) {
             TransitionManager.endTransitions((ViewGroup) itemView);
+            stopLiveTimer();
+            resetModelBadgeAnimation();
             hideResultViews();
             boundRenderedResultText = null;
+            boundRunningModelName = null;
         }
         boundItem = item;
 
@@ -120,9 +182,14 @@ public class TranscriptionTaskViewHolder extends RecyclerView.ViewHolder {
         if (item.isRunning()) {
             hideResultViews();
             boundRenderedResultText = null;
-            elapsedTimeTv.setVisibility(View.GONE);
             bindProgress(item);
         } else {
+            stopLiveTimer();
+            boundRunningModelName = null;
+            if (modelBadgeTv != null) {
+                resetModelBadgeAnimation();
+                modelBadgeTv.setVisibility(View.GONE);
+            }
             progressBar.setVisibility(View.GONE);
             percentTv.setVisibility(View.GONE);
             bindElapsedTime(context, item.elapsedTimeMs);
@@ -215,6 +282,8 @@ public class TranscriptionTaskViewHolder extends RecyclerView.ViewHolder {
         Context context = itemView.getContext();
         TaskProgress progress = item.progress;
 
+        bindModelBadge(context, item);
+
         progressBar.setVisibility(View.VISIBLE);
         if (progress.isModelSelectedStatus) {
             percentTv.setVisibility(View.GONE);
@@ -238,6 +307,170 @@ public class TranscriptionTaskViewHolder extends RecyclerView.ViewHolder {
             }
             statusTv.setText(formatRunningStatusText(context, item));
         }
+
+        updateLiveElapsedTimer(context, item);
+    }
+
+    public void onAttached() {
+        isAttachedToWindow = true;
+        attachHostLifecycleObserver();
+        TaskCardUiState item = boundItem;
+        if (item != null && item.isRunning()) {
+            updateLiveElapsedTimer(itemView.getContext(), item);
+        }
+    }
+
+    public void onDetached() {
+        isAttachedToWindow = false;
+        detachHostLifecycleObserver();
+        stopLiveTimer();
+        resetModelBadgeAnimation();
+    }
+
+    private void setHostVisible(boolean visible) {
+        if (isHostVisible == visible) {
+            return;
+        }
+        isHostVisible = visible;
+        if (!visible) {
+            stopLiveTimer();
+        } else {
+            TaskCardUiState item = boundItem;
+            if (item != null && item.isRunning()) {
+                updateLiveElapsedTimer(itemView.getContext(), item);
+            }
+        }
+    }
+
+    private void attachHostLifecycleObserver() {
+        LifecycleOwner owner = ViewTreeLifecycleOwner.get(itemView);
+        Lifecycle nextLifecycle = owner != null ? owner.getLifecycle() : null;
+        if (Objects.equals(observedLifecycle, nextLifecycle)) {
+            if (nextLifecycle != null) {
+                isHostVisible = nextLifecycle.getCurrentState().isAtLeast(Lifecycle.State.STARTED);
+            }
+            return;
+        }
+        detachHostLifecycleObserver();
+        if (nextLifecycle != null) {
+            observedLifecycle = nextLifecycle;
+            isHostVisible = nextLifecycle.getCurrentState().isAtLeast(Lifecycle.State.STARTED);
+            nextLifecycle.addObserver(hostLifecycleObserver);
+        }
+    }
+
+    private void detachHostLifecycleObserver() {
+        if (observedLifecycle != null) {
+            observedLifecycle.removeObserver(hostLifecycleObserver);
+            observedLifecycle = null;
+        }
+        isHostVisible = true;
+    }
+
+    private boolean canRunLiveTimer() {
+        if (!isAttachedToWindow || !isHostVisible || !itemView.isAttachedToWindow()) {
+            return false;
+        }
+        return observedLifecycle != null || itemView.getWindowVisibility() == View.VISIBLE;
+    }
+
+    private void bindModelBadge(@NonNull Context context, @NonNull TaskCardUiState item) {
+        if (modelBadgeTv == null) {
+            return;
+        }
+        String badgeText = formatModelBadgeText(context, item);
+        if (badgeText.isEmpty()) {
+            resetModelBadgeAnimation();
+            modelBadgeTv.setVisibility(View.GONE);
+            boundRunningModelName = null;
+            return;
+        }
+        boolean isFallback = item.progress.isFallbackAttempt;
+        modelBadgeTv.setText(badgeText);
+        modelBadgeTv.setBackgroundResource(
+                isFallback ? R.drawable.bg_model_badge_fallback : R.drawable.bg_model_badge);
+        modelBadgeTv.setTextColor(isFallback ? MODEL_BADGE_TEXT_FALLBACK : MODEL_BADGE_TEXT_ACTIVE);
+        modelBadgeTv.setVisibility(View.VISIBLE);
+
+        String currentModel = item.resolvedModelName;
+        if (boundRunningModelName != null
+                && currentModel != null
+                && !Objects.equals(boundRunningModelName, currentModel)) {
+            modelBadgeTv.animate().cancel();
+            modelBadgeTv.setScaleX(0.94f);
+            modelBadgeTv.setScaleY(0.94f);
+            modelBadgeTv.setAlpha(0.65f);
+            modelBadgeTv.animate()
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .alpha(1f)
+                    .setDuration(200L)
+                    .start();
+        }
+        boundRunningModelName = currentModel;
+    }
+
+    private void updateLiveElapsedTimer(@NonNull Context context, @NonNull TaskCardUiState item) {
+        stopLiveTimer();
+        if (item.isRunning() && item.runStartTimeMs > 0L && item.progress.isIndeterminate()) {
+            long elapsedMs = Math.max(0L, MonotonicClock.elapsedRealtimeMs() - item.runStartTimeMs);
+            elapsedTimeTv.setText(formatRunningElapsedTime(context, elapsedMs));
+            elapsedTimeTv.setVisibility(View.VISIBLE);
+            if (canRunLiveTimer()) {
+                long delayMs = Math.max(100L, 1000L - (elapsedMs % 1000L));
+                itemView.postDelayed(liveTimerRunnable, delayMs);
+            }
+        } else {
+            elapsedTimeTv.setVisibility(View.GONE);
+        }
+    }
+
+    private void stopLiveTimer() {
+        itemView.removeCallbacks(liveTimerRunnable);
+    }
+
+    private void resetModelBadgeAnimation() {
+        if (modelBadgeTv != null) {
+            modelBadgeTv.animate().cancel();
+            modelBadgeTv.setScaleX(1f);
+            modelBadgeTv.setScaleY(1f);
+            modelBadgeTv.setAlpha(1f);
+        }
+    }
+
+    @NonNull
+    static String formatModelBadgeText(@NonNull Context context, @NonNull TaskCardUiState item) {
+        if (!item.isRunning() || item.resolvedModelName == null || item.resolvedModelName.isEmpty()) {
+            return "";
+        }
+        String displayName = ModelUtils.formatModelDisplayName(context, item.resolvedModelName);
+        if (displayName.isEmpty()) {
+            return "";
+        }
+        TaskProgress progress = item.progress;
+        if (progress.isFallbackAttempt && progress.attemptIndex > 1 && progress.totalAttempts > 1) {
+            return context.getResources().getString(
+                    R.string.model_badge_attempt_format,
+                    displayName,
+                    progress.attemptIndex,
+                    progress.totalAttempts);
+        }
+        return displayName;
+    }
+
+    @NonNull
+    static String formatRunningElapsedTime(@NonNull Context context, long elapsedMs) {
+        long safeMs = Math.max(0L, elapsedMs);
+        long totalSeconds = safeMs / 1000L;
+        long secs = totalSeconds % 60L;
+        long mins = (totalSeconds / 60L) % 60L;
+        long hours = totalSeconds / 3600L;
+        if (hours > 0L) {
+            return context.getResources().getString(
+                    R.string.running_elapsed_time_hours_format, hours, mins, secs);
+        }
+        return context.getResources().getString(
+                R.string.running_elapsed_time_format, mins, secs);
     }
 
     @NonNull

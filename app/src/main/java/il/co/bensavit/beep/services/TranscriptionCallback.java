@@ -13,6 +13,7 @@ package il.co.bensavit.beep.services;
  */
 public interface TranscriptionCallback {
   default void onProgress(String message) {}
+  default void onLog(String message) {}
   default void onSuccess(String result) {}
   default void onError(String error) {}
 }

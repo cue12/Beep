@@ -9,6 +9,7 @@ import android.os.Build;
 import android.os.Process;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.VisibleForTesting;
 import androidx.core.app.NotificationCompat;
 import androidx.work.Data;
 import androidx.work.ForegroundInfo;
@@ -34,8 +35,11 @@ import il.co.bensavit.beep.data.TaskStatus;
 import il.co.bensavit.beep.services.engine.GeminiApiEngine;
 import il.co.bensavit.beep.services.engine.LocalWhisperEngine;
 import il.co.bensavit.beep.services.engine.TranscriptionEngine;
+import il.co.bensavit.beep.services.gemini.GeminiErrorFormatter;
+import il.co.bensavit.beep.ui.adapter.TaskProgressParser;
 import il.co.bensavit.beep.utils.Logger;
 import il.co.bensavit.beep.utils.ModelUtils;
+import il.co.bensavit.beep.utils.MonotonicClock;
 import il.co.bensavit.beep.utils.StorageUtils;
 import il.co.bensavit.beep.utils.TaskTimeoutScheduler;
 
@@ -68,8 +72,13 @@ public class TranscriptionWorker extends Worker {
     private volatile String activeRequestId;
     private volatile CountDownLatch workLatch;
     private final AtomicBoolean isCancelledRequested = new AtomicBoolean(false);
+    private final AtomicBoolean isInternallyAborted = new AtomicBoolean(false);
+    private final Object notificationLock = new Object();
+    private volatile boolean isFinalized = false;
+    private volatile boolean isResultPersisted = false;
 
-    private static class TaskOutcome {
+    @VisibleForTesting
+    static class TaskOutcome {
         final TaskStatus status;
         final String message;
         final boolean isError;
@@ -138,12 +147,34 @@ public class TranscriptionWorker extends Worker {
         }
 
         final String taskKey = getInputData().getString(KEY_TASK_KEY);
-        final long startTime = System.currentTimeMillis();
+        final long startTime = MonotonicClock.positiveElapsedRealtimeMs();
         final TaskRepository taskRepository = TaskRepository.getInstance(getApplicationContext());
         final AtomicReference<String> actualModelSelected = new AtomicReference<>();
         final AtomicReference<TaskOutcome> outcomeRef = new AtomicReference<>();
 
         try {
+            final TaskEntry entry = taskKey != null ? taskRepository.getTask(taskKey) : null;
+            if (taskKey != null && entry == null) {
+                Logger.w(TAG, "Task entry " + taskKey + " no longer exists in repository. Aborting worker early.");
+                cancelActiveRequest();
+                return Result.success();
+            }
+            if (entry != null && entry.workId != null && !entry.workId.equals(getId().toString())) {
+                Logger.w(TAG, "Worker for task " + taskKey + " superseded by newer workId " + entry.workId + ". Aborting stale worker.");
+                cancelActiveRequest();
+                return Result.success();
+            }
+            if (entry != null && entry.status != TaskStatus.RUNNING) {
+                Logger.w(TAG, "Task " + taskKey + " is no longer RUNNING (status=" + entry.status + "). Aborting stale worker.");
+                cancelActiveRequest();
+                return Result.success();
+            }
+            if (isCancelledRequested()) {
+                Logger.taskW(taskKey, TAG, "Worker was stopped before processing");
+                cancelActiveRequest();
+                return finalizeWork(taskKey, startTime, new TaskOutcome(TaskStatus.CANCELLED, null, true), actualModelSelected.get());
+            }
+
             try {
                 ListenableFuture<Void> foregroundFuture = setForegroundAsync(createForegroundInfo(getApplicationContext().getString(R.string.transcription_starting)));
                 foregroundFuture.addListener(() -> {
@@ -155,13 +186,6 @@ public class TranscriptionWorker extends Worker {
                 }, Runnable::run);
             } catch (Exception e) {
                 Logger.w(TAG, "Failed to set foreground status: " + e.getMessage());
-            }
-
-            final TaskEntry entry = taskKey != null ? taskRepository.getTask(taskKey) : null;
-            if (taskKey != null && entry == null) {
-                Logger.taskW(taskKey, TAG, "Task entry no longer exists in repository. Aborting worker early.");
-                cancelActiveRequest();
-                return finalizeWork(taskKey, startTime, new TaskOutcome(TaskStatus.CANCELLED, "Task removed", true), actualModelSelected.get());
             }
 
             final String inputFilePath = getInputData().getString(KEY_FILE_PATH);
@@ -200,101 +224,30 @@ public class TranscriptionWorker extends Worker {
                     + ", Language: " + language + "]");
 
             workLatch = new CountDownLatch(1);
-            if (isStopped()) {
+            if (isCancelledRequested()) {
                 Logger.taskW(taskKey, TAG, "Worker was stopped before processing");
                 cancelActiveRequest();
                 return finalizeWork(taskKey, startTime, new TaskOutcome(TaskStatus.CANCELLED, null, true), actualModelSelected.get());
             }
 
-            TranscriptionCallback callback = new TranscriptionCallback() {
-                @Override
-                public void onProgress(String message) {
-                    if (message != null && !message.isEmpty()) {
-                        Logger.taskI(taskKey, TAG, message);
-                    }
-                    if (message != null && message.startsWith("MODEL_SELECTED:")) {
-                        actualModelSelected.set(message.substring("MODEL_SELECTED:".length()));
-                    }
-                    String selectedModel = actualModelSelected.get();
-                    if (taskKey != null) {
-                        try {
-                            taskRepository.updateTaskProgress(taskKey, message, selectedModel);
-                        } catch (Exception e) {
-                            Logger.w(TAG, "Failed to update task repository progress: " + e.getMessage());
-                        }
-                    }
-                    Data.Builder progressBuilder = new Data.Builder().putString(KEY_PROGRESS, message);
-                    if (selectedModel != null && !selectedModel.isEmpty()) {
-                        progressBuilder.putString(KEY_MODEL_NAME, selectedModel);
-                    }
-                    try {
-                        Futures.addCallback(
-                                setProgressAsync(progressBuilder.build()),
-                                new FutureCallback<>() {
-                                    @Override
-                                    public void onSuccess(Void result) {
-                                        // Progress update persisted successfully.
-                                    }
-
-                                    @Override
-                                    public void onFailure(@NonNull Throwable t) {
-                                        Logger.w(TAG, "Failed to update WorkManager progress: " + t.getMessage());
-                                    }
-                                },
-                                Runnable::run
-                        );
-                        Context context = getApplicationContext();
-                        NotificationManager notificationManager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
-                        if (notificationManager != null) {
-                            String notificationText = message;
-                            if (message != null && message.startsWith("MODEL_SELECTED:")) {
-                                String modelId = message.substring("MODEL_SELECTED:".length());
-                                notificationText = context.getString(R.string.model_subtitle, ModelUtils.formatModelDisplayName(context, modelId));
-                            }
-                            Notification notification = new NotificationCompat.Builder(context, CHANNEL_ID)
-                                    .setContentTitle(context.getString(R.string.app_name) + " Transcription")
-                                    .setContentText(notificationText)
-                                    .setSmallIcon(R.mipmap.ic_launcher)
-                                    .setOngoing(true)
-                                    .setPriority(NotificationCompat.PRIORITY_LOW)
-                                    .build();
-                            notificationManager.notify(notificationId, notification);
-                        }
-                    } catch (Exception e) {
-                        // Ignore notification update error if worker is finishing or stopped
-                    }
+            if (taskKey != null) {
+                try {
+                    taskRepository.markTaskExecutionStarted(taskKey, getId().toString(), startTime);
+                } catch (Exception e) {
+                    Logger.w(TAG, "Failed to record task execution start time: " + e.getMessage());
                 }
+            }
 
-                @Override
-                public void onSuccess(String result) {
-                    Logger.taskI(taskKey, TAG, "Transcription completed successfully.");
-                    try {
-                        outcomeRef.compareAndSet(null, new TaskOutcome(TaskStatus.SUCCEEDED, result, false));
-                    } finally {
-                        if (workLatch != null) {
-                            workLatch.countDown();
-                        }
-                    }
-                }
-
-                @Override
-                public void onError(String error) {
-                    Logger.taskE(taskKey, TAG, "Transcription error: " + error);
-                    try {
-                        boolean cancelled = isCancelledRequested();
-                        TaskStatus status = cancelled ? TaskStatus.CANCELLED : TaskStatus.FAILED;
-                        outcomeRef.compareAndSet(null, new TaskOutcome(status, error, true));
-                    } finally {
-                        if (workLatch != null) {
-                            workLatch.countDown();
-                        }
-                    }
-                }
-            };
+            TranscriptionCallback callback = createTranscriptionCallback(
+                    taskKey,
+                    taskRepository,
+                    actualModelSelected,
+                    outcomeRef
+            );
 
             if (isCancelledRequested()) {
                 cancelActiveRequest();
-                return finalizeWork(taskKey, startTime, new TaskOutcome(TaskStatus.CANCELLED, "Transcription cancelled", true), actualModelSelected.get());
+                return finalizeWork(taskKey, startTime, new TaskOutcome(TaskStatus.CANCELLED, null, true), actualModelSelected.get());
             }
 
             String reqId = UUID.randomUUID().toString();
@@ -312,8 +265,8 @@ public class TranscriptionWorker extends Worker {
                     timeoutMinutes,
                     () -> {
                         Logger.e(TAG, "Worker timed out after " + timeoutMinutes + " minutes");
-                        outcomeRef.compareAndSet(null, new TaskOutcome(TaskStatus.FAILED, "Transcription timed out", true));
-                        cancelActiveRequest();
+                        recordTimeoutOutcome(taskKey, timeoutMinutes, outcomeRef);
+                        abortActiveRequest();
                         if (workLatch != null) {
                             workLatch.countDown();
                         }
@@ -324,65 +277,320 @@ public class TranscriptionWorker extends Worker {
                 } catch (InterruptedException ie) {
                     Logger.i(TAG, "Worker interrupted, stopping transcription: " + ie.getMessage());
                     Thread.currentThread().interrupt();
-                    cancelActiveRequest();
-                    return finalizeWork(taskKey, startTime, new TaskOutcome(TaskStatus.FAILED, "Interrupted", true), actualModelSelected.get());
+                    TaskOutcome outcome = resolveInterruptedOutcome(outcomeRef);
+                    return finalizeWork(taskKey, startTime, outcome, actualModelSelected.get());
                 }
             }
 
-            TaskOutcome outcome = outcomeRef.get();
-            if (outcome == null) {
-                outcome = new TaskOutcome(isCancelledRequested() ? TaskStatus.CANCELLED : TaskStatus.FAILED, isCancelledRequested() ? "Transcription cancelled" : "Unknown error", true);
-            }
+            TaskOutcome outcome = resolveFallbackOutcome(outcomeRef);
             return finalizeWork(taskKey, startTime, outcome, actualModelSelected.get());
 
         } catch (Throwable t) {
-            Logger.e(TAG, "Unexpected error in doWork background thread", t);
-            cancelActiveRequest();
-            return finalizeWork(taskKey, startTime, new TaskOutcome(TaskStatus.FAILED, "Error: " + t.getMessage(), true), actualModelSelected.get());
+            return handleUnexpectedError(taskKey, startTime, t, outcomeRef, actualModelSelected.get());
         }
     }
 
-    private Result finalizeWork(String taskKey, long startTime, TaskOutcome outcome, String selectedModel) {
-        try {
-            NotificationManager notificationManager = (NotificationManager) getApplicationContext().getSystemService(Context.NOTIFICATION_SERVICE);
-            if (notificationManager != null) {
-                notificationManager.cancel(notificationId);
+    @VisibleForTesting
+    Result handleUnexpectedError(
+            String taskKey,
+            long startTime,
+            @NonNull Throwable t,
+            @NonNull AtomicReference<TaskOutcome> outcomeRef,
+            String selectedModel
+    ) {
+        Logger.e(TAG, "Unexpected error in doWork background thread", t);
+        if (isFinalized) {
+            boolean cancelled = isCancelledRequested();
+            abortActiveRequest();
+            synchronized (notificationLock) {
+                if (!isResultPersisted && taskKey != null) {
+                    try {
+                        TaskStatus fallbackStatus = cancelled ? TaskStatus.CANCELLED : TaskStatus.FAILED;
+                        String fallbackError = cancelled
+                                ? null
+                                : ((t instanceof OutOfMemoryError)
+                                        ? ERROR_OUT_OF_MEMORY
+                                        : "Error: " + GeminiErrorFormatter.summarizeThrowable(t));
+                        TaskRepository.getInstance(getApplicationContext()).updateTaskResult(
+                                taskKey,
+                                getId().toString(),
+                                fallbackStatus,
+                                fallbackError,
+                                selectedModel,
+                                Math.max(0L, MonotonicClock.elapsedRealtimeMs() - startTime)
+                        );
+                        isResultPersisted = true;
+                    } catch (Throwable ignored) {
+                        // Best-effort persistence under OOM/post-finalization error.
+                    }
+                }
             }
-        } catch (Exception e) {
-            Logger.w(TAG, "Failed to cancel notification: " + e.getMessage());
+            return Result.success();
         }
+        boolean cancelled = isCancelledRequested();
+        recordUnexpectedErrorOutcome(taskKey, t, outcomeRef);
+        abortActiveRequest();
+        TaskOutcome outcome = outcomeRef.get();
+        if (outcome == null) {
+            outcome = cancelled
+                    ? new TaskOutcome(TaskStatus.CANCELLED, null, true)
+                    : new TaskOutcome(TaskStatus.FAILED, "Error: " + GeminiErrorFormatter.summarizeThrowable(t), true);
+        }
+        return finalizeWork(taskKey, startTime, outcome, selectedModel);
+    }
 
-        long elapsedTimeMs = System.currentTimeMillis() - startTime;
+    @VisibleForTesting
+    void recordTimeoutOutcome(
+            String taskKey,
+            int timeoutMinutes,
+            @NonNull AtomicReference<TaskOutcome> outcomeRef
+    ) {
+        if (isFinalized) {
+            return;
+        }
+        boolean cancelled = isCancelledRequested();
+        TaskOutcome outcome = cancelled
+                ? new TaskOutcome(TaskStatus.CANCELLED, null, true)
+                : new TaskOutcome(TaskStatus.FAILED, "Transcription timed out", true);
+        if (outcomeRef.compareAndSet(null, outcome) && !cancelled) {
+            synchronized (notificationLock) {
+                if (!isFinalized && !isCancelledRequested()) {
+                    Logger.taskE(taskKey, TAG, "Worker timed out after " + timeoutMinutes + " minutes");
+                }
+            }
+        }
+    }
+
+    @VisibleForTesting
+    void recordUnexpectedErrorOutcome(
+            String taskKey,
+            @NonNull Throwable t,
+            @NonNull AtomicReference<TaskOutcome> outcomeRef
+    ) {
+        if (isFinalized) {
+            return;
+        }
+        boolean cancelled = isCancelledRequested();
+        String errorDetail = cancelled ? null : GeminiErrorFormatter.summarizeThrowable(t);
+        TaskOutcome errorOutcome = cancelled
+                ? new TaskOutcome(TaskStatus.CANCELLED, null, true)
+                : new TaskOutcome(TaskStatus.FAILED, "Error: " + errorDetail, true);
+        if (outcomeRef.compareAndSet(null, errorOutcome) && !cancelled) {
+            synchronized (notificationLock) {
+                if (!isFinalized && !isCancelledRequested()) {
+                    Logger.taskE(taskKey, TAG, "Unexpected worker error: " + errorDetail);
+                }
+            }
+        }
+    }
+
+    @VisibleForTesting
+    TaskOutcome resolveInterruptedOutcome(@NonNull AtomicReference<TaskOutcome> outcomeRef) {
+        boolean cancelled = isCancelledRequested();
+        TaskOutcome interruptedOutcome = cancelled
+                ? new TaskOutcome(TaskStatus.CANCELLED, null, true)
+                : new TaskOutcome(TaskStatus.FAILED, "Interrupted", true);
+        outcomeRef.compareAndSet(null, interruptedOutcome);
+        if (cancelled) {
+            cancelActiveRequest();
+        } else {
+            abortActiveRequest();
+        }
+        return outcomeRef.get();
+    }
+
+    @VisibleForTesting
+    TaskOutcome resolveFallbackOutcome(@NonNull AtomicReference<TaskOutcome> outcomeRef) {
+        TaskOutcome existing = outcomeRef.get();
+        if (existing != null) {
+            return existing;
+        }
+        boolean cancelled = isCancelledRequested();
+        TaskOutcome fallbackOutcome = new TaskOutcome(
+                cancelled ? TaskStatus.CANCELLED : TaskStatus.FAILED,
+                cancelled ? null : "Unknown error",
+                true);
+        outcomeRef.compareAndSet(null, fallbackOutcome);
+        return outcomeRef.get();
+    }
+
+    @VisibleForTesting
+    TranscriptionCallback createTranscriptionCallback(
+            String taskKey,
+            @NonNull TaskRepository taskRepository,
+            @NonNull AtomicReference<String> actualModelSelected,
+            @NonNull AtomicReference<TaskOutcome> outcomeRef
+    ) {
+        return new TranscriptionCallback() {
+            @Override
+            public void onLog(String message) {
+                if (isFinalized || isCancelledRequested() || isInternallyAborted.get() || outcomeRef.get() != null) {
+                    return;
+                }
+                if (message != null && !message.isEmpty()) {
+                    Logger.taskW(taskKey, TAG, message);
+                }
+            }
+
+            @Override
+            public void onProgress(String message) {
+                if (isFinalized || isCancelledRequested() || isInternallyAborted.get() || outcomeRef.get() != null) {
+                    return;
+                }
+                String displayMessage = TaskProgressParser.extractDisplayMessage(message);
+                if (displayMessage != null && !displayMessage.isEmpty()) {
+                    Logger.taskI(taskKey, TAG, displayMessage);
+                }
+                if (message != null && message.startsWith("MODEL_SELECTED:")) {
+                    actualModelSelected.set(message.substring("MODEL_SELECTED:".length()));
+                }
+                String selectedModel = actualModelSelected.get();
+                if (taskKey != null) {
+                    try {
+                        taskRepository.updateTaskProgress(taskKey, getId().toString(), message, selectedModel);
+                    } catch (Exception e) {
+                        Logger.w(TAG, "Failed to update task repository progress: " + e.getMessage());
+                    }
+                }
+                Data.Builder progressBuilder = new Data.Builder().putString(KEY_PROGRESS, message);
+                if (selectedModel != null && !selectedModel.isEmpty()) {
+                    progressBuilder.putString(KEY_MODEL_NAME, selectedModel);
+                }
+                try {
+                    Futures.addCallback(
+                            setProgressAsync(progressBuilder.build()),
+                            new FutureCallback<>() {
+                                @Override
+                                public void onSuccess(Void result) {
+                                    // Progress update persisted successfully.
+                                }
+
+                                @Override
+                                public void onFailure(@NonNull Throwable t) {
+                                    Logger.w(TAG, "Failed to update WorkManager progress: " + t.getMessage());
+                                }
+                            },
+                            Runnable::run
+                    );
+                    Context context = getApplicationContext();
+                    NotificationManager notificationManager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+                    if (notificationManager != null) {
+                        String notificationText = formatNotificationText(context, message, displayMessage, selectedModel);
+                        Notification notification = new NotificationCompat.Builder(context, CHANNEL_ID)
+                                .setContentTitle(context.getString(R.string.app_name) + " Transcription")
+                                .setContentText(notificationText)
+                                .setSmallIcon(R.mipmap.ic_launcher)
+                                .setOngoing(true)
+                                .setPriority(NotificationCompat.PRIORITY_LOW)
+                                .build();
+                        synchronized (notificationLock) {
+                            if (!isFinalized && !isCancelledRequested() && !isInternallyAborted.get() && outcomeRef.get() == null) {
+                                notificationManager.notify(notificationId, notification);
+                            }
+                        }
+                    }
+                } catch (Exception e) {
+                    // Ignore notification update error if worker is finishing or stopped
+                }
+            }
+
+            @Override
+            public void onSuccess(String result) {
+                if (isFinalized) {
+                    return;
+                }
+                boolean cancelled = isCancelledRequested();
+                try {
+                    TaskOutcome outcome = cancelled
+                            ? new TaskOutcome(TaskStatus.CANCELLED, null, true)
+                            : new TaskOutcome(TaskStatus.SUCCEEDED, result, false);
+                    if (outcomeRef.compareAndSet(null, outcome) && !cancelled) {
+                        synchronized (notificationLock) {
+                            if (!isFinalized && !isCancelledRequested()) {
+                                Logger.taskI(taskKey, TAG, "Transcription completed successfully.");
+                            }
+                        }
+                    }
+                } finally {
+                    if (workLatch != null) {
+                        workLatch.countDown();
+                    }
+                }
+            }
+
+            @Override
+            public void onError(String error) {
+                if (isFinalized) {
+                    return;
+                }
+                boolean cancelled = isCancelledRequested();
+                try {
+                    TaskOutcome outcome = cancelled
+                            ? new TaskOutcome(TaskStatus.CANCELLED, null, true)
+                            : new TaskOutcome(TaskStatus.FAILED, error, true);
+                    if (outcomeRef.compareAndSet(null, outcome) && !cancelled) {
+                        synchronized (notificationLock) {
+                            if (!isFinalized && !isCancelledRequested()) {
+                                Logger.taskE(taskKey, TAG, "Transcription error: " + error);
+                            }
+                        }
+                    }
+                } finally {
+                    if (workLatch != null) {
+                        workLatch.countDown();
+                    }
+                }
+            }
+        };
+    }
+
+    @VisibleForTesting
+    Result finalizeWork(String taskKey, long startTime, TaskOutcome outcome, String selectedModel) {
+        long elapsedTimeMs = Math.max(0L, MonotonicClock.elapsedRealtimeMs() - startTime);
         String finalOutputText = outcome.message;
+        boolean cancelled = isCancelledRequested();
 
         if (outcome.isError) {
-            cancelActiveRequest();
+            abortActiveRequest();
             if (finalOutputText != null && (finalOutputText.contains("OutOfMemory") || finalOutputText.contains("alloc"))) {
                 finalOutputText = ERROR_OUT_OF_MEMORY;
             }
-            if (finalOutputText == null && outcome.status != TaskStatus.CANCELLED && !isCancelledRequested()) {
+            if (finalOutputText == null && outcome.status != TaskStatus.CANCELLED && !cancelled) {
                 finalOutputText = "Unknown error";
             }
         }
 
-        if (taskKey != null) {
+        synchronized (notificationLock) {
+            isFinalized = true;
             try {
-                TaskStatus statusToSave = outcome.status;
-                String persistedResultText = finalOutputText;
-                if (outcome.isError && (statusToSave == TaskStatus.CANCELLED || isCancelledRequested())) {
-                    statusToSave = TaskStatus.CANCELLED;
-                    persistedResultText = null;
+                NotificationManager notificationManager = (NotificationManager) getApplicationContext().getSystemService(Context.NOTIFICATION_SERVICE);
+                if (notificationManager != null) {
+                    notificationManager.cancel(notificationId);
                 }
-                TaskRepository.getInstance(getApplicationContext()).updateTaskResult(
-                        taskKey,
-                        getId().toString(),
-                        statusToSave,
-                        persistedResultText,
-                        selectedModel,
-                        elapsedTimeMs
-                );
-            } catch (Exception e) {
-                Logger.e(TAG, "Failed to update task repository result", e);
+            } catch (Throwable t) {
+                Logger.w(TAG, "Failed to cancel notification: " + t.getMessage());
+            }
+
+            if (taskKey != null && !isResultPersisted) {
+                try {
+                    TaskStatus statusToSave = outcome.status;
+                    String persistedResultText = finalOutputText;
+                    if (outcome.isError && (statusToSave == TaskStatus.CANCELLED || cancelled)) {
+                        statusToSave = TaskStatus.CANCELLED;
+                        persistedResultText = null;
+                    }
+                    TaskRepository.getInstance(getApplicationContext()).updateTaskResult(
+                            taskKey,
+                            getId().toString(),
+                            statusToSave,
+                            persistedResultText,
+                            selectedModel,
+                            elapsedTimeMs
+                    );
+                    isResultPersisted = true;
+                } catch (Exception e) {
+                    Logger.e(TAG, "Failed to update task repository result", e);
+                }
             }
         }
 
@@ -410,8 +618,45 @@ public class TranscriptionWorker extends Worker {
         return Result.success(outputBuilder.build());
     }
 
+    @VisibleForTesting
+    static String formatNotificationText(
+            @NonNull Context context,
+            String rawMessage,
+            String displayMessage,
+            String selectedModel
+    ) {
+        if (rawMessage != null && rawMessage.startsWith(TaskProgressParser.MODEL_SELECTED_PREFIX)) {
+            String modelId = rawMessage.substring(TaskProgressParser.MODEL_SELECTED_PREFIX.length());
+            return context.getString(R.string.model_subtitle, ModelUtils.formatModelDisplayName(context, modelId));
+        }
+        String text = (displayMessage != null && !displayMessage.isEmpty())
+                ? displayMessage
+                : context.getString(R.string.transcription_starting);
+        if (text.equals(context.getString(R.string.fetching_models))) {
+            return text;
+        }
+        if (selectedModel != null && !selectedModel.isEmpty() && !"auto".equalsIgnoreCase(selectedModel)) {
+            String modelDisplay = ModelUtils.formatModelDisplayName(context, selectedModel);
+            boolean alreadyPrefixed = text.equals(modelDisplay)
+                    || text.startsWith(modelDisplay + " •");
+            if (!modelDisplay.isEmpty() && !alreadyPrefixed) {
+                return context.getString(R.string.notification_model_stage_format, modelDisplay, text);
+            }
+        }
+        return text;
+    }
+
     private boolean isCancelledRequested() {
-        return isStopped() || isCancelledRequested.get() || (activeRequestId != null && WhisperService.INSTANCE.isCancelled(activeRequestId));
+        return isStopped() || isCancelledRequested.get()
+                || (!isInternallyAborted.get() && activeRequestId != null && WhisperService.INSTANCE.isCancelled(activeRequestId));
+    }
+
+    private void abortActiveRequest() {
+        isInternallyAborted.set(true);
+        String reqId = activeRequestId;
+        if (reqId != null) {
+            WhisperService.INSTANCE.cancelRequest(reqId);
+        }
     }
 
     private void cancelActiveRequest() {

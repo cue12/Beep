@@ -35,11 +35,21 @@ public class TranscriptionRequestTracker {
     @Override
     public void onProgress(String message) {
       synchronized (this) {
-        if (completed) {
+        if (completed || isCancelled(requestId)) {
           return;
         }
       }
       if (delegate != null) delegate.onProgress(message);
+    }
+
+    @Override
+    public void onLog(String message) {
+      synchronized (this) {
+        if (completed || isCancelled(requestId)) {
+          return;
+        }
+      }
+      if (delegate != null) delegate.onLog(message);
     }
 
     @Override

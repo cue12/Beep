@@ -97,7 +97,6 @@
     <string name="error_failed_to_decode">Error: Failed to decode audio file. Make sure it is a valid WAV file.</string>
     <string name="error_unexpected_decoding">Error: Unexpected error during audio decoding.</string>
     <string name="error_transcription_failed">Error: Transcription failed.</string>
-    <string name="transcribing_with_gemini">Transcribing with Gemini: %1$s</string>
     <string name="error_gemini_key_not_found">Error: Gemini API Key not found. Please configure Gemini from the menu.</string>
     <string name="error_gemini_model_not_found">Error: Gemini model not found (404). The model \'%1$s\' may be retired or unavailable. Please update it in Gemini settings.</string>
     <string name="error_gemini_model_retired">Error: Gemini model not found (404). The model \'%1$s\' might be retired. Please check Gemini settings.</string>
@@ -267,4 +266,17 @@
     <string name="cannot_delete_model_in_use">Cannot delete model %1$s while it is in use by an active or queued task.</string>
     <string name="cannot_import_model_in_use">Cannot import model %1$s while it is in use by an active or queued task.</string>
     <string name="model_queued_for_next_task">Model %1$s is ready and will be loaded for the next task.</string>
+    <string name="gemini_stage_transcribing">Transcribing audio…</string>
+    <string name="gemini_stage_transcribing_step">Step 1 of 2: Transcribing audio…</string>
+    <string name="gemini_stage_generating_summary">Step 2 of 2: Generating summary…</string>
+    <string name="gemini_stage_describing_image">Describing image…</string>
+    <string name="gemini_stage_summarizing_text">Summarizing text…</string>
+    <string name="gemini_fallback_quota">%1$s quota reached — trying next model (%2$d/%3$d)…</string>
+    <string name="gemini_fallback_busy">%1$s busy — trying next model (%2$d/%3$d)…</string>
+    <string name="gemini_fallback_unavailable">%1$s unavailable — trying next model (%2$d/%3$d)…</string>
+    <string name="gemini_fallback_timeout">%1$s timed out — trying next model (%2$d/%3$d)…</string>
+    <string name="model_badge_attempt_format">%1$s • %2$d/%3$d</string>
+    <string name="notification_model_stage_format">%1$s • %2$s</string>
+    <string name="running_elapsed_time_format">%1$02d:%2$02d</string>
+    <string name="running_elapsed_time_hours_format">%1$d:%2$02d:%3$02d</string>
 </resources>

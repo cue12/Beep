@@ -21,7 +21,7 @@ public final class TaskProgress {
 
     public static final int INDETERMINATE_PERCENT = -1;
 
-    private static final TaskProgress STARTING = new TaskProgress(null, INDETERMINATE_PERCENT, null, false);
+    private static final TaskProgress STARTING = new TaskProgress(null, INDETERMINATE_PERCENT, null, false, 0, 0, false);
 
     @Nullable
     public final String message;
@@ -29,6 +29,9 @@ public final class TaskProgress {
     @Nullable
     public final String selectedModelId;
     public final boolean isModelSelectedStatus;
+    public final int attemptIndex;
+    public final int totalAttempts;
+    public final boolean isFallbackAttempt;
 
     public TaskProgress(
             @Nullable String message,
@@ -36,10 +39,25 @@ public final class TaskProgress {
             @Nullable String selectedModelId,
             boolean isModelSelectedStatus
     ) {
+        this(message, percent, selectedModelId, isModelSelectedStatus, 0, 0, false);
+    }
+
+    public TaskProgress(
+            @Nullable String message,
+            int percent,
+            @Nullable String selectedModelId,
+            boolean isModelSelectedStatus,
+            int attemptIndex,
+            int totalAttempts,
+            boolean isFallbackAttempt
+    ) {
         this.message = message;
         this.percent = percent;
         this.selectedModelId = selectedModelId;
         this.isModelSelectedStatus = isModelSelectedStatus;
+        this.attemptIndex = Math.max(0, attemptIndex);
+        this.totalAttempts = Math.max(0, totalAttempts);
+        this.isFallbackAttempt = isFallbackAttempt;
     }
 
     @NonNull
@@ -58,12 +76,15 @@ public final class TaskProgress {
         TaskProgress that = (TaskProgress) o;
         return percent == that.percent
                 && isModelSelectedStatus == that.isModelSelectedStatus
+                && attemptIndex == that.attemptIndex
+                && totalAttempts == that.totalAttempts
+                && isFallbackAttempt == that.isFallbackAttempt
                 && Objects.equals(message, that.message)
                 && Objects.equals(selectedModelId, that.selectedModelId);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(message, percent, selectedModelId, isModelSelectedStatus);
+        return Objects.hash(message, percent, selectedModelId, isModelSelectedStatus, attemptIndex, totalAttempts, isFallbackAttempt);
     }
 }

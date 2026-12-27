@@ -21,6 +21,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -31,6 +32,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 import il.co.bensavit.beep.R;
@@ -38,6 +40,7 @@ import il.co.bensavit.beep.app.App;
 import il.co.bensavit.beep.services.TranscriptionCallback;
 import il.co.bensavit.beep.utils.FileUtils;
 import il.co.bensavit.beep.utils.Logger;
+import il.co.bensavit.beep.utils.ModelUtils;
 
 /**
  * Single Source of Truth for Gemini audio transcription & summarization domain orchestration.
@@ -56,6 +59,8 @@ public class TranscribeWithGeminiUseCase {
   public static final TranscribeWithGeminiUseCase INSTANCE = new TranscribeWithGeminiUseCase();
   private static final String TAG = "TranscribeWithGeminiUseCase";
   private static final String AUTO_MODEL = "auto";
+  private static final String GEMINI_STAGE_PREFIX = "GEMINI_STAGE:";
+  static final int MAX_AUTO_MODEL_ATTEMPTS = 5;
 
   enum PromptType {
     TRANSCRIPTION,
@@ -80,11 +85,27 @@ public class TranscribeWithGeminiUseCase {
         Consumer<String> onError
     );
 
-    ChatSession createChatSession(String modelId, String apiKey);
+    ChatSession createChatSession(String modelId, String apiKey, @Nullable Long requestTimeoutMs);
 
     boolean isSummaryEnabled();
 
     String getPrompt(Context context, PromptType type);
+
+    default boolean isModelInCooldown(String apiKey, String modelId) {
+      return false;
+    }
+
+    default boolean isFamilyCooldownActive(String apiKey, String modelId) {
+      return isModelInCooldown(apiKey, modelId);
+    }
+
+    default void recordModelFailure(
+        String apiKey,
+        String modelId,
+        GeminiModelFallbackPolicy.FallbackReason reason
+    ) {}
+
+    default void recordModelSuccess(String apiKey, String modelId) {}
   }
 
   private static final class DefaultGeminiGateway implements GeminiGateway {
@@ -109,8 +130,8 @@ public class TranscribeWithGeminiUseCase {
     }
 
     @Override
-    public ChatSession createChatSession(String modelId, String apiKey) {
-      ChatFutures chat = GeminiApiClient.INSTANCE.createChatSession(modelId, apiKey);
+    public ChatSession createChatSession(String modelId, String apiKey, @Nullable Long requestTimeoutMs) {
+      ChatFutures chat = GeminiApiClient.INSTANCE.createChatSession(modelId, apiKey, requestTimeoutMs);
       return content -> Futures.transform(
           chat.sendMessage(content),
           response -> {
@@ -136,6 +157,30 @@ public class TranscribeWithGeminiUseCase {
         case SUMMARY -> GeminiPromptRepository.INSTANCE.getSummaryPrompt(context);
         case TRANSCRIPTION -> GeminiPromptRepository.INSTANCE.getTranscriptionPrompt(context);
       };
+    }
+
+    @Override
+    public boolean isModelInCooldown(String apiKey, String modelId) {
+      return GeminiModelCooldownTracker.INSTANCE.isInCooldown(apiKey, modelId);
+    }
+
+    @Override
+    public boolean isFamilyCooldownActive(String apiKey, String modelId) {
+      return GeminiModelCooldownTracker.INSTANCE.isFamilyCooldownActive(apiKey, modelId);
+    }
+
+    @Override
+    public void recordModelFailure(
+        String apiKey,
+        String modelId,
+        GeminiModelFallbackPolicy.FallbackReason reason
+    ) {
+      GeminiModelCooldownTracker.INSTANCE.recordFailure(apiKey, modelId, reason);
+    }
+
+    @Override
+    public void recordModelSuccess(String apiKey, String modelId) {
+      GeminiModelCooldownTracker.INSTANCE.recordSuccess(apiKey, modelId);
     }
   }
 
@@ -189,6 +234,18 @@ public class TranscribeWithGeminiUseCase {
     }
 
     @Override
+    public void onLog(String message) {
+      synchronized (this) {
+        if (completed || requestHandle.isCancelled()) {
+          return;
+        }
+      }
+      if (delegate != null) {
+        delegate.onLog(message);
+      }
+    }
+
+    @Override
     public synchronized void onSuccess(String result) {
       if (!completed) {
         completed = true;
@@ -219,6 +276,29 @@ public class TranscribeWithGeminiUseCase {
     }
   }
 
+  private static final class AttemptInfo {
+    final String modelId;
+    final int attemptNumber;
+    final int totalAttempts;
+    @Nullable
+    final String previousFailedModelId;
+    final GeminiModelFallbackPolicy.FallbackReason previousFailureReason;
+
+    AttemptInfo(
+        String modelId,
+        int attemptNumber,
+        int totalAttempts,
+        @Nullable String previousFailedModelId,
+        GeminiModelFallbackPolicy.FallbackReason previousFailureReason
+    ) {
+      this.modelId = modelId;
+      this.attemptNumber = attemptNumber;
+      this.totalAttempts = totalAttempts;
+      this.previousFailedModelId = previousFailedModelId;
+      this.previousFailureReason = previousFailureReason;
+    }
+  }
+
   private static final class RequestContext {
     final File sampleFile;
     final String apiKey;
@@ -232,8 +312,15 @@ public class TranscribeWithGeminiUseCase {
     volatile byte[] fileBytes;
 
     private final Set<String> attemptedModels = new LinkedHashSet<>();
+    private final Set<String> deprioritizedFamilies = new LinkedHashSet<>();
     private List<String> candidateModels = Collections.emptyList();
     private int nextIndex = 0;
+    private int attemptCount = 0;
+    private int totalPlannedAttempts = 0;
+    @Nullable
+    private String lastFailedModelId = null;
+    private GeminiModelFallbackPolicy.FallbackReason lastFailureReason =
+        GeminiModelFallbackPolicy.FallbackReason.NONE;
     private boolean modelsFetchedFresh = false;
     private boolean fallbackCandidatesLoaded = false;
 
@@ -264,29 +351,58 @@ public class TranscribeWithGeminiUseCase {
     synchronized void setExplicitModel(String modelId) {
       this.candidateModels = Collections.singletonList(modelId);
       this.nextIndex = 0;
+      this.totalPlannedAttempts = 1;
       this.fallbackCandidatesLoaded = false;
     }
 
-    synchronized void setCandidates(List<String> discoveredModels, boolean fetchedFresh) {
+    synchronized void setCandidates(
+        List<String> discoveredModels,
+        boolean fetchedFresh,
+        Predicate<String> isInCooldown,
+        Predicate<String> isFamilyCooldownActive
+    ) {
       List<String> selectable = GeminiModelCatalog.INSTANCE.getSelectableModelIds(discoveredModels);
-      List<String> prioritized = GeminiModelFallbackPolicy.INSTANCE.getPrioritizedModels(selectable);
-      List<String> filtered = new ArrayList<>();
+      List<String> unattempted = new ArrayList<>();
       Set<String> seen = new LinkedHashSet<>(attemptedModels);
-      for (String model : prioritized) {
+      for (String model : selectable) {
         String normalized = GeminiModelCatalog.normalizeModelId(model);
         if (normalized != null && seen.add(normalized.toLowerCase(Locale.ROOT))) {
-          filtered.add(model);
+          unattempted.add(model);
         }
       }
-      this.candidateModels = filtered;
+      int remainingBudget = Math.max(0, MAX_AUTO_MODEL_ATTEMPTS - attemptedModels.size());
+      List<String> selected = remainingBudget > 0
+          ? GeminiModelFallbackPolicy.INSTANCE.selectFallbackCandidates(
+              unattempted, isInCooldown, isFamilyCooldownActive, deprioritizedFamilies, remainingBudget)
+          : Collections.emptyList();
+      this.candidateModels = selected;
       this.nextIndex = 0;
+      this.totalPlannedAttempts = attemptedModels.size() + selected.size();
       this.fallbackCandidatesLoaded = true;
       if (fetchedFresh) {
         this.modelsFetchedFresh = true;
       }
     }
 
-    synchronized String pollNextModel() {
+    synchronized boolean hasRemainingAttemptBudget() {
+      return attemptedModels.size() < MAX_AUTO_MODEL_ATTEMPTS;
+    }
+
+    synchronized void recordFailureTransition(
+        String failedModelId,
+        GeminiModelFallbackPolicy.FallbackReason reason
+    ) {
+      this.lastFailedModelId = failedModelId;
+      this.lastFailureReason = reason != null ? reason : GeminiModelFallbackPolicy.FallbackReason.NONE;
+      if (GeminiModelCooldownTracker.isFamilyBlockingReason(this.lastFailureReason)) {
+        String family = GeminiModelFallbackPolicy.INSTANCE.getCanonicalModelFamily(failedModelId);
+        if (!family.isEmpty()) {
+          this.deprioritizedFamilies.add(family);
+        }
+      }
+    }
+
+    synchronized AttemptInfo pollNextAttempt() {
       if (nextIndex >= candidateModels.size()) {
         return null;
       }
@@ -295,7 +411,9 @@ public class TranscribeWithGeminiUseCase {
       if (normalized != null) {
         attemptedModels.add(normalized.toLowerCase(Locale.ROOT));
       }
-      return model;
+      attemptCount++;
+      int total = Math.max(attemptCount, totalPlannedAttempts);
+      return new AttemptInfo(model, attemptCount, total, lastFailedModelId, lastFailureReason);
     }
 
     synchronized boolean hasMoreModels() {
@@ -374,8 +492,6 @@ public class TranscribeWithGeminiUseCase {
         return;
       }
 
-      wrappedCallback.onProgress(context.getString(R.string.transcribing_with_gemini, sampleFile.getName()));
-
       String cleanKey = apiKey != null ? apiKey.trim() : "";
       if (cleanKey.isEmpty()) {
         postOnMain(() -> wrappedCallback.onError(context.getString(R.string.error_gemini_key_not_found)));
@@ -397,17 +513,32 @@ public class TranscribeWithGeminiUseCase {
       }
     } catch (RuntimeException e) {
       Logger.e(TAG, "Failed to start Gemini transcription", e);
-      postOnMain(() -> wrappedCallback.onError(context.getString(R.string.error_transcription_failed)));
+      String summary = safeErrorSummary(e);
+      postOnMain(() -> {
+        wrappedCallback.onLog("Failed to start Gemini transcription: " + summary);
+        wrappedCallback.onError(context.getString(R.string.error_transcription_failed));
+      });
     }
   }
 
   private void startAutoRequest(RequestContext request) {
     List<String> cached = gateway.getCachedModels(request.apiKey);
     if (!cached.isEmpty()) {
-      request.setCandidates(cached, false);
+      request.setCandidates(
+          cached,
+          false,
+          m -> gateway.isModelInCooldown(request.apiKey, m),
+          m -> gateway.isFamilyCooldownActive(request.apiKey, m));
       dispatchNextAttempt(request);
       return;
     }
+
+    postOnMain(() -> {
+      if (!request.isCancelled()) {
+        request.callback.onProgress(request.context.getString(R.string.fetching_models));
+      }
+    });
+    postLog(request, "Model cache empty; fetching selectable Gemini models...");
 
     gateway.fetchGeminiModels(request.apiKey, request.requestHandle, models -> {
       if (request.isCancelled()) {
@@ -415,17 +546,24 @@ public class TranscribeWithGeminiUseCase {
         return;
       }
       if (models == null || models.isEmpty()) {
+        postLog(request, "Model discovery returned no selectable Gemini models.");
         postOnMain(() -> request.callback.onError(request.context.getString(R.string.error_fetching_models, "No models found")));
         return;
       }
-      request.setCandidates(models, true);
+      request.setCandidates(
+          models,
+          true,
+          m -> gateway.isModelInCooldown(request.apiKey, m),
+          m -> gateway.isFamilyCooldownActive(request.apiKey, m));
       dispatchNextAttempt(request);
     }, error -> {
       if (request.isCancelled()) {
         postCancelled(request);
         return;
       }
-      postOnMain(() -> request.callback.onError(request.context.getString(R.string.error_fetching_models, error)));
+      String cleanError = GeminiErrorFormatter.formatErrorMessage(error);
+      postLog(request, "Model discovery failed: " + cleanError);
+      postOnMain(() -> request.callback.onError(request.context.getString(R.string.error_fetching_models, cleanError)));
     });
   }
 
@@ -434,23 +572,24 @@ public class TranscribeWithGeminiUseCase {
       postCancelled(request);
       return;
     }
-    String modelId = request.pollNextModel();
-    if (modelId == null) {
+    AttemptInfo attempt = request.pollNextAttempt();
+    if (attempt == null) {
+      postLog(request, "No suitable Gemini model available to attempt.");
       postOnMain(() -> request.callback.onError(request.context.getString(R.string.error_no_suitable_model)));
       return;
     }
     postOnMain(() -> {
       if (!request.isCancelled()) {
-        request.callback.onProgress("MODEL_SELECTED:" + modelId);
+        request.callback.onProgress("MODEL_SELECTED:" + attempt.modelId);
       }
     });
     submitRequestTask(
         request,
-        () -> executeModelAttempt(request, modelId),
-        "Failed to submit Gemini transcription task for model " + modelId);
+        () -> executeModelAttempt(request, attempt),
+        "Failed to submit Gemini transcription task for model " + attempt.modelId);
   }
 
-  private void executeModelAttempt(RequestContext request, String modelId) {
+  private void executeModelAttempt(RequestContext request, AttemptInfo attempt) {
     if (request.isCancelled()) {
       postCancelled(request);
       return;
@@ -463,17 +602,20 @@ public class TranscribeWithGeminiUseCase {
 
     ChatSession chat;
     try {
-      chat = gateway.createChatSession(modelId, request.apiKey);
+      Long timeoutMs = request.isAutoMode ? GeminiApiClient.PER_ATTEMPT_TIMEOUT_MS : null;
+      chat = gateway.createChatSession(attempt.modelId, request.apiKey, timeoutMs);
     } catch (Throwable t) {
-      handleFailure(request, modelId, t, "initialization");
+      handleFailure(request, attempt, t, "initialization");
       return;
     }
 
-    postOnMain(() -> request.callback.onProgress(
-        request.context.getString(R.string.transcribing_with_gemini, request.sampleFile.getName())));
-
     String fileName = request.sampleFile.getName();
-    if (FileUtils.isImageFile(fileName)) {
+    boolean isImage = FileUtils.isImageFile(fileName);
+    boolean isText = !isImage && FileUtils.isTextFile(fileName);
+    String stageText = buildAttemptStageMessage(request, attempt, isImage, isText);
+    emitStageProgress(request, attempt.attemptNumber, attempt.totalAttempts, stageText);
+
+    if (isImage) {
       String mimeType = FileUtils.getMimeType(request.sampleFile);
       String imageMimeType = (mimeType != null && mimeType.startsWith("image/")) ? mimeType : "image/jpeg";
       Content content = new Content.Builder()
@@ -484,9 +626,12 @@ public class TranscribeWithGeminiUseCase {
           request,
           chat,
           content,
-          text -> deliverSingleKeyResult("Description", text, request),
-          t -> handleFailure(request, modelId, t, "image description"));
-    } else if (FileUtils.isTextFile(fileName)) {
+          text -> {
+            gateway.recordModelSuccess(request.apiKey, attempt.modelId);
+            deliverSingleKeyResult("Description", text, request);
+          },
+          t -> handleFailure(request, attempt, t, "image description"));
+    } else if (isText) {
       String textContent = new String(fileBytes, StandardCharsets.UTF_8);
       Content content = new Content.Builder()
           .addText(gateway.getPrompt(request.context, PromptType.TEXT_SUMMARY) + "\n\n" + textContent)
@@ -495,8 +640,11 @@ public class TranscribeWithGeminiUseCase {
           request,
           chat,
           content,
-          text -> deliverSingleKeyResult("Summary", text, request),
-          t -> handleFailure(request, modelId, t, "text summary"));
+          text -> {
+            gateway.recordModelSuccess(request.apiKey, attempt.modelId);
+            deliverSingleKeyResult("Summary", text, request);
+          },
+          t -> handleFailure(request, attempt, t, "text summary"));
     } else {
       Content content = new Content.Builder()
           .addText(gateway.getPrompt(request.context, PromptType.TRANSCRIPTION))
@@ -506,8 +654,8 @@ public class TranscribeWithGeminiUseCase {
           request,
           chat,
           content,
-          transcription -> onTranscriptionSucceeded(request, chat, modelId, transcription),
-          t -> handleFailure(request, modelId, t, "transcription"));
+          transcription -> onTranscriptionSucceeded(request, chat, attempt.modelId, transcription),
+          t -> handleFailure(request, attempt, t, "transcription"));
     }
   }
 
@@ -525,6 +673,7 @@ public class TranscribeWithGeminiUseCase {
       if (request.isCancelled()) {
         postCancelled(request);
       } else {
+        postLog(request, "Out of memory reading file for Gemini.");
         postOnMain(() -> request.callback.onError("OUT_OF_MEMORY"));
       }
       return null;
@@ -533,6 +682,7 @@ public class TranscribeWithGeminiUseCase {
       if (request.isCancelled()) {
         postCancelled(request);
       } else {
+        postLog(request, "Failed to read file for Gemini: " + safeErrorSummary(t));
         postOnMain(() -> request.callback.onError(request.context.getString(R.string.error_failed_to_read_audio)));
       }
       return null;
@@ -549,15 +699,17 @@ public class TranscribeWithGeminiUseCase {
       postCancelled(request);
       return;
     }
+    gateway.recordModelSuccess(request.apiKey, modelId);
     try {
-      boolean summaryEnabled = request.includeSummaryOverride != null
-          ? request.includeSummaryOverride
-          : gateway.isSummaryEnabled();
-      if (!summaryEnabled) {
+      if (!isSummaryEnabled(request)) {
         deliverResult(transcriptionText, null, request);
         return;
       }
-      postOnMain(() -> request.callback.onProgress("Generating summary..."));
+      emitStageProgress(
+          request,
+          1,
+          1,
+          request.context.getString(R.string.gemini_stage_generating_summary));
       Content summaryContent = new Content.Builder()
           .addText(gateway.getPrompt(request.context, PromptType.SUMMARY))
           .build();
@@ -569,6 +721,8 @@ public class TranscribeWithGeminiUseCase {
           t -> {
             Logger.w(TAG, "Gemini summary generation failed for model " + modelId
                 + ", falling back to transcription only: " + t.getMessage());
+            postLog(request, "Summary generation failed on " + modelId
+                + "; delivering transcription only (" + safeErrorSummary(t) + ")");
             deliverResult(transcriptionText, null, request);
           });
     } catch (Throwable t) {
@@ -576,6 +730,8 @@ public class TranscribeWithGeminiUseCase {
       if (request.isCancelled()) {
         postCancelled(request);
       } else {
+        postLog(request, "Summary generation failed on " + modelId
+            + "; delivering transcription only (" + safeErrorSummary(t) + ")");
         deliverResult(transcriptionText, null, request);
       }
     }
@@ -621,7 +777,8 @@ public class TranscribeWithGeminiUseCase {
     }, executorSupplier.get());
   }
 
-  private void handleFailure(RequestContext request, String modelId, Throwable t, String phase) {
+  private void handleFailure(RequestContext request, AttemptInfo attempt, Throwable t, String phase) {
+    String modelId = attempt.modelId;
     Logger.e(TAG, "Gemini " + phase + " failed for model " + modelId, t);
 
     if (request.isCancelled() || isCancellationThrowable(t)) {
@@ -631,17 +788,41 @@ public class TranscribeWithGeminiUseCase {
     }
 
     GeminiModelFallbackPolicy policy = GeminiModelFallbackPolicy.INSTANCE;
-    if (policy.shouldFallback(t, request.isAutoMode)) {
-      boolean isNotFound = policy.isNotFoundError(t);
+    GeminiModelFallbackPolicy.FallbackReason reason = policy.classifyFallbackReason(t, request.isAutoMode);
+    if (reason != GeminiModelFallbackPolicy.FallbackReason.NONE) {
+      gateway.recordModelFailure(request.apiKey, modelId, reason);
+      request.recordFailureTransition(modelId, reason);
+      postLog(request, "Attempt " + attempt.attemptNumber + "/" + attempt.totalAttempts
+          + " failed on " + modelId + " during " + phase
+          + " (" + reason.name() + "): " + safeErrorSummary(t));
+
+      boolean isNotFound = reason == GeminiModelFallbackPolicy.FallbackReason.MODEL_NOT_FOUND;
       if (isNotFound && !request.isModelsFetchedFresh()) {
+        if (!request.hasRemainingAttemptBudget()) {
+          gateway.clearModelCache(request.apiKey);
+          Logger.w(TAG, "Gemini model " + modelId + " returned 404 after attempt budget exhausted; cleared model cache.");
+          postLog(request, "Model " + modelId + " returned 404 and attempt budget is exhausted; clearing cache and failing request.");
+          deliverFinalError(request, modelId, t);
+          return;
+        }
         if (!request.hasMoreModels()) {
           List<String> cached = gateway.getCachedModels(request.apiKey);
           if (!cached.isEmpty()) {
-            request.setCandidates(cached, false);
+            request.setCandidates(
+                cached,
+                false,
+                m -> gateway.isModelInCooldown(request.apiKey, m),
+                m -> gateway.isFamilyCooldownActive(request.apiKey, m));
           }
         }
         gateway.clearModelCache(request.apiKey);
         Logger.w(TAG, "Gemini model " + modelId + " returned 404. Refreshing selectable models for fallback...");
+        postLog(request, "Model " + modelId + " returned 404; clearing cache and refreshing selectable models...");
+        postOnMain(() -> {
+          if (!request.isCancelled()) {
+            request.callback.onProgress(request.context.getString(R.string.fetching_models));
+          }
+        });
         request.markFreshFetchStarted();
         fetchFallbackCandidates(request, modelId, t);
         return;
@@ -651,7 +832,11 @@ public class TranscribeWithGeminiUseCase {
         request.markFallbackCandidatesLoaded();
         List<String> cached = gateway.getCachedModels(request.apiKey);
         if (!cached.isEmpty()) {
-          request.setCandidates(cached, false);
+          request.setCandidates(
+              cached,
+              false,
+              m -> gateway.isModelInCooldown(request.apiKey, m),
+              m -> gateway.isFamilyCooldownActive(request.apiKey, m));
           if (request.hasMoreModels()) {
             Logger.w(TAG, "Gemini model " + modelId + " failed. Trying next selectable model from cache...");
             dispatchNextAttempt(request);
@@ -659,6 +844,12 @@ public class TranscribeWithGeminiUseCase {
           }
         } else {
           Logger.w(TAG, "Gemini model " + modelId + " failed. Fetching selectable models for fallback...");
+          postLog(request, "Fetching selectable Gemini models for fallback...");
+          postOnMain(() -> {
+            if (!request.isCancelled()) {
+              request.callback.onProgress(request.context.getString(R.string.fetching_models));
+            }
+          });
           request.markFreshFetchStarted();
           fetchFallbackCandidates(request, modelId, t);
           return;
@@ -670,6 +861,9 @@ public class TranscribeWithGeminiUseCase {
         dispatchNextAttempt(request);
         return;
       }
+      postLog(request, "No remaining fallback candidates after " + modelId + "; failing request.");
+    } else {
+      postLog(request, "Non-retryable error on " + modelId + " during " + phase + ": " + safeErrorSummary(t));
     }
 
     deliverFinalError(request, modelId, t);
@@ -681,10 +875,15 @@ public class TranscribeWithGeminiUseCase {
         postCancelled(request);
         return;
       }
-      request.setCandidates(models != null ? models : Collections.emptyList(), true);
+      request.setCandidates(
+          models != null ? models : Collections.emptyList(),
+          true,
+          m -> gateway.isModelInCooldown(request.apiKey, m),
+          m -> gateway.isFamilyCooldownActive(request.apiKey, m));
       if (request.hasMoreModels()) {
         dispatchNextAttempt(request);
       } else {
+        postLog(request, "No remaining fallback candidates after refreshing models for " + failedModelId + "; failing request.");
         deliverFinalError(request, failedModelId, originalError);
       }
     }, fetchError -> {
@@ -692,7 +891,9 @@ public class TranscribeWithGeminiUseCase {
         postCancelled(request);
         return;
       }
-      Logger.w(TAG, "Failed to refresh Gemini models during fallback: " + fetchError);
+      String cleanFetchError = GeminiErrorFormatter.formatErrorMessage(fetchError);
+      Logger.w(TAG, "Failed to refresh Gemini models during fallback: " + cleanFetchError);
+      postLog(request, "Failed to refresh Gemini models during fallback: " + cleanFetchError);
       if (request.hasMoreModels()) {
         dispatchNextAttempt(request);
       } else {
@@ -701,13 +902,97 @@ public class TranscribeWithGeminiUseCase {
     });
   }
 
+  private boolean isSummaryEnabled(RequestContext request) {
+    return request.includeSummaryOverride != null
+        ? request.includeSummaryOverride
+        : gateway.isSummaryEnabled();
+  }
+
+  private String buildAttemptStageMessage(
+      RequestContext request,
+      AttemptInfo attempt,
+      boolean isImage,
+      boolean isText
+  ) {
+    if (attempt.attemptNumber > 1
+        && attempt.previousFailedModelId != null
+        && attempt.previousFailureReason != GeminiModelFallbackPolicy.FallbackReason.NONE) {
+      String previousModelDisplay =
+          ModelUtils.formatModelDisplayName(request.context, attempt.previousFailedModelId);
+      int stringRes = switch (attempt.previousFailureReason) {
+        case QUOTA_OR_RATE_LIMIT -> R.string.gemini_fallback_quota;
+        case MODEL_NOT_FOUND -> R.string.gemini_fallback_unavailable;
+        case REQUEST_TIMEOUT -> R.string.gemini_fallback_timeout;
+        default -> R.string.gemini_fallback_busy;
+      };
+      return request.context.getString(
+          stringRes,
+          previousModelDisplay,
+          attempt.attemptNumber,
+          attempt.totalAttempts);
+    }
+    if (isImage) {
+      return request.context.getString(R.string.gemini_stage_describing_image);
+    }
+    if (isText) {
+      return request.context.getString(R.string.gemini_stage_summarizing_text);
+    }
+    return request.context.getString(
+        isSummaryEnabled(request)
+            ? R.string.gemini_stage_transcribing_step
+            : R.string.gemini_stage_transcribing);
+  }
+
+  private void emitStageProgress(
+      RequestContext request,
+      int attemptNumber,
+      int totalAttempts,
+      String localizedMessage
+  ) {
+    String payload = GEMINI_STAGE_PREFIX + attemptNumber + "/" + totalAttempts + "|" + localizedMessage;
+    postOnMain(() -> {
+      if (!request.isCancelled()) {
+        request.callback.onProgress(payload);
+      }
+    });
+  }
+
+  private void postLog(RequestContext request, String message) {
+    if (message == null || message.isEmpty()) {
+      return;
+    }
+    postOnMain(() -> {
+      if (!request.isCancelled()) {
+        request.callback.onLog(message);
+      }
+    });
+  }
+
+  private static String safeErrorSummary(Throwable t) {
+    return GeminiErrorFormatter.summarizeThrowable(t);
+  }
+
   private void deliverFinalError(RequestContext request, String modelId, Throwable t) {
-    String message = t != null ? t.getMessage() : "";
-    String handledError = GeminiModelFallbackPolicy.INSTANCE.getGeminiErrorMessage(message, modelId, request.context);
+    String handledError = findHandledGeminiErrorMessage(t, modelId, request.context);
     String finalMessage = handledError != null
         ? handledError
-        : request.context.getString(R.string.error_gemini_general, message);
+        : request.context.getString(R.string.error_gemini_general, safeErrorSummary(t));
     postOnMain(() -> request.callback.onError(finalMessage));
+  }
+
+  @Nullable
+  private static String findHandledGeminiErrorMessage(Throwable t, String modelId, Context context) {
+    Throwable current = t;
+    Set<Throwable> visited = Collections.newSetFromMap(new IdentityHashMap<>());
+    while (current != null && visited.add(current)) {
+      String handled = GeminiModelFallbackPolicy.INSTANCE.getGeminiErrorMessage(
+          current.getMessage(), modelId, context);
+      if (handled != null) {
+        return handled;
+      }
+      current = current.getCause();
+    }
+    return null;
   }
 
   private void submitRequestTask(RequestContext request, Runnable task, String logMessage) {
@@ -722,6 +1007,7 @@ public class TranscribeWithGeminiUseCase {
           task.run();
         } catch (RuntimeException e) {
           Logger.e(TAG, logMessage, e);
+          postLog(request, logMessage + ": " + safeErrorSummary(e));
           postOnMain(() -> request.callback.onError(request.context.getString(R.string.error_transcription_failed)));
         } finally {
           Future<?> currentTask = taskReference.get();
@@ -737,6 +1023,7 @@ public class TranscribeWithGeminiUseCase {
       }
     } catch (RuntimeException e) {
       Logger.e(TAG, logMessage, e);
+      postLog(request, logMessage + ": " + safeErrorSummary(e));
       postOnMain(() -> request.callback.onError(request.context.getString(R.string.error_transcription_failed)));
     }
   }
@@ -779,6 +1066,9 @@ public class TranscribeWithGeminiUseCase {
   }
 
   private static boolean isCancellationThrowable(Throwable t) {
+    if (GeminiModelFallbackPolicy.INSTANCE.isRequestTimeoutError(t)) {
+      return false;
+    }
     return t instanceof CancellationException
         || (t != null && t.getCause() instanceof CancellationException);
   }

@@ -98,7 +98,6 @@
     <string name="error_failed_to_decode">שגיאה: פענוח קובץ האודיו נכשל. ודא שזהו קובץ WAV תקין.</string>
     <string name="error_unexpected_decoding">שגיאה: אירעה תקלה בלתי צפויה במהלך פענוח האודיו.</string>
     <string name="error_transcription_failed">שגיאה: התמלול נכשל.</string>
-    <string name="transcribing_with_gemini">מתמלל עם Gemini: %1$s</string>
     <string name="error_gemini_key_not_found">שגיאה: מפתח API של Gemini לא נמצא. אנא הגדר את Gemini מהתפריט.</string>
     <string name="error_gemini_model_not_found">שגיאה: מודל Gemini לא נמצא (404). המודל \'%1$s\' עשוי להיות מיושן או לא זמין. אנא עדכן אותו בהגדרות Gemini.</string>
     <string name="error_gemini_model_retired">שגיאה: מודל Gemini לא נמצא (404). המודל \'%1$s\' עשוי להיות מיושן. אנא בדוק את הגדרות Gemini.</string>
@@ -268,4 +267,17 @@
     <string name="cannot_delete_model_in_use">לא ניתן למחוק את המודל %1$s בזמן שהוא בשימוש במשימה פעילה או בתור.</string>
     <string name="cannot_import_model_in_use">לא ניתן לייבא את המודל %1$s בזמן שהוא בשימוש במשימה פעילה או בתור.</string>
     <string name="model_queued_for_next_task">המודל %1$s מוכן וייטען עבור המשימה הבאה.</string>
+    <string name="gemini_stage_transcribing">מתמלל שמע…</string>
+    <string name="gemini_stage_transcribing_step">שלב 1 מתוך 2: מתמלל שמע…</string>
+    <string name="gemini_stage_generating_summary">שלב 2 מתוך 2: יוצר סיכום…</string>
+    <string name="gemini_stage_describing_image">מתאר תמונה…</string>
+    <string name="gemini_stage_summarizing_text">מסכם טקסט…</string>
+    <string name="gemini_fallback_quota">המכסה של %1$s הסתיימה — מנסה מודל הבא (%2$d/%3$d)…</string>
+    <string name="gemini_fallback_busy">%1$s עמוס — מנסה מודל הבא (%2$d/%3$d)…</string>
+    <string name="gemini_fallback_unavailable">%1$s לא זמין — מנסה מודל הבא (%2$d/%3$d)…</string>
+    <string name="gemini_fallback_timeout">חלף הזמן של %1$s — מנסה מודל הבא (%2$d/%3$d)…</string>
+    <string name="model_badge_attempt_format">%1$s • %2$d/%3$d</string>
+    <string name="notification_model_stage_format">%1$s • %2$s</string>
+    <string name="running_elapsed_time_format">%1$02d:%2$02d</string>
+    <string name="running_elapsed_time_hours_format">%1$d:%2$02d:%3$02d</string>
 </resources>

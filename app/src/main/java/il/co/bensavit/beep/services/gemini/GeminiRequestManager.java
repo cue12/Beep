@@ -338,6 +338,7 @@ public class GeminiRequestManager {
 
   public void release() {
     stopCurrentTranscription();
+    GeminiModelCooldownTracker.INSTANCE.clearAll();
   }
 
   private RequestHandle getHandle(String requestId) {

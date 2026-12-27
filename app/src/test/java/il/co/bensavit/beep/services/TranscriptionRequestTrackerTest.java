@@ -149,6 +149,33 @@ public class TranscriptionRequestTrackerTest {
   }
 
   @Test
+  public void wrapCallback_ignoresProgressAndLogAfterCancellation() {
+    String reqId = tracker.startRequest("req-cancel-progress");
+    AtomicBoolean progressCalled = new AtomicBoolean(false);
+    AtomicBoolean logCalled = new AtomicBoolean(false);
+
+    TranscriptionCallback callback = new TranscriptionCallback() {
+      @Override
+      public void onProgress(String message) {
+        progressCalled.set(true);
+      }
+
+      @Override
+      public void onLog(String message) {
+        logCalled.set(true);
+      }
+    };
+
+    TranscriptionCallback wrapped = tracker.wrapCallback(callback, reqId);
+    tracker.cancelRequest(reqId);
+    wrapped.onProgress("50%");
+    wrapped.onLog("Late diagnostic");
+
+    assertFalse(progressCalled.get());
+    assertFalse(logCalled.get());
+  }
+
+  @Test
   public void release_preservesCancellationState() {
     String reqId = tracker.startRequest("req-release");
     tracker.release();

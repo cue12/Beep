@@ -4,11 +4,13 @@ import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
 
+import androidx.annotation.Nullable;
 import androidx.core.os.HandlerCompat;
 
 import com.google.ai.client.generativeai.GenerativeModel;
 import com.google.ai.client.generativeai.java.ChatFutures;
 import com.google.ai.client.generativeai.java.GenerativeModelFutures;
+import com.google.ai.client.generativeai.type.RequestOptions;
 
 import com.google.common.io.CharStreams;
 
@@ -59,6 +61,8 @@ public class GeminiApiClient {
   private static final int MODELS_PAGE_SIZE = 100;
   private static final int MAX_MODEL_PAGES = 10;
   static final long MODEL_CACHE_TTL_MS = 30 * 60 * 1000L;
+  // Kept below generativeai SDK's hardcoded 80s Ktor socketTimeoutMillis so request timeouts fire first.
+  static final long PER_ATTEMPT_TIMEOUT_MS = 75_000L;
 
   private static class ModelCache {
     final String apiKey;
@@ -93,9 +97,17 @@ public class GeminiApiClient {
     runnable.run();
   }
 
-  public ChatFutures createChatSession(String modelId, String apiKey) {
+  public ChatFutures createChatSession(String modelId, String apiKey, @Nullable Long requestTimeoutMs) {
     String modelPath = modelId.contains("/") ? modelId : GEMINI_MODEL_PREFIX + modelId;
-    GenerativeModel gm = new GenerativeModel(modelPath, apiKey);
+    RequestOptions requestOptions = (requestTimeoutMs != null && requestTimeoutMs > 0L)
+        ? new RequestOptions(requestTimeoutMs)
+        : new RequestOptions();
+    GenerativeModel gm = new GenerativeModel(
+        modelPath,
+        apiKey,
+        /* generationConfig= */ null,
+        /* safetySettings= */ null,
+        requestOptions);
     GenerativeModelFutures model = GenerativeModelFutures.from(gm);
     return model.startChat();
   }
@@ -314,10 +326,7 @@ public class GeminiApiClient {
         } catch (Exception e) {
           if (!isRequestCancelled(requestId, requestHandle)) {
             Logger.e(TAG, "Error fetching Gemini models", e);
-            String errorMsg = (e.getMessage() != null && !e.getMessage().trim().isEmpty())
-                ? e.getMessage()
-                : "Unknown error occurred";
-            postModelError(onError, errorMsg);
+            postModelError(onError, GeminiErrorFormatter.summarizeThrowable(e));
           }
         } finally {
           Future<?> submittedTask = taskReference.get();
@@ -348,10 +357,7 @@ public class GeminiApiClient {
     } catch (RuntimeException e) {
       if (!isRequestCancelled(requestId, requestHandle)) {
         Logger.e(TAG, "Failed to schedule Gemini model discovery", e);
-        String errorMsg = (e.getMessage() != null && !e.getMessage().trim().isEmpty())
-            ? e.getMessage()
-            : "Unknown error occurred";
-        postModelError(onError, errorMsg);
+        postModelError(onError, GeminiErrorFormatter.summarizeThrowable(e));
       }
     }
   }
@@ -408,13 +414,18 @@ public class GeminiApiClient {
       if (err != null) {
         try (InputStreamReader reader = new InputStreamReader(err, StandardCharsets.UTF_8)) {
           String errBody = CharStreams.toString(reader);
-          return parseErrorMessage(errBody, responseCode);
+          return formatHttpErrorMessage(errBody, responseCode);
         }
       }
     } catch (IOException | RuntimeException ignored) {
       // Fall back to HTTP status code if the error stream cannot be read.
     }
-    return "Server responded with " + responseCode;
+    return formatHttpErrorMessage(null, responseCode);
+  }
+
+  static String formatHttpErrorMessage(String errBody, int responseCode) {
+    String parsed = parseErrorMessage(errBody, responseCode);
+    return GeminiErrorFormatter.formatNormalizedHttpStatusError(parsed, responseCode);
   }
 
   static String parseErrorMessage(String errBody, int responseCode) {
@@ -428,12 +439,22 @@ public class GeminiApiClient {
       if (errObj != null) {
         String apiMsg = GeminiJson.optNonNullString(errObj, "message").trim();
         if (!apiMsg.isEmpty()) {
-          return apiMsg;
+          String cleanApiMsg = GeminiErrorFormatter.looksLikeHtml(apiMsg)
+              ? GeminiErrorFormatter.extractHtmlSummary(apiMsg)
+              : apiMsg;
+          if (!cleanApiMsg.isEmpty()) {
+            return cleanApiMsg;
+          }
         }
       }
     } catch (JSONException ignored) {
       if (!errBody.trim().isEmpty()) {
-        return errBody.trim();
+        String cleanBody = GeminiErrorFormatter.looksLikeHtml(errBody)
+            ? GeminiErrorFormatter.extractHtmlSummary(errBody)
+            : errBody.trim();
+        if (!cleanBody.isEmpty()) {
+          return cleanBody;
+        }
       }
     }
     return fallback;

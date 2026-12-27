@@ -682,4 +682,73 @@ public class TaskRepositoryTest {
         bgRepo.updateTaskResult("k_bg2", TaskStatus.CANCELLED, null, "base", 300L);
         assertEquals(Boolean.FALSE, bgRepo.isAnyTaskRunningLiveData.getValue());
     }
+
+    @Test
+    public void markTaskExecutionStarted_tracksRunStartTimeWithoutMutatingSortTimestampAndResetsOnResendOrCompletion() {
+        repository.addTask(new File("/storage/live.wav"), "k_live", "w_1", "auto", 1_000L);
+        TaskEntry initial = repository.getTask("k_live");
+        assertNotNull(initial);
+        assertEquals(0L, initial.runStartTimeMs);
+        assertEquals(1_000L, initial.timestamp);
+
+        repository.markTaskExecutionStarted("k_live", 50_000L);
+        TaskEntry started = repository.getTask("k_live");
+        assertNotNull(started);
+        assertEquals(50_000L, started.runStartTimeMs);
+        assertEquals(1_000L, started.timestamp);
+
+        // Resend resets runStartTimeMs back to 0 while keeping sort timestamp intact
+        assertTrue(repository.resetTaskForResend("k_live", "w_2", "auto"));
+        TaskEntry resent = repository.getTask("k_live");
+        assertNotNull(resent);
+        assertEquals(0L, resent.runStartTimeMs);
+        assertEquals(1_000L, resent.timestamp);
+
+        // Stale worker ID from prior attempt cannot overwrite resent task's runStartTimeMs
+        repository.markTaskExecutionStarted("k_live", "w_1", 70_000L);
+        TaskEntry stillWaiting = repository.getTask("k_live");
+        assertNotNull(stillWaiting);
+        assertEquals(0L, stillWaiting.runStartTimeMs);
+
+        // Matching worker ID records start time; terminal update clears it and ignores later calls
+        repository.markTaskExecutionStarted("k_live", "w_2", 80_000L);
+        TaskEntry startedResend = repository.getTask("k_live");
+        assertNotNull(startedResend);
+        assertEquals(80_000L, startedResend.runStartTimeMs);
+        repository.updateTaskResult("k_live", TaskStatus.SUCCEEDED, "Done", "gemini-2.5-flash", 4_200L);
+        repository.markTaskExecutionStarted("k_live", "w_2", 90_000L);
+        TaskEntry finished = repository.getTask("k_live");
+        assertNotNull(finished);
+        assertEquals(0L, finished.runStartTimeMs);
+    }
+
+    @Test
+    public void updateTaskProgress_ignoresStaleWorkIdAfterResend_andAcceptsCurrentWorkId() {
+        File file = new File("/storage/progress_race.wav");
+        repository.addTask(file, "k_prog", "w_1", "gemini-2.5-flash", 1_000L);
+        assertTrue(repository.resetTaskForResend("k_prog", "w_2", "auto"));
+
+        AtomicInteger emissionCount = new AtomicInteger(0);
+        Observer<List<TaskEntry>> observer = list -> emissionCount.incrementAndGet();
+        repository.getTasksLiveData().observeForever(observer);
+        try {
+            emissionCount.set(0);
+            repository.updateTaskProgress("k_prog", "w_1", "Stale stage", "gemini-2.0-flash");
+
+            assertEquals("Stale worker progress must emit zero LiveData updates", 0, emissionCount.get());
+            TaskEntry afterStale = repository.getTask("k_prog");
+            assertNotNull(afterStale);
+            assertNull(afterStale.progressMsg);
+            assertEquals("auto", afterStale.modelName);
+
+            repository.updateTaskProgress("k_prog", "w_2", "Active stage", "gemini-2.5-flash");
+            assertEquals(1, emissionCount.get());
+            TaskEntry afterCurrent = repository.getTask("k_prog");
+            assertNotNull(afterCurrent);
+            assertEquals("Active stage", afterCurrent.progressMsg);
+            assertEquals("gemini-2.5-flash", afterCurrent.modelName);
+        } finally {
+            repository.getTasksLiveData().removeObserver(observer);
+        }
+    }
 }

@@ -2,8 +2,14 @@ package il.co.bensavit.beep.services.gemini;
 
 import android.content.Context;
 
+import androidx.annotation.Nullable;
+
+import com.google.ai.client.generativeai.type.QuotaExceededException;
+import com.google.ai.client.generativeai.type.RequestTimeoutException;
+
 import org.json.JSONObject;
 
+import java.net.SocketTimeoutException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -12,6 +18,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.TimeoutException;
 import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -34,9 +41,24 @@ public class GeminiModelFallbackPolicy {
 
   public static final GeminiModelFallbackPolicy INSTANCE = new GeminiModelFallbackPolicy();
 
+  /**
+   * Classification of retryable Gemini failure causes used to drive fallback policy,
+   * cooldown TTLs, and localized UI progress explanations.
+   */
+  public enum FallbackReason {
+    NONE,
+    QUOTA_OR_RATE_LIMIT,
+    MODEL_NOT_FOUND,
+    SERVER_ERROR,
+    REQUEST_TIMEOUT
+  }
+
   private static final Pattern VERSION_PATTERN =
       Pattern.compile("^gemini-(\\d+)(?:\\.(\\d+))?(?:\\.(\\d+))?", Pattern.CASE_INSENSITIVE);
-  private static final Pattern QUOTA_OR_UNAVAILABLE_CODE_PATTERN = Pattern.compile("\\b(429|503)\\b");
+  private static final Pattern ALIAS_SUFFIX_PATTERN =
+      Pattern.compile("(?:-(?:latest|exp(?:-[a-z0-9-]+)?|preview(?:-[a-z0-9-]+)?|\\d{3,4}))+$", Pattern.CASE_INSENSITIVE);
+  private static final Pattern STRICT_QUOTA_CODE_PATTERN = Pattern.compile("\\b429\\b");
+  private static final Pattern UNAVAILABLE_CODE_PATTERN = Pattern.compile("\\b503\\b");
   private static final Pattern NOT_FOUND_CODE_PATTERN = Pattern.compile("\\b404\\b");
   private static final Pattern SERVER_ERROR_CODE_PATTERN = Pattern.compile("\\b50[0-4]\\b");
 
@@ -145,34 +167,244 @@ public class GeminiModelFallbackPolicy {
   }
 
   /**
+   * Extracts a canonical model family identifier by stripping trailing snapshot/alias suffixes
+   * (such as {@code -latest}, {@code -001}, {@code -preview-...}, or {@code -exp...}) so models
+   * sharing the same underlying quota bucket can be de-prioritized in favor of distinct families.
+   */
+  public String getCanonicalModelFamily(String modelId) {
+    String normalized = GeminiModelCatalog.normalizeModelId(modelId);
+    if (normalized == null || normalized.isEmpty()) {
+      return "";
+    }
+    String lower = normalized.toLowerCase(Locale.ROOT);
+    String stripped = ALIAS_SUFFIX_PATTERN.matcher(lower).replaceAll("");
+    return stripped.isEmpty() ? lower : stripped;
+  }
+
+  /**
+   * Builds a bounded, cooldown-aware, family-diverse fallback queue from selectable models.
+   *
+   * <p>Models are prioritized into four ordered tiers:
+   * (1) healthy primary family representatives,
+   * (2) healthy secondary aliases within an already-represented family,
+   * (3) cooled-down primary family representatives (soft deprioritization — never hard-excluded),
+   * (4) cooled-down secondary aliases.
+   * The resulting list is truncated to {@code maxCandidates} when {@code maxCandidates > 0}.</p>
+   */
+  public List<String> selectFallbackCandidates(
+      List<String> models,
+      Predicate<String> isInCooldown,
+      int maxCandidates
+  ) {
+    return selectFallbackCandidates(models, isInCooldown, Collections.emptySet(), maxCandidates);
+  }
+
+  public List<String> selectFallbackCandidates(
+      List<String> models,
+      Predicate<String> isInCooldown,
+      Set<String> deprioritizedFamilies,
+      int maxCandidates
+  ) {
+    return selectFallbackCandidates(models, isInCooldown, null, deprioritizedFamilies, maxCandidates);
+  }
+
+  public List<String> selectFallbackCandidates(
+      List<String> models,
+      Predicate<String> isInCooldown,
+      Predicate<String> isFamilyCooldownActive,
+      Set<String> deprioritizedFamilies,
+      int maxCandidates
+  ) {
+    List<String> prioritized = getPrioritizedModels(models);
+    if (prioritized.isEmpty()) {
+      return prioritized;
+    }
+
+    Predicate<String> cooldownPredicate = isInCooldown != null ? isInCooldown : m -> false;
+    List<String> healthyPrimary = new ArrayList<>();
+    List<String> healthySecondary = new ArrayList<>();
+    List<String> cooledPrimary = new ArrayList<>();
+    List<String> cooledSecondary = new ArrayList<>();
+
+    Set<String> blockedFamilies = new LinkedHashSet<>();
+    if (deprioritizedFamilies != null) {
+      for (String family : deprioritizedFamilies) {
+        String canonicalFamily = getCanonicalModelFamily(family);
+        if (!canonicalFamily.isEmpty()) {
+          blockedFamilies.add(canonicalFamily);
+        }
+      }
+    }
+    int count = prioritized.size();
+    String[] families = new String[count];
+    boolean[] cooled = new boolean[count];
+    for (int i = 0; i < count; i++) {
+      String model = prioritized.get(i);
+      families[i] = getCanonicalModelFamily(model);
+      cooled[i] = cooldownPredicate.test(model);
+      if (cooled[i] && (isFamilyCooldownActive == null || isFamilyCooldownActive.test(model))) {
+        blockedFamilies.add(families[i]);
+      }
+    }
+
+    Set<String> healthyFamilies = new LinkedHashSet<>();
+    Set<String> cooledFamilies = new LinkedHashSet<>();
+
+    for (int i = 0; i < count; i++) {
+      String model = prioritized.get(i);
+      String family = families[i];
+      if (cooled[i]) {
+        if (cooledFamilies.add(family)) {
+          cooledPrimary.add(model);
+        } else {
+          cooledSecondary.add(model);
+        }
+      } else {
+        if (!blockedFamilies.contains(family) && healthyFamilies.add(family)) {
+          healthyPrimary.add(model);
+        } else {
+          healthySecondary.add(model);
+        }
+      }
+    }
+
+    List<String> ordered = new ArrayList<>(prioritized.size());
+    ordered.addAll(healthyPrimary);
+    ordered.addAll(healthySecondary);
+    ordered.addAll(cooledPrimary);
+    ordered.addAll(cooledSecondary);
+
+    if (maxCandidates > 0 && ordered.size() > maxCandidates) {
+      return new ArrayList<>(ordered.subList(0, maxCandidates));
+    }
+    return ordered;
+  }
+
+  private static final class ParsedCause {
+    final Throwable throwable;
+    @Nullable
+    final String rawMessage;
+    @Nullable
+    final JSONObject errorObj;
+    @Nullable
+    private String cleanLowerMessage;
+
+    ParsedCause(Throwable throwable) {
+      this.throwable = throwable;
+      this.rawMessage = throwable.getMessage();
+      this.errorObj = rawMessage != null ? GeminiErrorFormatter.extractErrorObject(rawMessage) : null;
+    }
+
+    String getCleanLowerMessage() {
+      if (cleanLowerMessage == null) {
+        if (rawMessage == null) {
+          cleanLowerMessage = "";
+        } else {
+          cleanLowerMessage = GeminiErrorFormatter
+              .extractCleanTextForClassification(rawMessage)
+              .toLowerCase(Locale.ROOT);
+        }
+      }
+      return cleanLowerMessage;
+    }
+  }
+
+  /**
+   * Classifies a Gemini failure into a structured {@link FallbackReason}, returning
+   * {@link FallbackReason#NONE} when the error should not trigger model fallback.
+   */
+  public FallbackReason classifyFallbackReason(Throwable t, boolean isAutoMode) {
+    if (t == null) {
+      return FallbackReason.NONE;
+    }
+    List<ParsedCause> chain = collectCauseChain(t);
+    for (ParsedCause cause : chain) {
+      if (cause.rawMessage != null && isNotFoundCause(cause)) {
+        return FallbackReason.MODEL_NOT_FOUND;
+      }
+    }
+    for (ParsedCause cause : chain) {
+      if (cause.throwable instanceof QuotaExceededException
+          || (cause.rawMessage != null && isStrictQuotaOrRateLimitCause(cause))) {
+        return FallbackReason.QUOTA_OR_RATE_LIMIT;
+      }
+    }
+    for (ParsedCause cause : chain) {
+      if (cause.rawMessage != null && isServiceUnavailableCause(cause)) {
+        return FallbackReason.SERVER_ERROR;
+      }
+    }
+    if (isAutoMode) {
+      for (ParsedCause cause : chain) {
+        if (cause.rawMessage != null && isServerErrorCause(cause)) {
+          return FallbackReason.SERVER_ERROR;
+        }
+      }
+      for (ParsedCause cause : chain) {
+        if (isTimeoutThrowable(cause.throwable)) {
+          return FallbackReason.REQUEST_TIMEOUT;
+        }
+      }
+    }
+    return FallbackReason.NONE;
+  }
+
+  /**
    * Returns true if a failed Gemini request should fall back to another selectable model.
    * Both auto and explicit selections fall back on quota/rate-limit/503 and 404 errors;
-   * auto mode also falls back on 5xx server errors.
+   * auto mode also falls back on 5xx server errors and SDK per-attempt request timeouts.
    */
   public boolean shouldFallback(Throwable t, boolean isAutoMode) {
-    return isQuotaOrRateLimitError(t)
-        || isNotFoundError(t)
-        || (isAutoMode && isServerError(t));
+    return classifyFallbackReason(t, isAutoMode) != FallbackReason.NONE;
   }
 
   public boolean isQuotaOrRateLimitError(Throwable t) {
-    return checkCauseChain(t, this::isQuotaOrRateLimitMessage);
+    if (t == null) {
+      return false;
+    }
+    List<ParsedCause> chain = collectCauseChain(t);
+    for (ParsedCause cause : chain) {
+      if (cause.throwable instanceof QuotaExceededException
+          || (cause.rawMessage != null
+              && (isStrictQuotaOrRateLimitCause(cause) || isServiceUnavailableCause(cause)))) {
+        return true;
+      }
+    }
+    return false;
   }
 
   public boolean isNotFoundError(Throwable t) {
-    return checkCauseChain(t, this::isNotFoundMessage);
+    if (t == null) {
+      return false;
+    }
+    for (ParsedCause cause : collectCauseChain(t)) {
+      if (cause.rawMessage != null && isNotFoundCause(cause)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   public boolean isServerError(Throwable t) {
-    return checkCauseChain(t, this::isServerErrorMessage);
+    if (t == null) {
+      return false;
+    }
+    for (ParsedCause cause : collectCauseChain(t)) {
+      if (cause.rawMessage != null && isServerErrorCause(cause)) {
+        return true;
+      }
+    }
+    return false;
   }
 
-  private boolean checkCauseChain(Throwable t, Predicate<String> matcher) {
+  public boolean isRequestTimeoutError(Throwable t) {
+    if (t == null) {
+      return false;
+    }
     Throwable current = t;
     Set<Throwable> visited = Collections.newSetFromMap(new IdentityHashMap<>());
     while (current != null && visited.add(current)) {
-      String message = current.getMessage();
-      if (message != null && matcher.test(message)) {
+      if (isTimeoutThrowable(current)) {
         return true;
       }
       current = current.getCause();
@@ -180,36 +412,103 @@ public class GeminiModelFallbackPolicy {
     return false;
   }
 
-  private boolean isQuotaOrRateLimitMessage(String message) {
-    JSONObject errorObj = extractErrorObject(message);
+  private List<ParsedCause> collectCauseChain(Throwable t) {
+    List<ParsedCause> chain = new ArrayList<>();
+    Throwable current = t;
+    Set<Throwable> visited = Collections.newSetFromMap(new IdentityHashMap<>());
+    while (current != null && visited.add(current)) {
+      chain.add(new ParsedCause(current));
+      current = current.getCause();
+    }
+    return chain;
+  }
+
+  private boolean isTimeoutThrowable(Throwable cause) {
+    if (cause instanceof RequestTimeoutException
+        || cause instanceof SocketTimeoutException
+        || cause instanceof TimeoutException) {
+      return true;
+    }
+    String className = cause.getClass().getName();
+    return "io.ktor.client.plugins.HttpRequestTimeoutException".equals(className)
+        || "io.ktor.client.network.sockets.ConnectTimeoutException".equals(className)
+        || "kotlinx.coroutines.TimeoutCancellationException".equals(className)
+        || "com.google.ai.client.generativeai.common.RequestTimeoutException".equals(className);
+  }
+
+  private boolean isStrictQuotaOrRateLimitCause(ParsedCause cause) {
+    JSONObject errorObj = cause.errorObj;
     if (errorObj != null) {
       int code = errorObj.optInt("code", 0);
-      String status = GeminiJson.optNonNullString(errorObj, "status");
-      if (code == 429
-          || code == 503
-          || "RESOURCE_EXHAUSTED".equalsIgnoreCase(status)
-          || "UNAVAILABLE".equalsIgnoreCase(status)) {
+      String status = GeminiJson.optNonNullString(errorObj, "status").trim();
+      if (code == 429 || "RESOURCE_EXHAUSTED".equalsIgnoreCase(status)) {
         return true;
       }
       if (code != 0 || !status.isEmpty()) {
         return false;
       }
     }
-    String lower = message.toLowerCase(Locale.ROOT);
-    return QUOTA_OR_UNAVAILABLE_CODE_PATTERN.matcher(lower).find()
+    String lower = cause.getCleanLowerMessage();
+    return STRICT_QUOTA_CODE_PATTERN.matcher(lower).find()
         || lower.contains("quota")
         || lower.contains("resource_exhausted")
-        || lower.contains("unavailable")
-        || lower.contains("overloaded")
         || lower.contains("too many requests")
         || lower.contains("rate limit");
   }
 
-  private boolean isNotFoundMessage(String message) {
-    JSONObject errorObj = extractErrorObject(message);
+  private boolean isServiceUnavailableCause(ParsedCause cause) {
+    JSONObject errorObj = cause.errorObj;
     if (errorObj != null) {
       int code = errorObj.optInt("code", 0);
-      String status = GeminiJson.optNonNullString(errorObj, "status");
+      String status = GeminiJson.optNonNullString(errorObj, "status").trim();
+      if (code == 503 || "UNAVAILABLE".equalsIgnoreCase(status)) {
+        return true;
+      }
+      if (code != 0 || !status.isEmpty()) {
+        return false;
+      }
+    }
+    String lower = cause.getCleanLowerMessage();
+    return UNAVAILABLE_CODE_PATTERN.matcher(lower).find()
+        || lower.contains("unavailable")
+        || lower.contains("overloaded");
+  }
+
+  private static boolean isLocalNotFoundExceptionMessage(String lower) {
+    if (lower == null || lower.isEmpty()) {
+      return false;
+    }
+    String normalized = lower.replace('_', ' ');
+    if (normalized.contains("file not found")
+        || normalized.contains("key not found")
+        || normalized.contains("path not found")) {
+      return true;
+    }
+    boolean hasApiKey = normalized.contains("api key") || normalized.contains("apikey");
+    if (hasApiKey) {
+      if (normalized.contains("not found")
+          || normalized.contains("missing")
+          || normalized.contains("required")
+          || normalized.contains("not set")
+          || normalized.contains("not configured")) {
+        return true;
+      }
+    }
+    return normalized.contains("missing api key")
+        || normalized.contains("missing apikey")
+        || normalized.contains("no api key")
+        || normalized.contains("no apikey");
+  }
+
+  private boolean isNotFoundCause(ParsedCause cause) {
+    String lower = cause.getCleanLowerMessage();
+    if (isLocalNotFoundExceptionMessage(lower)) {
+      return false;
+    }
+    JSONObject errorObj = cause.errorObj;
+    if (errorObj != null) {
+      int code = errorObj.optInt("code", 0);
+      String status = GeminiJson.optNonNullString(errorObj, "status").trim();
       if (code == 404 || "NOT_FOUND".equalsIgnoreCase(status)) {
         return true;
       }
@@ -217,17 +516,16 @@ public class GeminiModelFallbackPolicy {
         return false;
       }
     }
-    String lower = message.toLowerCase(Locale.ROOT);
     return NOT_FOUND_CODE_PATTERN.matcher(lower).find()
         || lower.contains("not_found")
-        || lower.contains("not found");
+        || (lower.contains("model") && lower.contains("not found"));
   }
 
-  private boolean isServerErrorMessage(String message) {
-    JSONObject errorObj = extractErrorObject(message);
+  private boolean isServerErrorCause(ParsedCause cause) {
+    JSONObject errorObj = cause.errorObj;
     if (errorObj != null) {
       int code = errorObj.optInt("code", 0);
-      String status = GeminiJson.optNonNullString(errorObj, "status");
+      String status = GeminiJson.optNonNullString(errorObj, "status").trim();
       if ((code >= 500 && code < 600)
           || "INTERNAL".equalsIgnoreCase(status)
           || "UNAVAILABLE".equalsIgnoreCase(status)
@@ -239,7 +537,7 @@ public class GeminiModelFallbackPolicy {
         return false;
       }
     }
-    String lower = message.toLowerCase(Locale.ROOT);
+    String lower = cause.getCleanLowerMessage();
     return SERVER_ERROR_CODE_PATTERN.matcher(lower).find()
         || lower.contains("internal server error")
         || lower.contains("internal error")
@@ -250,66 +548,37 @@ public class GeminiModelFallbackPolicy {
 
   public String getGeminiErrorMessage(String rawMessage, String modelName, Context context) {
     if (rawMessage == null || context == null) return null;
-    JSONObject errorObj = extractErrorObject(rawMessage);
+    String cleanMessage = GeminiErrorFormatter.extractCleanTextForClassification(rawMessage);
+    String lower = cleanMessage.toLowerCase(Locale.ROOT);
+    if (isLocalNotFoundExceptionMessage(lower)) {
+      return null;
+    }
+    JSONObject errorObj = GeminiErrorFormatter.extractErrorObject(rawMessage);
     if (errorObj != null) {
       int code = errorObj.optInt("code", 0);
-      if (code == 404) {
+      String status = GeminiJson.optNonNullString(errorObj, "status").trim();
+      if (code == 404 || "NOT_FOUND".equalsIgnoreCase(status)) {
         return context.getString(R.string.error_gemini_model_not_found, modelName);
       }
       String message = GeminiJson.optNonNullString(errorObj, "message");
-      if (!message.isEmpty()) {
-        return context.getString(R.string.error_gemini_response_code, code, message);
+      String cleanMessageText = GeminiErrorFormatter.looksLikeHtml(message)
+          ? GeminiErrorFormatter.extractHtmlSummary(message)
+          : GeminiErrorFormatter.normalizeWhitespace(message);
+      if (code > 0 && !cleanMessageText.isEmpty()) {
+        return context.getString(
+            R.string.error_gemini_response_code,
+            code,
+            GeminiErrorFormatter.truncate(cleanMessageText, GeminiErrorFormatter.MAX_SUMMARY_LENGTH));
+      }
+      if (code != 0 || !status.isEmpty()) {
+        return null;
       }
     }
 
-    if (NOT_FOUND_CODE_PATTERN.matcher(rawMessage).find()) {
-      return context.getString(R.string.error_gemini_model_retired, modelName);
-    }
-    return null;
-  }
-
-
-  private JSONObject extractErrorObject(String text) {
-    JSONObject json = extractJsonError(text);
-    return (json != null && json.has("error")) ? json.optJSONObject("error") : null;
-  }
-
-  private JSONObject extractJsonError(String text) {
-    if (text == null) return null;
-    try {
-      int errIndex = text.indexOf("\"error\"");
-      if (errIndex == -1) errIndex = text.indexOf("error");
-      int jsonStart = errIndex != -1 ? text.lastIndexOf('{', errIndex) : text.indexOf('{');
-      if (jsonStart != -1) {
-        int depth = 0;
-        int jsonEnd = -1;
-        boolean inString = false;
-        boolean escaped = false;
-        for (int i = jsonStart; i < text.length(); i++) {
-          char c = text.charAt(i);
-          if (escaped) {
-            escaped = false;
-          } else if (c == '\\') {
-            escaped = true;
-          } else if (c == '"') {
-            inString = !inString;
-          } else if (!inString && c == '{') {
-            depth++;
-          } else if (!inString && c == '}') {
-            depth--;
-            if (depth == 0) {
-              jsonEnd = i;
-              break;
-            }
-          }
-        }
-        if (jsonEnd != -1) {
-          String jsonStr = text.substring(jsonStart, jsonEnd + 1);
-          return new JSONObject(jsonStr);
-        }
-      }
-    } catch (Exception ignored) {
-      // Malformed JSON inside error text; return null so callers use fallback error handling.
+    if (NOT_FOUND_CODE_PATTERN.matcher(cleanMessage).find()
+        || lower.contains("not_found")
+        || (lower.contains("model") && lower.contains("not found"))) {
+      return context.getString(R.string.error_gemini_model_not_found, modelName);
     }
     return null;
   }

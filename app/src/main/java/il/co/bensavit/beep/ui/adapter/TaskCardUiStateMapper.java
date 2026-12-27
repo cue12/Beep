@@ -178,6 +178,7 @@ public final class TaskCardUiStateMapper {
 
         String fileName = entry.file != null ? entry.file.getName() : "";
         long effectiveElapsedTimeMs = isRunning ? 0L : entry.elapsedTimeMs;
+        long effectiveRunStartTimeMs = isRunning ? entry.runStartTimeMs : 0L;
         boolean isSummaryExpanded = hasSucceededResult && entry.isSummaryExpanded;
         boolean isTranscriptionExpanded = hasSucceededResult && entry.isTranscriptionExpanded;
 
@@ -194,7 +195,8 @@ public final class TaskCardUiStateMapper {
                 && previousItem.isSummaryExpanded == isSummaryExpanded
                 && previousItem.isTranscriptionExpanded == isTranscriptionExpanded
                 && Objects.equals(previousItem.progress, effectiveProgress)
-                && Objects.equals(previousItem.taskLogs, entry.taskLogs)) {
+                && Objects.equals(previousItem.taskLogs, entry.taskLogs)
+                && previousItem.runStartTimeMs == effectiveRunStartTimeMs) {
             return previousItem;
         }
 
@@ -211,7 +213,8 @@ public final class TaskCardUiStateMapper {
                 isSummaryExpanded,
                 isTranscriptionExpanded,
                 effectiveProgress,
-                entry.taskLogs
+                entry.taskLogs,
+                effectiveRunStartTimeMs
         );
     }
 

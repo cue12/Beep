@@ -564,6 +564,7 @@ public class TaskRepository {
                     entry.resultText = null;
                     entry.progressMsg = null;
                     entry.elapsedTimeMs = 0;
+                    entry.runStartTimeMs = 0L;
                     entry.workId = workId;
                     entry.modelName = (modelName != null && !modelName.isEmpty()) ? modelName : null;
                     if (updateConfig) {
@@ -601,8 +602,55 @@ public class TaskRepository {
         }
     }
 
+    public void markTaskExecutionStarted(
+            @NonNull String taskKey,
+            long startTimeMs
+    ) {
+        markTaskExecutionStarted(taskKey, null, startTimeMs);
+    }
+
+    public void markTaskExecutionStarted(
+            @NonNull String taskKey,
+            @Nullable String expectedWorkId,
+            long startTimeMs
+    ) {
+        if (startTimeMs <= 0L) {
+            return;
+        }
+        List<TaskEntry> snapshot = null;
+        synchronized (this) {
+            for (TaskEntry entry : taskEntries) {
+                if (entry.taskKey.equals(taskKey)) {
+                    if (expectedWorkId != null && entry.workId != null && !entry.workId.equals(expectedWorkId)) {
+                        break;
+                    }
+                    if (entry.status != TaskStatus.RUNNING) {
+                        break;
+                    }
+                    if (entry.runStartTimeMs != startTimeMs) {
+                        entry.runStartTimeMs = startTimeMs;
+                        snapshot = getTasksSnapshot();
+                    }
+                    break;
+                }
+            }
+        }
+        if (snapshot != null) {
+            dispatchLiveDataSnapshot(snapshot);
+        }
+    }
+
     public void updateTaskProgress(
             @NonNull String taskKey,
+            @Nullable String progressMsg,
+            @Nullable String modelName
+    ) {
+        updateTaskProgress(taskKey, null, progressMsg, modelName);
+    }
+
+    public void updateTaskProgress(
+            @NonNull String taskKey,
+            @Nullable String expectedWorkId,
             @Nullable String progressMsg,
             @Nullable String modelName
     ) {
@@ -610,6 +658,9 @@ public class TaskRepository {
         synchronized (this) {
             for (TaskEntry entry : taskEntries) {
                 if (entry.taskKey.equals(taskKey)) {
+                    if (expectedWorkId != null && entry.workId != null && !entry.workId.equals(expectedWorkId)) {
+                        break;
+                    }
                     if (entry.status != TaskStatus.RUNNING) {
                         break;
                     }
@@ -685,6 +736,10 @@ public class TaskRepository {
                             entry.progressMsg = null;
                             updated = true;
                         }
+                        if (entry.runStartTimeMs != 0L) {
+                            entry.runStartTimeMs = 0L;
+                            updated = true;
+                        }
                         if (entry.executionConfig != null && entry.executionConfig.geminiApiKey != null) {
                             entry.executionConfig = entry.executionConfig.withoutApiKey();
                             updated = true;
@@ -738,6 +793,7 @@ public class TaskRepository {
                     entry.status = terminalStatus;
                     entry.resultText = resultText;
                     entry.progressMsg = null;
+                    entry.runStartTimeMs = 0L;
                     if (modelName != null && !modelName.isEmpty()) {
                         entry.modelName = modelName;
                     }

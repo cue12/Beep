@@ -45,6 +45,7 @@ public final class TaskCardUiState {
     public final TaskProgress progress;
     @Nullable
     public final String taskLogs;
+    public final long runStartTimeMs;
 
     public TaskCardUiState(
             @NonNull String taskKey,
@@ -60,7 +61,7 @@ public final class TaskCardUiState {
             boolean isTranscriptionExpanded,
             @NonNull TaskProgress progress
     ) {
-        this(taskKey, file, fileName, status, resolvedModelName, rawResultText, parsedResult, elapsedTimeMs, timestamp, isSummaryExpanded, isTranscriptionExpanded, progress, null);
+        this(taskKey, file, fileName, status, resolvedModelName, rawResultText, parsedResult, elapsedTimeMs, timestamp, isSummaryExpanded, isTranscriptionExpanded, progress, null, 0L);
     }
 
     public TaskCardUiState(
@@ -78,6 +79,25 @@ public final class TaskCardUiState {
             @NonNull TaskProgress progress,
             @Nullable String taskLogs
     ) {
+        this(taskKey, file, fileName, status, resolvedModelName, rawResultText, parsedResult, elapsedTimeMs, timestamp, isSummaryExpanded, isTranscriptionExpanded, progress, taskLogs, 0L);
+    }
+
+    public TaskCardUiState(
+            @NonNull String taskKey,
+            @Nullable File file,
+            @NonNull String fileName,
+            @NonNull TaskStatus status,
+            @Nullable String resolvedModelName,
+            @Nullable String rawResultText,
+            @NonNull TaskResultParser.ParsedTaskResult parsedResult,
+            long elapsedTimeMs,
+            long timestamp,
+            boolean isSummaryExpanded,
+            boolean isTranscriptionExpanded,
+            @NonNull TaskProgress progress,
+            @Nullable String taskLogs,
+            long runStartTimeMs
+    ) {
         this.taskKey = taskKey;
         this.file = file;
         this.fileName = fileName;
@@ -91,6 +111,7 @@ public final class TaskCardUiState {
         this.isTranscriptionExpanded = isTranscriptionExpanded;
         this.progress = progress;
         this.taskLogs = taskLogs;
+        this.runStartTimeMs = Math.max(0L, runStartTimeMs);
     }
 
     public boolean isRunning() {
@@ -116,6 +137,7 @@ public final class TaskCardUiState {
         TaskCardUiState that = (TaskCardUiState) o;
         return elapsedTimeMs == that.elapsedTimeMs
                 && timestamp == that.timestamp
+                && runStartTimeMs == that.runStartTimeMs
                 && isSummaryExpanded == that.isSummaryExpanded
                 && isTranscriptionExpanded == that.isTranscriptionExpanded
                 && Objects.equals(taskKey, that.taskKey)
@@ -144,7 +166,8 @@ public final class TaskCardUiState {
                 isSummaryExpanded,
                 isTranscriptionExpanded,
                 progress,
-                taskLogs
+                taskLogs,
+                runStartTimeMs
         );
     }
 }

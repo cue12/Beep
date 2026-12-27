@@ -28,3 +28,9 @@
 # Preserve line number information and source file attributes for crash reporting stack traces
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
+
+# Preserve timeout exception class names matched via Class.getName() in GeminiModelFallbackPolicy
+-keepnames class io.ktor.client.plugins.HttpRequestTimeoutException
+-keepnames class io.ktor.client.network.sockets.ConnectTimeoutException
+-keepnames class kotlinx.coroutines.TimeoutCancellationException
+-keepnames class com.google.ai.client.generativeai.common.RequestTimeoutException

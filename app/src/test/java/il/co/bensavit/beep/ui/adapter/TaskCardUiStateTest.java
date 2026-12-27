@@ -347,4 +347,128 @@ public class TaskCardUiStateTest {
                 TaskCardUiStateMapper.resolveChangePayload(state1, state2)
         );
     }
+
+    @Test
+    public void progressParser_parsesGeminiStageAttemptFallbackAndDisplayMessage() {
+        TaskProgress initial = TaskProgressParser.parse(null, "MODEL_SELECTED:gemini-2.5-flash", null);
+        TaskProgress step1 = TaskProgressParser.parse(
+                initial, "GEMINI_STAGE:1/4|Step 1 of 2: Transcribing audio…", "gemini-2.5-flash");
+        assertEquals("Step 1 of 2: Transcribing audio…", step1.message);
+        assertEquals(1, step1.attemptIndex);
+        assertEquals(4, step1.totalAttempts);
+        assertFalse(step1.isFallbackAttempt);
+        assertEquals("gemini-2.5-flash", step1.selectedModelId);
+
+        TaskProgress fallback = TaskProgressParser.parse(
+                step1, "GEMINI_STAGE:2/4|Gemini 2.5 Flash quota reached — trying next model (2/4)…", "gemini-2.5-flash-lite");
+        assertEquals("Gemini 2.5 Flash quota reached — trying next model (2/4)…", fallback.message);
+        assertEquals(2, fallback.attemptIndex);
+        assertEquals(4, fallback.totalAttempts);
+        assertTrue(fallback.isFallbackAttempt);
+        assertEquals("gemini-2.5-flash-lite", fallback.selectedModelId);
+
+        // Re-emitting MODEL_SELECTED for the same model preserves attempt metadata,
+        // while switching to a new fallback model clears stale attempt counters
+        TaskProgress sameModelSelected = TaskProgressParser.parse(
+                fallback, "MODEL_SELECTED:gemini-2.5-flash-lite", null);
+        assertEquals(2, sameModelSelected.attemptIndex);
+        assertEquals(4, sameModelSelected.totalAttempts);
+        assertTrue(sameModelSelected.isFallbackAttempt);
+
+        TaskProgress nextModelSelected = TaskProgressParser.parse(
+                fallback, "MODEL_SELECTED:gemini-2.0-flash", null);
+        assertEquals("gemini-2.0-flash", nextModelSelected.selectedModelId);
+        assertEquals(0, nextModelSelected.attemptIndex);
+        assertEquals(0, nextModelSelected.totalAttempts);
+        assertFalse(nextModelSelected.isFallbackAttempt);
+
+        // Turn 2 summary (1/1) clears fallback badge flag
+        TaskProgress summaryStage = TaskProgressParser.parse(
+                fallback, "GEMINI_STAGE:1/1|Step 2 of 2: Generating summary…", "gemini-2.5-flash-lite");
+        assertEquals("Step 2 of 2: Generating summary…", summaryStage.message);
+        assertFalse(summaryStage.isFallbackAttempt);
+        assertEquals(0, summaryStage.attemptIndex);
+        assertEquals(0, summaryStage.totalAttempts);
+
+        assertEquals(
+                "Gemini 2.5 Flash quota reached — trying next model (2/4)…",
+                TaskProgressParser.extractDisplayMessage(
+                        "GEMINI_STAGE:2/4|Gemini 2.5 Flash quota reached — trying next model (2/4)…"));
+        assertEquals("Plain progress", TaskProgressParser.extractDisplayMessage("Plain progress"));
+    }
+
+    @Test
+    public void viewHolderHelpers_formatModelBadgeAndLiveElapsedTime() {
+        @SuppressWarnings("deprecation")
+        Resources fakeResources = new Resources(null, null, null) {
+            @NonNull
+            @Override
+            public String getString(int id, Object... formatArgs) {
+                if (id == R.string.model_badge_attempt_format) {
+                    return formatArgs[0] + " • " + formatArgs[1] + "/" + formatArgs[2];
+                }
+                if (id == R.string.running_elapsed_time_format) {
+                    return String.format(
+                            java.util.Locale.ROOT,
+                            "%02d:%02d",
+                            ((Number) formatArgs[0]).longValue(),
+                            ((Number) formatArgs[1]).longValue());
+                }
+                if (id == R.string.running_elapsed_time_hours_format) {
+                    return String.format(
+                            java.util.Locale.ROOT,
+                            "%d:%02d:%02d",
+                            ((Number) formatArgs[0]).longValue(),
+                            ((Number) formatArgs[1]).longValue(),
+                            ((Number) formatArgs[2]).longValue());
+                }
+                return "";
+            }
+        };
+        Context fakeContext = new ContextWrapper(null) {
+            @Override
+            public Resources getResources() {
+                return fakeResources;
+            }
+        };
+
+        TaskEntry running = new TaskEntry(
+                new File("/tmp/audio.wav"), "k_badge", TaskStatus.RUNNING, null, "w1", 0L,
+                true, true, "gemini-2.5-flash-lite", 1000L, null,
+                "GEMINI_STAGE:2/4|Gemini 2.5 Flash quota reached — trying next model (2/4)…", null, 5_000L
+        );
+        TaskCardUiState fallbackState = TaskCardUiStateMapper.mapSingle(running, null, "auto");
+        assertEquals("Gemini 2.5 Flash Lite • 2/4",
+                TranscriptionTaskViewHolder.formatModelBadgeText(fakeContext, fallbackState));
+        assertEquals(5_000L, fallbackState.runStartTimeMs);
+
+        TaskEntry completed = new TaskEntry(running);
+        completed.status = TaskStatus.SUCCEEDED;
+        TaskCardUiState terminalState = TaskCardUiStateMapper.mapSingle(completed, null, "auto");
+        assertEquals("", TranscriptionTaskViewHolder.formatModelBadgeText(fakeContext, terminalState));
+        assertEquals(0L, terminalState.runStartTimeMs);
+
+        assertEquals("00:09", TranscriptionTaskViewHolder.formatRunningElapsedTime(fakeContext, 9_400L));
+        assertEquals("02:05", TranscriptionTaskViewHolder.formatRunningElapsedTime(fakeContext, 125_000L));
+        assertEquals("1:01:02", TranscriptionTaskViewHolder.formatRunningElapsedTime(fakeContext, 3_662_000L));
+    }
+
+    @Test
+    public void mapper_runStartTimeUpdateWhileRunningProducesProgressPayload() {
+        TaskEntry queued = new TaskEntry(
+                new File("/tmp/q.wav"), "k_q", TaskStatus.RUNNING, null, "w1", 0L,
+                true, true, "auto", 1000L, null, null, null, 0L
+        );
+        TaskEntry started = new TaskEntry(queued);
+        started.runStartTimeMs = 9_999L;
+
+        TaskCardUiState s1 = TaskCardUiStateMapper.mapSingle(queued, null, "auto");
+        TaskCardUiState s2 = TaskCardUiStateMapper.mapSingle(started, null, "auto", s1);
+
+        assertNotEquals(s1, s2);
+        assertEquals(
+                TaskCardUiStateMapper.PAYLOAD_PROGRESS_CHANGED,
+                TaskCardUiStateMapper.resolveChangePayload(s1, s2)
+        );
+    }
 }
