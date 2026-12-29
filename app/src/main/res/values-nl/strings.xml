@@ -103,7 +103,6 @@ BELANGRIJK: Privacy kan niet worden gegarandeerd wanneer je de onlinemodus gebru
     <string name="error_transcription_failed">Fout: Transcriptie mislukt.</string>
     <string name="error_gemini_key_not_found">Fout: Gemini API-sleutel niet gevonden. Stel Gemini in via het menu.</string>
     <string name="error_gemini_model_not_found">Fout: Gemini-model niet gevonden (404). Model \'%1$s\' is mogelijk beëindigd of niet beschikbaar. Werk het bij in de Gemini-instellingen.</string>
-    <string name="error_gemini_model_retired">Fout: Gemini-model niet gevonden (404). Model \'%1$s\' is mogelijk beëindigd. Controleer de Gemini-instellingen.</string>
     <string name="error_gemini_missing_content">Gemini-fout: Ontbrekende of ongeldige inhoud in het antwoord. %1$s</string>
     <string name="error_gemini_general">Fout: Gemini-transcriptie mislukt. %1$s</string>
     <string name="error_failed_to_read_audio">Fout: Audiobestand lezen mislukt.</string>

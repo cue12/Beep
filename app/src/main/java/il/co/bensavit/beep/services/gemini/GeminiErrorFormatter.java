@@ -113,8 +113,30 @@ public final class GeminiErrorFormatter {
     if (text == null || text.isEmpty()) {
       return "";
     }
+    String trimmed = text.trim();
+    Matcher formattedHttpMatcher = ALREADY_FORMATTED_HTTP_ERROR_PATTERN.matcher(trimmed);
+    if (formattedHttpMatcher.find()) {
+      String remainder = trimmed.substring(formattedHttpMatcher.end());
+      if (!containsHtmlPayload(remainder)) {
+        return trimmed;
+      }
+      String codeGroup = formattedHttpMatcher.group(1);
+      String htmlSummary = extractHtmlSummary(remainder);
+      if (codeGroup != null) {
+        return htmlSummary.isEmpty() ? "HTTP " + codeGroup : "HTTP " + codeGroup + ": " + htmlSummary;
+      }
+      return htmlSummary;
+    }
     if (looksLikeHtml(text)) {
-      return extractHtmlSummary(text);
+      String htmlSummary = extractHtmlSummary(text);
+      Matcher startMatcher = HTML_START_PATTERN.matcher(text);
+      if (startMatcher.find() && startMatcher.start() > 0) {
+        String prefixCode = extractFirstHttpErrorCode(text.substring(0, startMatcher.start()));
+        if (prefixCode != null && !containsWholeWord(htmlSummary, prefixCode)) {
+          return htmlSummary.isEmpty() ? "HTTP " + prefixCode : "HTTP " + prefixCode + ": " + htmlSummary;
+        }
+      }
+      return htmlSummary;
     }
     return text;
   }
@@ -475,6 +497,34 @@ public final class GeminiErrorFormatter {
       }
     }
     return -1;
+  }
+
+  private static boolean containsWholeWord(@NonNull String haystack, @NonNull String token) {
+    if (token.isEmpty() || haystack.length() < token.length()) {
+      return false;
+    }
+    int fromIndex = 0;
+    while (fromIndex <= haystack.length() - token.length()) {
+      int matchIdx = haystack.indexOf(token, fromIndex);
+      if (matchIdx < 0) {
+        return false;
+      }
+      int endIdx = matchIdx + token.length();
+      boolean leftBoundary = matchIdx == 0 || !isAsciiWordChar(haystack.charAt(matchIdx - 1));
+      boolean rightBoundary = endIdx == haystack.length() || !isAsciiWordChar(haystack.charAt(endIdx));
+      if (leftBoundary && rightBoundary) {
+        return true;
+      }
+      fromIndex = matchIdx + 1;
+    }
+    return false;
+  }
+
+  private static boolean isAsciiWordChar(char c) {
+    return (c >= 'a' && c <= 'z')
+        || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9')
+        || c == '_';
   }
 
   private static boolean containsIgnoreCase(@NonNull String haystack, @NonNull String needle) {

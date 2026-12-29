@@ -184,11 +184,13 @@ public class GeminiModelFallbackPolicy {
   /**
    * Builds a bounded, cooldown-aware, family-diverse fallback queue from selectable models.
    *
-   * <p>Models are prioritized into four ordered tiers:
+   * <p>Models are prioritized into six ordered tiers:
    * (1) healthy primary family representatives,
-   * (2) healthy secondary aliases within an already-represented family,
-   * (3) cooled-down primary family representatives (soft deprioritization — never hard-excluded),
-   * (4) cooled-down secondary aliases.
+   * (2) healthy secondary aliases within an unblocked family,
+   * (3) healthy primary representatives belonging to a cooldown-blocked or deprioritized family,
+   * (4) healthy secondary aliases belonging to a cooldown-blocked or deprioritized family,
+   * (5) cooled-down primary family representatives (soft deprioritization — never hard-excluded),
+   * (6) cooled-down secondary aliases.
    * The resulting list is truncated to {@code maxCandidates} when {@code maxCandidates > 0}.</p>
    */
   public List<String> selectFallbackCandidates(
@@ -223,6 +225,8 @@ public class GeminiModelFallbackPolicy {
     Predicate<String> cooldownPredicate = isInCooldown != null ? isInCooldown : m -> false;
     List<String> healthyPrimary = new ArrayList<>();
     List<String> healthySecondary = new ArrayList<>();
+    List<String> blockedFamilyPrimary = new ArrayList<>();
+    List<String> blockedFamilySecondary = new ArrayList<>();
     List<String> cooledPrimary = new ArrayList<>();
     List<String> cooledSecondary = new ArrayList<>();
 
@@ -248,6 +252,7 @@ public class GeminiModelFallbackPolicy {
     }
 
     Set<String> healthyFamilies = new LinkedHashSet<>();
+    Set<String> blockedHealthyFamilies = new LinkedHashSet<>();
     Set<String> cooledFamilies = new LinkedHashSet<>();
 
     for (int i = 0; i < count; i++) {
@@ -260,7 +265,13 @@ public class GeminiModelFallbackPolicy {
           cooledSecondary.add(model);
         }
       } else {
-        if (!blockedFamilies.contains(family) && healthyFamilies.add(family)) {
+        if (blockedFamilies.contains(family)) {
+          if (blockedHealthyFamilies.add(family)) {
+            blockedFamilyPrimary.add(model);
+          } else {
+            blockedFamilySecondary.add(model);
+          }
+        } else if (healthyFamilies.add(family)) {
           healthyPrimary.add(model);
         } else {
           healthySecondary.add(model);
@@ -271,6 +282,8 @@ public class GeminiModelFallbackPolicy {
     List<String> ordered = new ArrayList<>(prioritized.size());
     ordered.addAll(healthyPrimary);
     ordered.addAll(healthySecondary);
+    ordered.addAll(blockedFamilyPrimary);
+    ordered.addAll(blockedFamilySecondary);
     ordered.addAll(cooledPrimary);
     ordered.addAll(cooledSecondary);
 
@@ -550,14 +563,15 @@ public class GeminiModelFallbackPolicy {
     if (rawMessage == null || context == null) return null;
     String cleanMessage = GeminiErrorFormatter.extractCleanTextForClassification(rawMessage);
     String lower = cleanMessage.toLowerCase(Locale.ROOT);
-    if (isLocalNotFoundExceptionMessage(lower)) {
-      return null;
-    }
+    boolean isLocalNotFound = isLocalNotFoundExceptionMessage(lower);
     JSONObject errorObj = GeminiErrorFormatter.extractErrorObject(rawMessage);
     if (errorObj != null) {
       int code = errorObj.optInt("code", 0);
       String status = GeminiJson.optNonNullString(errorObj, "status").trim();
       if (code == 404 || "NOT_FOUND".equalsIgnoreCase(status)) {
+        if (isLocalNotFound) {
+          return null;
+        }
         return context.getString(R.string.error_gemini_model_not_found, modelName);
       }
       String message = GeminiJson.optNonNullString(errorObj, "message");
@@ -575,9 +589,10 @@ public class GeminiModelFallbackPolicy {
       }
     }
 
-    if (NOT_FOUND_CODE_PATTERN.matcher(cleanMessage).find()
-        || lower.contains("not_found")
-        || (lower.contains("model") && lower.contains("not found"))) {
+    if (!isLocalNotFound
+        && (NOT_FOUND_CODE_PATTERN.matcher(cleanMessage).find()
+            || lower.contains("not_found")
+            || (lower.contains("model") && lower.contains("not found")))) {
       return context.getString(R.string.error_gemini_model_not_found, modelName);
     }
     return null;

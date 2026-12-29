@@ -39,6 +39,7 @@ import il.co.bensavit.beep.R;
 import il.co.bensavit.beep.data.TaskEntry;
 import il.co.bensavit.beep.data.TaskRepository;
 import il.co.bensavit.beep.data.TaskStatus;
+import il.co.bensavit.beep.utils.TaskProgressProtocol;
 import kotlin.coroutines.EmptyCoroutineContext;
 
 import static org.junit.Assert.assertEquals;
@@ -293,6 +294,87 @@ public class TranscriptionWorkerTest {
                 "gemini-retired-flash"
         );
         assertEquals(fetchingText, duringRefresh);
+
+        String structuredCrossLocaleRefresh = TranscriptionWorker.formatNotificationText(
+                context,
+                TaskProgressProtocol.FETCHING_MODELS_PREFIX + "Buscando modelos en línea...",
+                "Buscando modelos en línea...",
+                "gemini-retired-flash"
+        );
+        assertEquals(fetchingText, structuredCrossLocaleRefresh);
+
+        String bareTokenRefresh = TranscriptionWorker.formatNotificationText(
+                context,
+                TaskProgressProtocol.FETCHING_MODELS_TOKEN,
+                null,
+                "gemini-retired-flash"
+        );
+        assertEquals(fetchingText, bareTokenRefresh);
+
+        String startingText = context.getString(R.string.transcription_starting);
+        assertEquals(
+                startingText,
+                TranscriptionWorker.formatNotificationText(
+                        context,
+                        TaskProgressProtocol.MODEL_SELECTED_PREFIX + "|2/3",
+                        null,
+                        null
+                )
+        );
+        assertEquals(
+                startingText,
+                TranscriptionWorker.formatNotificationText(
+                        context,
+                        TaskProgressProtocol.MODEL_SELECTED_PREFIX,
+                        null,
+                        null
+                )
+        );
+        assertEquals(
+                context.getString(R.string.model_subtitle, "Gemini 2.5 Flash"),
+                TranscriptionWorker.formatNotificationText(
+                        context,
+                        "  " + TaskProgressProtocol.MODEL_SELECTED_PREFIX + "gemini-2.5-flash|2/3  ",
+                        null,
+                        null
+                )
+        );
+        assertEquals(
+                fetchingText,
+                TranscriptionWorker.formatNotificationText(
+                        context,
+                        "  " + TaskProgressProtocol.FETCHING_MODELS_TOKEN + "  ",
+                        null,
+                        "gemini-retired-flash"
+                )
+        );
+        assertEquals(
+                context.getString(R.string.notification_model_stage_format, "Gemini 2.5 Flash", startingText),
+                TranscriptionWorker.formatNotificationText(
+                        context,
+                        "   ",
+                        "   ",
+                        "  gemini-2.5-flash  "
+                )
+        );
+        assertEquals(
+                fetchingText,
+                TranscriptionWorker.formatNotificationText(
+                        context,
+                        "  " + fetchingText + "  ",
+                        "  " + fetchingText + "  ",
+                        "gemini-retired-flash"
+                )
+        );
+        assertEquals(
+                "Transcribing audio...",
+                TranscriptionWorker.formatNotificationText(
+                        context,
+                        "Transcribing audio...",
+                        "  Transcribing audio...  ",
+                        "  auto  "
+                )
+        );
     }
 
     @SuppressLint("RestrictedApi")
@@ -924,5 +1006,62 @@ public class TranscriptionWorkerTest {
         assertNotNull(entry);
         assertEquals(TaskStatus.SUCCEEDED, entry.status);
         assertEquals("Transcribed text", entry.resultText);
+    }
+
+    @SuppressLint("RestrictedApi")
+    @Test
+    public void finalizeWork_whenStoppedWithFailedAllocOutcome_persistsCancelledAndOmitsKeyError() {
+        File audioFile = new File("/tmp/cancelled_alloc_test.wav");
+        UUID workId = UUID.randomUUID();
+        String taskKey = "task_cancelled_alloc_1";
+        repository.addTask(audioFile, taskKey, workId.toString(), "gemini-2.5-flash", 1_000L);
+
+        TranscriptionWorker worker = createWorker(workId, taskKey, audioFile, new AtomicInteger(0));
+        worker.stop(WorkInfo.STOP_REASON_CANCELLED_BY_APP);
+
+        ListenableWorker.Result result = worker.finalizeWork(
+                taskKey,
+                100L,
+                new TranscriptionWorker.TaskOutcome(TaskStatus.FAILED, "Failed to alloc buffer", true),
+                "gemini-2.5-flash");
+
+        assertTrue(result instanceof ListenableWorker.Result.Success);
+        assertNull("Cancelled outcome must omit KEY_ERROR from WorkManager output",
+                result.getOutputData().getString(TranscriptionWorker.KEY_ERROR));
+        TaskEntry entry = repository.getTask(taskKey);
+        assertNotNull(entry);
+        assertEquals(TaskStatus.CANCELLED, entry.status);
+        assertNull(entry.resultText);
+    }
+
+    @Test
+    public void callback_fallbackModelSelectedPayload_updatesActualModelWithoutAttemptSuffix() {
+        File audioFile = new File("/tmp/fallback_model_selected_test.wav");
+        UUID workId = UUID.randomUUID();
+        String taskKey = "task_fallback_model_selected_1";
+        repository.addTask(audioFile, taskKey, workId.toString(), "auto", 1_000L);
+
+        TranscriptionWorker worker = createWorker(workId, taskKey, audioFile, new AtomicInteger(0));
+        AtomicReference<String> actualModel = new AtomicReference<>();
+        TranscriptionCallback callback = worker.createTranscriptionCallback(
+                taskKey,
+                repository,
+                actualModel,
+                new AtomicReference<>()
+        );
+
+        callback.onProgress("MODEL_SELECTED:gemini-2.5-flash-lite|2/4");
+
+        assertEquals("gemini-2.5-flash-lite", actualModel.get());
+        TaskEntry entry = repository.getTask(taskKey);
+        assertNotNull(entry);
+        assertEquals("gemini-2.5-flash-lite", entry.modelName);
+        assertEquals(
+                context.getString(R.string.model_subtitle, "Gemini 2.5 Flash Lite"),
+                TranscriptionWorker.formatNotificationText(
+                        context,
+                        "MODEL_SELECTED:gemini-2.5-flash-lite|2/4",
+                        "MODEL_SELECTED:gemini-2.5-flash-lite",
+                        "gemini-2.5-flash-lite"));
     }
 }

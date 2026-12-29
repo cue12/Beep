@@ -18,6 +18,7 @@ import java.util.Map;
 import il.co.bensavit.beep.R;
 import il.co.bensavit.beep.data.TaskEntry;
 import il.co.bensavit.beep.data.TaskStatus;
+import il.co.bensavit.beep.utils.TaskProgressProtocol;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -55,6 +56,73 @@ public class TaskCardUiStateTest {
         assertTrue(plainMsg.isIndeterminate());
         assertEquals("Generating summary...", plainMsg.message);
         assertEquals("gemini-2.5-flash", plainMsg.selectedModelId);
+
+        TaskProgress paddedPercent = TaskProgressParser.parse(modelSelected, " 45.6% ", null);
+        assertFalse(paddedPercent.isIndeterminate());
+        assertEquals(46, paddedPercent.percent);
+        assertNull(paddedPercent.message);
+
+        TaskProgress paddedPlain = TaskProgressParser.parse(percent, "  Plain progress  ", null);
+        assertTrue(paddedPlain.isIndeterminate());
+        assertEquals("Plain progress", paddedPlain.message);
+        assertEquals("gemini-2.5-flash", paddedPlain.selectedModelId);
+
+        TaskProgress whitespaceWithoutPrevious = TaskProgressParser.parse(null, "   ", null);
+        assertTrue(whitespaceWithoutPrevious.isIndeterminate());
+        assertNull(whitespaceWithoutPrevious.message);
+
+        TaskProgress fallbackWithPrevious = new TaskProgress(
+                "Retrying...", TaskProgress.INDETERMINATE_PERCENT, "gemini-2.5-flash-lite", false, 2, 4, true, false);
+        TaskProgress whitespaceWithPrevious = TaskProgressParser.parse(fallbackWithPrevious, "   ", null);
+        assertEquals(fallbackWithPrevious, whitespaceWithPrevious);
+
+        TaskProgress paddedFetching = TaskProgressParser.parse(
+                fallbackWithPrevious, " " + TaskProgressProtocol.FETCHING_MODELS_TOKEN + " ", "gemini-retired-flash");
+        assertTrue(paddedFetching.isFetchingModels);
+        assertFalse(paddedFetching.isFallbackAttempt);
+        assertNull(paddedFetching.message);
+
+        TaskProgress paddedModelSelected = TaskProgressParser.parse(
+                initial, " MODEL_SELECTED:gemini-2.5-flash ", null);
+        assertTrue(paddedModelSelected.isIndeterminate());
+        assertTrue(paddedModelSelected.isModelSelectedStatus);
+        assertEquals("gemini-2.5-flash", paddedModelSelected.selectedModelId);
+        assertNull(paddedModelSelected.message);
+
+        TaskProgress paddedGeminiStage = TaskProgressParser.parse(
+                paddedModelSelected, " GEMINI_STAGE:2/4|Retrying... ", "gemini-2.5-flash-lite");
+        assertTrue(paddedGeminiStage.isIndeterminate());
+        assertEquals("Retrying...", paddedGeminiStage.message);
+        assertEquals(2, paddedGeminiStage.attemptIndex);
+        assertEquals(4, paddedGeminiStage.totalAttempts);
+        assertTrue(paddedGeminiStage.isFallbackAttempt);
+        assertEquals("gemini-2.5-flash-lite", paddedGeminiStage.selectedModelId);
+
+        TaskProgress paddedFetchingWithMsg = TaskProgressParser.parse(
+                fallbackWithPrevious, " " + TaskProgressProtocol.FETCHING_MODELS_PREFIX + "Fetching online models... ", "gemini-retired-flash");
+        assertTrue(paddedFetchingWithMsg.isFetchingModels);
+        assertFalse(paddedFetchingWithMsg.isFallbackAttempt);
+        assertEquals("Fetching online models...", paddedFetchingWithMsg.message);
+
+        TaskProgress paddedFallbackSelected = TaskProgressParser.parse(
+                paddedGeminiStage, " MODEL_SELECTED:gemini-2.0-flash|3/4 ", null);
+        assertEquals("gemini-2.0-flash", paddedFallbackSelected.selectedModelId);
+        assertEquals(3, paddedFallbackSelected.attemptIndex);
+        assertEquals(4, paddedFallbackSelected.totalAttempts);
+        assertTrue(paddedFallbackSelected.isFallbackAttempt);
+        assertFalse(paddedFallbackSelected.isModelSelectedStatus);
+        assertEquals("Retrying...", paddedFallbackSelected.message);
+
+        TaskProgress blankModelNameWithPrevious = TaskProgressParser.parse(fallbackWithPrevious, "   ", "   ");
+        assertEquals(fallbackWithPrevious, blankModelNameWithPrevious);
+
+        TaskProgress paddedModelName = TaskProgressParser.parse(fallbackWithPrevious, "   ", "  gemini-2.5-flash-lite  ");
+        assertEquals("gemini-2.5-flash-lite", paddedModelName.selectedModelId);
+        TaskProgress sameModelAfterPadded = TaskProgressParser.parse(
+                paddedModelName, "MODEL_SELECTED:gemini-2.5-flash-lite", null);
+        assertEquals(2, sameModelAfterPadded.attemptIndex);
+        assertEquals(4, sameModelAfterPadded.totalAttempts);
+        assertTrue(sameModelAfterPadded.isFallbackAttempt);
     }
 
     @Test
@@ -390,11 +458,45 @@ public class TaskCardUiStateTest {
         assertEquals(0, summaryStage.attemptIndex);
         assertEquals(0, summaryStage.totalAttempts);
 
-        assertEquals(
-                "Gemini 2.5 Flash quota reached — trying next model (2/4)…",
-                TaskProgressParser.extractDisplayMessage(
-                        "GEMINI_STAGE:2/4|Gemini 2.5 Flash quota reached — trying next model (2/4)…"));
-        assertEquals("Plain progress", TaskProgressParser.extractDisplayMessage("Plain progress"));
+        // Fallback MODEL_SELECTED with attempt metadata preserves amber fallback state without flashing Model: status
+        TaskProgress fallbackSelected = TaskProgressParser.parse(
+                step1, "MODEL_SELECTED:gemini-2.5-flash-lite|2/4", null);
+        assertEquals("gemini-2.5-flash-lite", fallbackSelected.selectedModelId);
+        assertEquals(2, fallbackSelected.attemptIndex);
+        assertEquals(4, fallbackSelected.totalAttempts);
+        assertTrue(fallbackSelected.isFallbackAttempt);
+        assertFalse(fallbackSelected.isModelSelectedStatus);
+        assertEquals("Step 1 of 2: Transcribing audio…", fallbackSelected.message);
+
+        // Malformed or degenerate GEMINI_STAGE attempt headers must not activate fallback flag
+        TaskProgress malformedTotal = TaskProgressParser.parse(
+                step1, "GEMINI_STAGE:2/bad|Retrying…", "gemini-2.5-flash-lite");
+        assertEquals("Retrying…", malformedTotal.message);
+        assertEquals(0, malformedTotal.attemptIndex);
+        assertEquals(0, malformedTotal.totalAttempts);
+        assertFalse(malformedTotal.isFallbackAttempt);
+
+        TaskProgress zeroAttempt = TaskProgressParser.parse(
+                step1, "GEMINI_STAGE:0/3|Preparing…", "gemini-2.5-flash");
+        assertEquals("Preparing…", zeroAttempt.message);
+        assertEquals(0, zeroAttempt.attemptIndex);
+        assertEquals(0, zeroAttempt.totalAttempts);
+        assertFalse(zeroAttempt.isFallbackAttempt);
+
+        // Empty or whitespace-only GEMINI_STAGE payloads normalize message to null
+        TaskProgress emptyStageWithAttempt = TaskProgressParser.parse(
+                step1, "GEMINI_STAGE:2/4|   ", "gemini-2.5-flash-lite");
+        assertNull(emptyStageWithAttempt.message);
+        assertEquals(2, emptyStageWithAttempt.attemptIndex);
+        assertEquals(4, emptyStageWithAttempt.totalAttempts);
+        assertTrue(emptyStageWithAttempt.isFallbackAttempt);
+
+        TaskProgress emptyStageNoPipe = TaskProgressParser.parse(
+                step1, "GEMINI_STAGE:   ", "gemini-2.5-flash");
+        assertNull(emptyStageNoPipe.message);
+        assertEquals(0, emptyStageNoPipe.attemptIndex);
+        assertEquals(0, emptyStageNoPipe.totalAttempts);
+        assertFalse(emptyStageNoPipe.isFallbackAttempt);
     }
 
     @Test
@@ -403,7 +505,25 @@ public class TaskCardUiStateTest {
         Resources fakeResources = new Resources(null, null, null) {
             @NonNull
             @Override
+            public String getString(int id) {
+                if (id == R.string.fetching_models) {
+                    return "Fetching online models...";
+                }
+                if (id == R.string.gemini_auto) {
+                    return "Gemini (Online)";
+                }
+                if (id == R.string.transcription_starting) {
+                    return "Preparing transcription...";
+                }
+                return "";
+            }
+
+            @NonNull
+            @Override
             public String getString(int id, Object... formatArgs) {
+                if (id == R.string.model_subtitle) {
+                    return "Model: " + formatArgs[0];
+                }
                 if (id == R.string.model_badge_attempt_format) {
                     return formatArgs[0] + " • " + formatArgs[1] + "/" + formatArgs[2];
                 }
@@ -442,6 +562,107 @@ public class TaskCardUiStateTest {
                 TranscriptionTaskViewHolder.formatModelBadgeText(fakeContext, fallbackState));
         assertEquals(5_000L, fallbackState.runStartTimeMs);
 
+        // Stale concrete model badge must be hidden during fetching_models refresh (legacy & structured)
+        TaskEntry refreshingStale = new TaskEntry(
+                new File("/tmp/audio.wav"), "k_stale", TaskStatus.RUNNING, null, "w1", 0L,
+                true, true, "gemini-retired-flash", 1000L, null,
+                "Fetching online models...", null, 5_000L
+        );
+        TaskCardUiState refreshingStaleState = TaskCardUiStateMapper.mapSingle(refreshingStale, null, "auto");
+        assertEquals("", TranscriptionTaskViewHolder.formatModelBadgeText(fakeContext, refreshingStaleState));
+
+        // Nested ContextWrapper wrapping an unattached ContextWrapper(null) must not throw NPE
+        Context nestedNullBaseContext = new ContextWrapper(new ContextWrapper(null)) {
+            @Override
+            public Resources getResources() {
+                return fakeResources;
+            }
+        };
+        TaskEntry nonFetchingRunning = new TaskEntry(
+                new File("/tmp/audio.wav"), "k_nested", TaskStatus.RUNNING, null, "w1", 0L,
+                true, true, "gemini-2.5-flash", 1000L, null,
+                "Transcribing audio…", null, 5_000L
+        );
+        TaskCardUiState nonFetchingState = TaskCardUiStateMapper.mapSingle(nonFetchingRunning, null, "auto");
+        assertEquals("Gemini 2.5 Flash",
+                TranscriptionTaskViewHolder.formatModelBadgeText(nestedNullBaseContext, nonFetchingState));
+
+        // Structured FETCHING_MODELS payload sets isFetchingModels and clears cleanly on fallback MODEL_SELECTED
+        TaskProgress structuredFetching = TaskProgressParser.parse(
+                fallbackState.progress,
+                TaskProgressProtocol.FETCHING_MODELS_PREFIX + "Fetching online models...",
+                "gemini-retired-flash");
+        assertTrue(structuredFetching.isFetchingModels);
+        assertFalse(structuredFetching.isFallbackAttempt);
+        assertEquals("Fetching online models...", structuredFetching.message);
+
+        TaskProgress afterStructuredFetch = TaskProgressParser.parse(
+                structuredFetching,
+                "MODEL_SELECTED:gemini-2.0-flash|3/4",
+                "gemini-2.0-flash");
+        assertFalse(afterStructuredFetch.isFetchingModels);
+        assertTrue(afterStructuredFetch.isFallbackAttempt);
+        assertTrue(afterStructuredFetch.isModelSelectedStatus);
+        assertNull(afterStructuredFetch.message);
+        assertEquals(3, afterStructuredFetch.attemptIndex);
+        assertEquals(4, afterStructuredFetch.totalAttempts);
+
+        // Bare FETCHING_MODELS token and empty-suffix FETCHING_MODELS: payloads
+        TaskProgress bareTokenFetching = TaskProgressParser.parse(
+                fallbackState.progress,
+                TaskProgressProtocol.FETCHING_MODELS_TOKEN,
+                "gemini-retired-flash");
+        assertTrue(bareTokenFetching.isFetchingModels);
+        assertFalse(bareTokenFetching.isFallbackAttempt);
+        assertNull(bareTokenFetching.message);
+
+        TaskProgress emptyPrefixFetching = TaskProgressParser.parse(
+                fallbackState.progress,
+                TaskProgressProtocol.FETCHING_MODELS_PREFIX + "   ",
+                "gemini-retired-flash");
+        assertTrue(emptyPrefixFetching.isFetchingModels);
+        assertNull(emptyPrefixFetching.message);
+
+        // Empty/missing resolvedModelName with isModelSelectedStatus falls back to transcription_starting
+        TaskEntry emptyModelSelectedEntry = new TaskEntry(
+                new File("/tmp/audio.wav"), "k_empty_model", TaskStatus.RUNNING, null, "w1", 0L,
+                true, true, null, 1000L, null,
+                "MODEL_SELECTED:|2/3", null, 5_000L
+        );
+        TaskCardUiState emptyModelSelectedState = TaskCardUiStateMapper.mapSingle(
+                emptyModelSelectedEntry, Collections.emptyMap(), null);
+        assertTrue(emptyModelSelectedState.progress.isModelSelectedStatus);
+        assertEquals("Preparing transcription...",
+                TranscriptionTaskViewHolder.formatRunningStatusText(fakeContext, emptyModelSelectedState));
+
+        // Legacy unprefixed fetching-models message transitioning to fallback MODEL_SELECTED
+        TaskEntry legacyAfterFetch = new TaskEntry(refreshingStale);
+        legacyAfterFetch.modelName = "gemini-2.0-flash";
+        legacyAfterFetch.progressMsg = "MODEL_SELECTED:gemini-2.0-flash|3/4";
+        TaskCardUiState legacyFallbackWithModel = TaskCardUiStateMapper.mapSingle(
+                legacyAfterFetch, null, "auto", refreshingStaleState);
+        assertTrue(legacyFallbackWithModel.progress.isFallbackAttempt);
+        assertFalse(legacyFallbackWithModel.progress.isModelSelectedStatus);
+        assertEquals("Model: Gemini 2.0 Flash",
+                TranscriptionTaskViewHolder.formatRunningStatusText(fakeContext, legacyFallbackWithModel));
+
+        TaskCardUiState legacyFallbackNoModel = new TaskCardUiState(
+                "k_legacy_empty",
+                refreshingStale.file,
+                "audio.wav",
+                TaskStatus.RUNNING,
+                null,
+                null,
+                TaskResultParser.ParsedTaskResult.EMPTY,
+                0L,
+                1000L,
+                false,
+                false,
+                new TaskProgress("Fetching online models...", TaskProgress.INDETERMINATE_PERCENT, null, false, 3, 4, true, false)
+        );
+        assertEquals("Preparing transcription...",
+                TranscriptionTaskViewHolder.formatRunningStatusText(fakeContext, legacyFallbackNoModel));
+
         TaskEntry completed = new TaskEntry(running);
         completed.status = TaskStatus.SUCCEEDED;
         TaskCardUiState terminalState = TaskCardUiStateMapper.mapSingle(completed, null, "auto");
@@ -470,5 +691,74 @@ public class TaskCardUiStateTest {
                 TaskCardUiStateMapper.PAYLOAD_PROGRESS_CHANGED,
                 TaskCardUiStateMapper.resolveChangePayload(s1, s2)
         );
+    }
+
+    @Test
+    public void resolveModelName_andMapSingle_normalizeBlankAndPaddedModelNames() {
+        assertEquals(
+                "gemini-2.5-flash",
+                TaskCardUiStateMapper.resolveModelName("   ", null, "  gemini-2.5-flash  ")
+        );
+        assertEquals(
+                "gemini-2.5-flash",
+                TaskCardUiStateMapper.resolveModelName("   ", "  auto  ", "gemini-2.5-flash")
+        );
+        assertEquals(
+                "auto",
+                TaskCardUiStateMapper.resolveModelName("  auto  ", "auto", "gemini-2.5-flash")
+        );
+        assertEquals(
+                "auto",
+                TaskCardUiStateMapper.resolveModelName("  AUTO  ", null, "gemini-2.5-flash")
+        );
+        assertEquals(
+                "auto",
+                TaskCardUiStateMapper.resolveModelName("   ", null, "  AUTO  ")
+        );
+        assertEquals(
+                "auto",
+                TaskCardUiStateMapper.resolveModelName("   ", "  auto  ", "   ")
+        );
+        assertEquals(
+                "auto",
+                TaskCardUiStateMapper.resolveModelName("   ", "  AUTO  ", "   ")
+        );
+        assertEquals(
+                "gemini-2.5-flash-lite",
+                TaskCardUiStateMapper.resolveModelName("  AUTO  ", "  gemini-2.5-flash-lite  ", "auto")
+        );
+        assertEquals(
+                "gemini-2.5-flash",
+                TaskCardUiStateMapper.resolveModelName("  gemini-2.5-flash  ", null, "auto")
+        );
+        assertNull(TaskCardUiStateMapper.resolveModelName("   ", "   ", "   "));
+
+        TaskEntry blankRunning = new TaskEntry(
+                new File("/tmp/blank_model.wav"), "k_blank", TaskStatus.RUNNING, null, "w1", 0L,
+                true, true, "   ", 1000L, null, "Transcribing...", null, 5_000L
+        );
+        TaskCardUiState blankRunningState = TaskCardUiStateMapper.mapSingle(
+                blankRunning, Collections.emptyMap(), "  gemini-2.5-flash  "
+        );
+        assertEquals("gemini-2.5-flash", blankRunningState.resolvedModelName);
+
+        TaskEntry paddedAutoRunning = new TaskEntry(
+                new File("/tmp/padded_auto.wav"), "k_auto", TaskStatus.RUNNING, null, "w2", 0L,
+                true, true, "  auto  ", 1000L, null,
+                TaskProgressProtocol.FETCHING_MODELS_TOKEN, null, 5_000L
+        );
+        TaskCardUiState paddedAutoState = TaskCardUiStateMapper.mapSingle(
+                paddedAutoRunning, Collections.emptyMap(), "gemini-2.5-flash"
+        );
+        assertEquals("auto", paddedAutoState.resolvedModelName);
+
+        TaskEntry paddedCompleted = new TaskEntry(
+                new File("/tmp/padded_done.wav"), "k_done_padded", TaskStatus.SUCCEEDED, "Done", "w3", 1_500L,
+                true, true, "  gemini-2.5-flash  ", 1000L
+        );
+        TaskCardUiState paddedCompletedState = TaskCardUiStateMapper.mapSingle(
+                paddedCompleted, Collections.emptyMap(), "auto"
+        );
+        assertEquals("gemini-2.5-flash", paddedCompletedState.resolvedModelName);
     }
 }

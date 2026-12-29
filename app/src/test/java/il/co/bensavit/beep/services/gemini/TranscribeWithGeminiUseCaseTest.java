@@ -41,6 +41,7 @@ import java.util.function.Consumer;
 import il.co.bensavit.beep.R;
 import il.co.bensavit.beep.services.TranscriptionCallback;
 import il.co.bensavit.beep.utils.FileUtils;
+import il.co.bensavit.beep.utils.TaskProgressProtocol;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -413,11 +414,14 @@ public class TranscribeWithGeminiUseCaseTest {
     assertTrue(cb.result.contains("Concise summary"));
 
     // Cold fetch progress emitted before first model selection
-    assertTrue(cb.progressMessages.contains(context.getString(R.string.fetching_models)));
+    assertTrue(cb.progressMessages.contains(
+        TaskProgressProtocol.FETCHING_MODELS_PREFIX + context.getString(R.string.fetching_models)));
     assertTrue(cb.progressMessages.contains("MODEL_SELECTED:gemini-2.5-flash"));
     assertTrue(cb.progressMessages.contains("GEMINI_STAGE:1/3|" + context.getString(R.string.gemini_stage_transcribing_step)));
+    assertTrue(cb.progressMessages.contains("MODEL_SELECTED:gemini-2.5-flash-lite|2/3"));
     assertTrue(cb.progressMessages.stream().anyMatch(
         m -> m.startsWith("GEMINI_STAGE:2/3|") && m.contains("quota")));
+    assertTrue(cb.progressMessages.contains("MODEL_SELECTED:gemini-2.0-flash|3/3"));
     assertTrue(cb.progressMessages.stream().anyMatch(
         m -> m.startsWith("GEMINI_STAGE:3/3|") && m.contains("busy")));
     assertTrue(cb.progressMessages.contains(
@@ -545,7 +549,9 @@ public class TranscribeWithGeminiUseCaseTest {
     assertEquals("Stale model cache should still be cleared on 404", 1, gateway.clearCacheCount);
     assertEquals("Remote fetch must be skipped when attempt budget is already exhausted", 0, gateway.fetchCount);
     assertFalse("Fetching models progress must not flash when attempt budget is exhausted",
-        cb.progressMessages.contains(context.getString(R.string.fetching_models)));
+        cb.progressMessages.stream().anyMatch(m ->
+            m.startsWith(TaskProgressProtocol.FETCHING_MODELS_PREFIX)
+                || m.equals(context.getString(R.string.fetching_models))));
   }
 
   @Test

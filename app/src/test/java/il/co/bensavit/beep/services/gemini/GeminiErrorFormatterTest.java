@@ -396,4 +396,40 @@ public class GeminiErrorFormatterTest {
         "HTTP 502: Bad Gateway",
         GeminiErrorFormatter.formatErrorMessage("HTTP 502: \n <div><p>Bad Gateway</p></div>"));
   }
+
+  @Test
+  public void extractCleanTextForClassification_preservesLeadingHttpStatusBeforeHtml() {
+    assertEquals(
+        "HTTP 502: Temporary error",
+        GeminiErrorFormatter.extractCleanTextForClassification(
+            "HTTP 502: <html><body><p>Temporary error</p></body></html>"));
+    assertEquals(
+        "HTTP 429: Try later",
+        GeminiErrorFormatter.extractCleanTextForClassification(
+            "HTTP 429: <html><body><p>Try later</p></body></html>"));
+    assertEquals(
+        "HTTP 404: Missing",
+        GeminiErrorFormatter.extractCleanTextForClassification(
+            "HTTP 404: <html><body><p>Missing</p></body></html>"));
+    assertEquals(
+        "HTTP 503: Retry",
+        GeminiErrorFormatter.extractCleanTextForClassification(
+            "Unexpected Response (503): <html><body><p>Retry</p></body></html>"));
+    assertEquals(
+        "HTTP 502: Expected JSON, got <p>oops</p> document",
+        GeminiErrorFormatter.extractCleanTextForClassification(
+            "HTTP 502: Expected JSON, got <p>oops</p> document"));
+    assertEquals(
+        "HTTP 503: Request 50312 failed",
+        GeminiErrorFormatter.extractCleanTextForClassification(
+            "Unexpected Response (503): <html><body><p>Request 50312 failed</p></body></html>"));
+    assertEquals(
+        "HTTP 429: Retry 4290ms",
+        GeminiErrorFormatter.extractCleanTextForClassification(
+            "Unexpected Response (429): <html><body><p>Retry 4290ms</p></body></html>"));
+    assertEquals(
+        "503 Unavailable",
+        GeminiErrorFormatter.extractCleanTextForClassification(
+            "Unexpected Response (503): <html><body><p>503 Unavailable</p></body></html>"));
+  }
 }

@@ -1,6 +1,7 @@
 package il.co.bensavit.beep.ui.adapter;
 
 import android.content.Context;
+import android.content.ContextWrapper;
 import android.text.method.LinkMovementMethod;
 import android.view.View;
 import android.view.ViewGroup;
@@ -106,7 +107,7 @@ public class TranscriptionTaskViewHolder extends RecyclerView.ViewHolder {
                     || item == null
                     || !item.isRunning()
                     || item.runStartTimeMs <= 0L
-                    || !item.progress.isIndeterminate()) {
+                    || shouldShowDeterminateProgress(item.progress)) {
                 return;
             }
             long elapsedMs = Math.max(0L, MonotonicClock.elapsedRealtimeMs() - item.runStartTimeMs);
@@ -285,14 +286,7 @@ public class TranscriptionTaskViewHolder extends RecyclerView.ViewHolder {
         bindModelBadge(context, item);
 
         progressBar.setVisibility(View.VISIBLE);
-        if (progress.isModelSelectedStatus) {
-            percentTv.setVisibility(View.GONE);
-            if (!progressBar.isIndeterminate()) {
-                progressBar.setIndeterminate(true);
-            }
-            String displayName = ModelUtils.formatModelDisplayName(context, item.resolvedModelName);
-            statusTv.setText(context.getString(R.string.model_subtitle, displayName));
-        } else if (!progress.isIndeterminate()) {
+        if (shouldShowDeterminateProgress(progress)) {
             percentTv.setText(progress.percent + "%");
             percentTv.setVisibility(View.VISIBLE);
             if (progressBar.isIndeterminate()) {
@@ -410,9 +404,15 @@ public class TranscriptionTaskViewHolder extends RecyclerView.ViewHolder {
         boundRunningModelName = currentModel;
     }
 
+    private static boolean shouldShowDeterminateProgress(@NonNull TaskProgress progress) {
+        return !progress.isFetchingModels
+                && !progress.isModelSelectedStatus
+                && !progress.isIndeterminate();
+    }
+
     private void updateLiveElapsedTimer(@NonNull Context context, @NonNull TaskCardUiState item) {
         stopLiveTimer();
-        if (item.isRunning() && item.runStartTimeMs > 0L && item.progress.isIndeterminate()) {
+        if (item.isRunning() && item.runStartTimeMs > 0L && !shouldShowDeterminateProgress(item.progress)) {
             long elapsedMs = Math.max(0L, MonotonicClock.elapsedRealtimeMs() - item.runStartTimeMs);
             elapsedTimeTv.setText(formatRunningElapsedTime(context, elapsedMs));
             elapsedTimeTv.setVisibility(View.VISIBLE);
@@ -443,8 +443,16 @@ public class TranscriptionTaskViewHolder extends RecyclerView.ViewHolder {
         if (!item.isRunning() || item.resolvedModelName == null || item.resolvedModelName.isEmpty()) {
             return "";
         }
+        boolean isFetchingModels = item.progress.isFetchingModels
+                || (item.progress.message != null
+                        && !item.progress.message.isEmpty()
+                        && !item.progress.isFallbackAttempt
+                        && isFetchingModelsMessage(context, item.progress.message));
+        if (!"auto".equalsIgnoreCase(item.resolvedModelName) && isFetchingModels) {
+            return "";
+        }
         String displayName = ModelUtils.formatModelDisplayName(context, item.resolvedModelName);
-        if (displayName.isEmpty()) {
+        if (displayName == null || displayName.isEmpty()) {
             return "";
         }
         TaskProgress progress = item.progress;
@@ -456,6 +464,30 @@ public class TranscriptionTaskViewHolder extends RecyclerView.ViewHolder {
                     progress.totalAttempts);
         }
         return displayName;
+    }
+
+    private static boolean isFetchingModelsMessage(@NonNull Context context, @NonNull String message) {
+        if (message.equals(context.getResources().getString(R.string.fetching_models))) {
+            return true;
+        }
+        Context appContext = safeGetApplicationContext(context);
+        return appContext != null
+                && !appContext.equals(context)
+                && appContext.getResources() != null
+                && message.equals(appContext.getResources().getString(R.string.fetching_models));
+    }
+
+    @Nullable
+    private static Context safeGetApplicationContext(@NonNull Context context) {
+        Context current = context;
+        while (current instanceof ContextWrapper contextWrapper) {
+            Context base = contextWrapper.getBaseContext();
+            if (base == null) {
+                return null;
+            }
+            current = base;
+        }
+        return context.getApplicationContext();
     }
 
     @NonNull
@@ -476,14 +508,27 @@ public class TranscriptionTaskViewHolder extends RecyclerView.ViewHolder {
     @NonNull
     static String formatRunningStatusText(@NonNull Context context, @NonNull TaskCardUiState item) {
         TaskProgress progress = item.progress;
+        if (progress.isFetchingModels) {
+            return context.getResources().getString(R.string.fetching_models);
+        }
         if (progress.isModelSelectedStatus) {
             String displayName = ModelUtils.formatModelDisplayName(context, item.resolvedModelName);
-            return context.getResources().getString(R.string.model_subtitle, displayName);
+            if (displayName != null && !displayName.isEmpty()) {
+                return context.getResources().getString(R.string.model_subtitle, displayName);
+            }
+            return context.getResources().getString(R.string.transcription_starting);
         }
         if (!progress.isIndeterminate()) {
             return context.getResources().getString(R.string.transcribing_progress);
         }
         if (progress.message != null && !progress.message.isEmpty()) {
+            if (progress.isFallbackAttempt && isFetchingModelsMessage(context, progress.message)) {
+                String displayName = ModelUtils.formatModelDisplayName(context, item.resolvedModelName);
+                if (displayName != null && !displayName.isEmpty()) {
+                    return context.getResources().getString(R.string.model_subtitle, displayName);
+                }
+                return context.getResources().getString(R.string.transcription_starting);
+            }
             return progress.message;
         }
         return context.getResources().getString(R.string.transcription_starting);

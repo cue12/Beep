@@ -231,7 +231,7 @@ public class GeminiModelFallbackPolicyTest {
         "gemini-1.5-flash"
     );
 
-    // gemini-2.5-flash is in cooldown; distinct healthy families come first, then same-family aliases, then cooled-down
+    // gemini-2.5-flash is in cooldown; distinct healthy families come first, then unblocked secondary aliases, then blocked-family aliases, then cooled-down
     List<String> selected = policy.selectFallbackCandidates(
         discovered,
         "gemini-2.5-flash"::equals,
@@ -244,7 +244,7 @@ public class GeminiModelFallbackPolicyTest {
         "gemini-2.0-flash",
         "gemini-2.0-flash-lite",
         "gemini-1.5-flash",
-        "gemini-2.5-flash-preview-05-20"
+        "gemini-2.0-flash-001"
     ), selected);
 
     // Explicit deprioritizedFamilies also demote same-family aliases behind distinct healthy families
@@ -630,9 +630,121 @@ public class GeminiModelFallbackPolicyTest {
     assertNull(policy.getGeminiErrorMessage("{\"error\": {\"code\": 404, \"message\": \"File not found: model asset\"}}", "gemini-2.5-flash", context));
     assertNull(policy.getGeminiErrorMessage("{\"error\": {\"code\": 404, \"message\": \"API_KEY_NOT_FOUND\"}}", "gemini-2.5-flash", context));
 
-    // Verify general API key errors without 'not found' or 'missing' are treated as normal responses
+    // Verify non-404 API key JSON errors are formatted normally via error_gemini_response_code
     assertEquals(
         context.getString(R.string.error_gemini_response_code, 400, "Invalid API key provided"),
         policy.getGeminiErrorMessage("{\"error\": {\"code\": 400, \"message\": \"Invalid API key provided\"}}", "gemini-2.5-flash", context));
+    assertEquals(
+        context.getString(R.string.error_gemini_response_code, 400, "API key required"),
+        policy.getGeminiErrorMessage("{\"error\": {\"code\": 400, \"message\": \"API key required\"}}", "gemini-2.5-flash", context));
+    assertEquals(
+        context.getString(R.string.error_gemini_response_code, 403, "API key is missing"),
+        policy.getGeminiErrorMessage("{\"error\": {\"code\": 403, \"message\": \"API key is missing\"}}", "gemini-2.5-flash", context));
+  }
+
+  @Test
+  public void classifyFallbackReason_andGetGeminiErrorMessage_preservePrefixHttpStatusBeforeHtml() {
+    Context context = RuntimeEnvironment.getApplication();
+
+    assertEquals(
+        FallbackReason.SERVER_ERROR,
+        policy.classifyFallbackReason(
+            new RuntimeException("HTTP 502: <html><body><p>Temporary error</p></body></html>"),
+            true));
+    assertEquals(
+        FallbackReason.QUOTA_OR_RATE_LIMIT,
+        policy.classifyFallbackReason(
+            new RuntimeException("HTTP 429: <html><body><p>Try later</p></body></html>"),
+            false));
+    assertEquals(
+        FallbackReason.MODEL_NOT_FOUND,
+        policy.classifyFallbackReason(
+            new RuntimeException("HTTP 404: <html><body><p>Missing</p></body></html>"),
+            false));
+    assertEquals(
+        FallbackReason.SERVER_ERROR,
+        policy.classifyFallbackReason(
+            new RuntimeException("Unexpected Response (503): <html><body><p>Retry</p></body></html>"),
+            false));
+    assertEquals(
+        FallbackReason.SERVER_ERROR,
+        policy.classifyFallbackReason(
+            new RuntimeException(
+                "Unexpected Response (503): <html><body><p>Request 50312 failed</p></body></html>"),
+            false));
+    assertEquals(
+        FallbackReason.QUOTA_OR_RATE_LIMIT,
+        policy.classifyFallbackReason(
+            new RuntimeException(
+                "Unexpected Response (429): <html><body><p>Retry 4290ms</p></body></html>"),
+            false));
+    assertEquals(
+        context.getString(R.string.error_gemini_model_not_found, "gemini-2.5-flash"),
+        policy.getGeminiErrorMessage(
+            "HTTP 404: <html><body><p>Missing</p></body></html>",
+            "gemini-2.5-flash",
+            context));
+
+    // CSS-only numbers inside <style> with a non-retryable HTTP prefix must remain NONE
+    assertEquals(
+        FallbackReason.NONE,
+        policy.classifyFallbackReason(
+            new RuntimeException(
+                "HTTP 403: <html><head><style>body{font-weight:500;z-index:404}</style></head>"
+                    + "<body><p>Forbidden</p></body></html>"),
+            true));
+  }
+
+  @Test
+  public void selectFallbackCandidates_ranksUnblockedSecondaryAliasesAheadOfBlockedFamilyAliases() {
+    List<String> discovered = Arrays.asList(
+        "gemini-2.5-flash",
+        "gemini-2.5-flash-latest",
+        "gemini-2.5-flash-preview-05-20",
+        "gemini-2.0-flash",
+        "gemini-2.0-flash-001"
+    );
+
+    List<String> selected = policy.selectFallbackCandidates(
+        discovered,
+        "gemini-2.5-flash"::equals,
+        5
+    );
+
+    assertEquals(Arrays.asList(
+        "gemini-2.0-flash",
+        "gemini-2.0-flash-001",
+        "gemini-2.5-flash-preview-05-20",
+        "gemini-2.5-flash-latest",
+        "gemini-2.5-flash"
+    ), selected);
+  }
+
+  @Test
+  public void selectFallbackCandidates_preservesFamilyDiversityAcrossMultipleBlockedFamilies() {
+    List<String> discovered = Arrays.asList(
+        "gemini-2.5-flash",
+        "gemini-2.5-flash-preview-05-20",
+        "gemini-2.5-flash-latest",
+        "gemini-2.0-flash",
+        "gemini-2.0-flash-001",
+        "gemini-2.0-flash-latest"
+    );
+    Set<String> cooled = new HashSet<>(Arrays.asList("gemini-2.5-flash", "gemini-2.0-flash"));
+
+    List<String> selected = policy.selectFallbackCandidates(
+        discovered,
+        cooled::contains,
+        6
+    );
+
+    assertEquals(Arrays.asList(
+        "gemini-2.5-flash-preview-05-20",
+        "gemini-2.0-flash-001",
+        "gemini-2.5-flash-latest",
+        "gemini-2.0-flash-latest",
+        "gemini-2.5-flash",
+        "gemini-2.0-flash"
+    ), selected);
   }
 }

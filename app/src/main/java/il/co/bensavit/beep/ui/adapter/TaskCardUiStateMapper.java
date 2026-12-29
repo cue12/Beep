@@ -12,6 +12,7 @@ import java.util.Objects;
 
 import il.co.bensavit.beep.data.TaskEntry;
 import il.co.bensavit.beep.data.TaskStatus;
+import il.co.bensavit.beep.utils.TaskProgressProtocol;
 
 /**
  * Pure functional mapper transforming persistent {@link TaskEntry} lists, sort preferences,
@@ -224,20 +225,26 @@ public final class TaskCardUiStateMapper {
             @Nullable String liveSelectedModelId,
             @Nullable String defaultModelName
     ) {
-        if (isExplicitModelName(liveSelectedModelId)) {
-            return liveSelectedModelId;
+        String normalizedLive = TaskProgressProtocol.normalize(liveSelectedModelId);
+        String normalizedEntry = TaskProgressProtocol.normalize(entryModelName);
+        if (isExplicitModelName(normalizedLive)) {
+            return normalizedLive;
         }
-        if (isExplicitModelName(entryModelName)) {
-            return entryModelName;
+        if (isExplicitModelName(normalizedEntry)) {
+            return normalizedEntry;
         }
-        if (entryModelName != null && !entryModelName.isEmpty()) {
-            return entryModelName;
+        if (normalizedEntry != null) {
+            return "auto";
         }
-        return defaultModelName;
+        String normalizedDefault = TaskProgressProtocol.normalize(defaultModelName);
+        if (normalizedDefault != null) {
+            return "auto".equalsIgnoreCase(normalizedDefault) ? "auto" : normalizedDefault;
+        }
+        return normalizedLive != null ? "auto" : null;
     }
 
     private static boolean isExplicitModelName(@Nullable String name) {
-        return name != null && !name.isEmpty() && !"auto".equals(name);
+        return name != null && !"auto".equalsIgnoreCase(name);
     }
 
     /**

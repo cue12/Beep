@@ -103,7 +103,6 @@ WICHTIG: Bei Verwendung des Online-Modus kann der Datenschutz nicht garantiert w
     <string name="error_transcription_failed">Fehler: Transkription fehlgeschlagen.</string>
     <string name="error_gemini_key_not_found">Fehler: Gemini-API-Schlüssel nicht gefunden. Richte Gemini über das Menü ein.</string>
     <string name="error_gemini_model_not_found">Fehler: Gemini-Modell nicht gefunden (404). Das Modell „%1$s“ wurde möglicherweise eingestellt oder ist nicht verfügbar. Aktualisiere es in den Gemini-Einstellungen.</string>
-    <string name="error_gemini_model_retired">Fehler: Gemini-Modell nicht gefunden (404). Das Modell „%1$s“ wurde möglicherweise eingestellt. Prüfe die Gemini-Einstellungen.</string>
     <string name="error_gemini_missing_content">Gemini-Fehler: Antwort enthält fehlende oder ungültige Inhalte. %1$s</string>
     <string name="error_gemini_general">Fehler: Gemini-Transkription fehlgeschlagen. %1$s</string>
     <string name="error_failed_to_read_audio">Fehler: Audiodatei konnte nicht gelesen werden.</string>

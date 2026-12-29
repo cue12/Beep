@@ -100,7 +100,6 @@
     <string name="error_transcription_failed">Error: Falló la transcripción.</string>
     <string name="error_gemini_key_not_found">Error: Clave API de Gemini no encontrada. Por favor, configure Gemini desde el menú.</string>
     <string name="error_gemini_model_not_found">Error: Modelo de Gemini no encontrado (404). El modelo \'%1$s\' puede estar retirado o no disponible. Por favor, actualícelo en la configuración de Gemini.</string>
-    <string name="error_gemini_model_retired">Error: Modelo de Gemini no encontrado (404). El modelo \'%1$s\' podría estar retirado. Por favor, verifique la configuración de Gemini.</string>
     <string name="error_gemini_missing_content">Error de Gemini: Contenido faltante o inválido en la respuesta. %1$s</string>
     <string name="error_gemini_general">Error: Falló la transcripción de Gemini. %1$s</string>
     <string name="error_failed_to_read_audio">Error: No se pudo leer el archivo de audio.</string>

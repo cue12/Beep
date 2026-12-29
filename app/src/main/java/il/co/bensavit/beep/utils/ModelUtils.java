@@ -25,13 +25,19 @@ import il.co.bensavit.beep.R;
  * </ul>
  */
 public class ModelUtils {
+
   public static String formatModelDisplayName(Context context, String modelId) {
     if (modelId == null || modelId.isEmpty()) return "";
-    String cleanModelId = modelId.startsWith("MODEL_SELECTED:") 
-        ? modelId.substring("MODEL_SELECTED:".length()) 
-        : modelId;
+    String cleanModelId;
+    if (TaskProgressProtocol.isModelSelectedPayload(modelId)) {
+      String extracted = TaskProgressProtocol.extractSelectedModelId(modelId);
+      if (extracted == null) return "";
+      cleanModelId = extracted;
+    } else {
+      cleanModelId = modelId;
+    }
     cleanModelId = new File(cleanModelId.trim()).getName();
-    if ("auto".equals(cleanModelId)) return context.getString(R.string.gemini_auto);
+    if ("auto".equalsIgnoreCase(cleanModelId)) return context.getString(R.string.gemini_auto);
 
     String name = cleanModelId.replace(".bin", "").replace("ggml-", "").replace("-", " ").replace("_", " ");
     Iterable<String> parts = Splitter.on(' ').omitEmptyStrings().split(name);

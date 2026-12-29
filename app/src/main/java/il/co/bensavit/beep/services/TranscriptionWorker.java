@@ -36,11 +36,11 @@ import il.co.bensavit.beep.services.engine.GeminiApiEngine;
 import il.co.bensavit.beep.services.engine.LocalWhisperEngine;
 import il.co.bensavit.beep.services.engine.TranscriptionEngine;
 import il.co.bensavit.beep.services.gemini.GeminiErrorFormatter;
-import il.co.bensavit.beep.ui.adapter.TaskProgressParser;
 import il.co.bensavit.beep.utils.Logger;
 import il.co.bensavit.beep.utils.ModelUtils;
 import il.co.bensavit.beep.utils.MonotonicClock;
 import il.co.bensavit.beep.utils.StorageUtils;
+import il.co.bensavit.beep.utils.TaskProgressProtocol;
 import il.co.bensavit.beep.utils.TaskTimeoutScheduler;
 
 /**
@@ -424,11 +424,13 @@ public class TranscriptionWorker extends Worker {
         return new TranscriptionCallback() {
             @Override
             public void onLog(String message) {
-                if (isFinalized || isCancelledRequested() || isInternallyAborted.get() || outcomeRef.get() != null) {
+                if (message == null || message.isEmpty()) {
                     return;
                 }
-                if (message != null && !message.isEmpty()) {
-                    Logger.taskW(taskKey, TAG, message);
+                synchronized (notificationLock) {
+                    if (!isFinalized && !isCancelledRequested() && !isInternallyAborted.get() && outcomeRef.get() == null) {
+                        Logger.taskW(taskKey, TAG, message);
+                    }
                 }
             }
 
@@ -437,12 +439,17 @@ public class TranscriptionWorker extends Worker {
                 if (isFinalized || isCancelledRequested() || isInternallyAborted.get() || outcomeRef.get() != null) {
                     return;
                 }
-                String displayMessage = TaskProgressParser.extractDisplayMessage(message);
+                String displayMessage = TaskProgressProtocol.extractDisplayMessage(message);
                 if (displayMessage != null && !displayMessage.isEmpty()) {
-                    Logger.taskI(taskKey, TAG, displayMessage);
+                    synchronized (notificationLock) {
+                        if (!isFinalized && !isCancelledRequested() && !isInternallyAborted.get() && outcomeRef.get() == null) {
+                            Logger.taskI(taskKey, TAG, displayMessage);
+                        }
+                    }
                 }
-                if (message != null && message.startsWith("MODEL_SELECTED:")) {
-                    actualModelSelected.set(message.substring("MODEL_SELECTED:".length()));
+                String parsedSelectedModel = TaskProgressProtocol.extractSelectedModelId(message);
+                if (parsedSelectedModel != null) {
+                    actualModelSelected.set(parsedSelectedModel);
                 }
                 String selectedModel = actualModelSelected.get();
                 if (taskKey != null) {
@@ -549,14 +556,19 @@ public class TranscriptionWorker extends Worker {
         long elapsedTimeMs = Math.max(0L, MonotonicClock.elapsedRealtimeMs() - startTime);
         String finalOutputText = outcome.message;
         boolean cancelled = isCancelledRequested();
+        boolean isCancelledErrorOutcome = outcome.isError && (outcome.status == TaskStatus.CANCELLED || cancelled);
 
         if (outcome.isError) {
             abortActiveRequest();
-            if (finalOutputText != null && (finalOutputText.contains("OutOfMemory") || finalOutputText.contains("alloc"))) {
-                finalOutputText = ERROR_OUT_OF_MEMORY;
-            }
-            if (finalOutputText == null && outcome.status != TaskStatus.CANCELLED && !cancelled) {
-                finalOutputText = "Unknown error";
+            if (isCancelledErrorOutcome) {
+                finalOutputText = null;
+            } else {
+                if (finalOutputText != null && (finalOutputText.contains("OutOfMemory") || finalOutputText.contains("alloc"))) {
+                    finalOutputText = ERROR_OUT_OF_MEMORY;
+                }
+                if (finalOutputText == null) {
+                    finalOutputText = "Unknown error";
+                }
             }
         }
 
@@ -573,17 +585,12 @@ public class TranscriptionWorker extends Worker {
 
             if (taskKey != null && !isResultPersisted) {
                 try {
-                    TaskStatus statusToSave = outcome.status;
-                    String persistedResultText = finalOutputText;
-                    if (outcome.isError && (statusToSave == TaskStatus.CANCELLED || cancelled)) {
-                        statusToSave = TaskStatus.CANCELLED;
-                        persistedResultText = null;
-                    }
+                    TaskStatus statusToSave = isCancelledErrorOutcome ? TaskStatus.CANCELLED : outcome.status;
                     TaskRepository.getInstance(getApplicationContext()).updateTaskResult(
                             taskKey,
                             getId().toString(),
                             statusToSave,
-                            persistedResultText,
+                            finalOutputText,
                             selectedModel,
                             elapsedTimeMs
                     );
@@ -625,18 +632,27 @@ public class TranscriptionWorker extends Worker {
             String displayMessage,
             String selectedModel
     ) {
-        if (rawMessage != null && rawMessage.startsWith(TaskProgressParser.MODEL_SELECTED_PREFIX)) {
-            String modelId = rawMessage.substring(TaskProgressParser.MODEL_SELECTED_PREFIX.length());
-            return context.getString(R.string.model_subtitle, ModelUtils.formatModelDisplayName(context, modelId));
+        if (TaskProgressProtocol.isModelSelectedPayload(rawMessage)) {
+            String modelId = TaskProgressProtocol.extractSelectedModelId(rawMessage);
+            String displayName = ModelUtils.formatModelDisplayName(context, modelId != null ? modelId : "");
+            if (displayName != null && !displayName.isEmpty()) {
+                return context.getString(R.string.model_subtitle, displayName);
+            }
+            return context.getString(R.string.transcription_starting);
         }
-        String text = (displayMessage != null && !displayMessage.isEmpty())
-                ? displayMessage
+        if (TaskProgressProtocol.isFetchingModelsPayload(rawMessage)) {
+            return context.getString(R.string.fetching_models);
+        }
+        String normalizedDisplay = TaskProgressProtocol.normalize(displayMessage);
+        String text = normalizedDisplay != null
+                ? normalizedDisplay
                 : context.getString(R.string.transcription_starting);
         if (text.equals(context.getString(R.string.fetching_models))) {
             return text;
         }
-        if (selectedModel != null && !selectedModel.isEmpty() && !"auto".equalsIgnoreCase(selectedModel)) {
-            String modelDisplay = ModelUtils.formatModelDisplayName(context, selectedModel);
+        String normalizedModel = TaskProgressProtocol.normalize(selectedModel);
+        if (normalizedModel != null && !"auto".equalsIgnoreCase(normalizedModel)) {
+            String modelDisplay = ModelUtils.formatModelDisplayName(context, normalizedModel);
             boolean alreadyPrefixed = text.equals(modelDisplay)
                     || text.startsWith(modelDisplay + " •");
             if (!modelDisplay.isEmpty() && !alreadyPrefixed) {

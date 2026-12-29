@@ -7,6 +7,8 @@ import java.util.Objects;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import il.co.bensavit.beep.utils.TaskProgressProtocol;
+
 /**
  * Pure functional parser transforming raw WorkManager progress payloads into typed
  * {@link TaskProgress} snapshots with zero Android framework dependencies.
@@ -21,27 +23,9 @@ import java.util.regex.Pattern;
  */
 public final class TaskProgressParser {
 
-    public static final String MODEL_SELECTED_PREFIX = "MODEL_SELECTED:";
-    public static final String GEMINI_STAGE_PREFIX = "GEMINI_STAGE:";
     private static final Pattern PERCENT_PATTERN = Pattern.compile("(\\d+(?:\\.\\d+)?)");
 
     private TaskProgressParser() {}
-
-    /**
-     * Strips any internal protocol prefix (such as {@code GEMINI_STAGE:2/4|}) and returns
-     * a clean user-readable message for notifications and per-task logs.
-     */
-    @Nullable
-    public static String extractDisplayMessage(@Nullable String rawMessage) {
-        if (rawMessage == null || !rawMessage.startsWith(GEMINI_STAGE_PREFIX)) {
-            return rawMessage;
-        }
-        int pipeIdx = rawMessage.indexOf('|', GEMINI_STAGE_PREFIX.length());
-        if (pipeIdx >= 0 && pipeIdx + 1 <= rawMessage.length()) {
-            return rawMessage.substring(pipeIdx + 1).trim();
-        }
-        return rawMessage.substring(GEMINI_STAGE_PREFIX.length()).trim();
-    }
 
     /**
      * Produces the next immutable {@link TaskProgress} from a raw progress message and optional model name.
@@ -52,11 +36,13 @@ public final class TaskProgressParser {
             @Nullable String rawMessage,
             @Nullable String progressModelName
     ) {
-        String resolvedModel = (progressModelName != null && !progressModelName.isEmpty())
-                ? progressModelName
+        String normalizedModelName = TaskProgressProtocol.normalize(progressModelName);
+        String resolvedModel = normalizedModelName != null
+                ? normalizedModelName
                 : (previous != null ? previous.selectedModelId : null);
 
-        if (rawMessage == null || rawMessage.isEmpty()) {
+        String normalizedMessage = TaskProgressProtocol.normalize(rawMessage);
+        if (normalizedMessage == null) {
             if (previous != null) {
                 return new TaskProgress(
                         previous.message,
@@ -65,16 +51,55 @@ public final class TaskProgressParser {
                         previous.isModelSelectedStatus,
                         previous.attemptIndex,
                         previous.totalAttempts,
-                        previous.isFallbackAttempt
+                        previous.isFallbackAttempt,
+                        previous.isFetchingModels
                 );
             }
             return new TaskProgress(null, TaskProgress.INDETERMINATE_PERCENT, resolvedModel, false);
         }
 
-        if (rawMessage.startsWith(MODEL_SELECTED_PREFIX)) {
-            String modelId = rawMessage.substring(MODEL_SELECTED_PREFIX.length()).trim();
-            if (!modelId.isEmpty()) {
+        if (TaskProgressProtocol.isFetchingModelsPayload(normalizedMessage)) {
+            String displayMsg = TaskProgressProtocol.extractDisplayMessage(normalizedMessage);
+            return new TaskProgress(
+                    displayMsg,
+                    TaskProgress.INDETERMINATE_PERCENT,
+                    resolvedModel,
+                    false,
+                    0,
+                    0,
+                    false,
+                    true
+            );
+        }
+
+        if (normalizedMessage.startsWith(TaskProgressProtocol.MODEL_SELECTED_PREFIX)) {
+            int payloadStart = TaskProgressProtocol.MODEL_SELECTED_PREFIX.length();
+            int pipeIdx = normalizedMessage.indexOf('|', payloadStart);
+            String modelId = TaskProgressProtocol.extractSelectedModelId(normalizedMessage);
+            if (modelId != null) {
                 resolvedModel = modelId;
+            }
+            if (pipeIdx >= 0) {
+                String attemptHeader = normalizedMessage.substring(pipeIdx + 1).trim();
+                int[] attemptInfo = parseAttemptHeader(attemptHeader);
+                int attempt = attemptInfo[0];
+                int total = attemptInfo[1];
+                boolean isFallback = attempt > 1 && total > 1;
+                String preservedMessage = (isFallback && previous != null && !previous.isFetchingModels)
+                        ? previous.message
+                        : null;
+                boolean isModelSelectedStatus =
+                        !isFallback || preservedMessage == null || preservedMessage.isEmpty();
+                return new TaskProgress(
+                        preservedMessage,
+                        TaskProgress.INDETERMINATE_PERCENT,
+                        resolvedModel,
+                        isModelSelectedStatus,
+                        attempt,
+                        total,
+                        isFallback,
+                        false
+                );
             }
             boolean sameModel = previous != null && Objects.equals(previous.selectedModelId, resolvedModel);
             int prevAttempt = sameModel ? previous.attemptIndex : 0;
@@ -87,22 +112,24 @@ public final class TaskProgressParser {
                     true,
                     prevAttempt,
                     prevTotal,
-                    prevFallback
+                    prevFallback,
+                    false
             );
         }
 
-        if (rawMessage.startsWith(GEMINI_STAGE_PREFIX)) {
-            return parseGeminiStage(rawMessage, resolvedModel);
+        if (normalizedMessage.startsWith(TaskProgressProtocol.GEMINI_STAGE_PREFIX)) {
+            return parseGeminiStage(normalizedMessage, resolvedModel);
         }
 
-        if (rawMessage.endsWith("%")) {
-            int parsedPercent = parsePercentage(rawMessage);
+        String displayMsg = TaskProgressProtocol.extractDisplayMessage(normalizedMessage);
+        if (displayMsg != null && displayMsg.endsWith("%")) {
+            int parsedPercent = parsePercentage(displayMsg);
             if (parsedPercent >= 0) {
                 return new TaskProgress(null, parsedPercent, resolvedModel, false);
             }
         }
 
-        return new TaskProgress(rawMessage, TaskProgress.INDETERMINATE_PERCENT, resolvedModel, false);
+        return new TaskProgress(displayMsg, TaskProgress.INDETERMINATE_PERCENT, resolvedModel, false);
     }
 
     @NonNull
@@ -110,26 +137,17 @@ public final class TaskProgressParser {
             @NonNull String rawMessage,
             @Nullable String resolvedModel
     ) {
-        int payloadStart = GEMINI_STAGE_PREFIX.length();
+        int payloadStart = TaskProgressProtocol.GEMINI_STAGE_PREFIX.length();
         int pipeIdx = rawMessage.indexOf('|', payloadStart);
+        String displayMsg = TaskProgressProtocol.extractDisplayMessage(rawMessage);
         if (pipeIdx < 0) {
-            String text = rawMessage.substring(payloadStart).trim();
-            return new TaskProgress(text, TaskProgress.INDETERMINATE_PERCENT, resolvedModel, false);
+            return new TaskProgress(displayMsg, TaskProgress.INDETERMINATE_PERCENT, resolvedModel, false);
         }
         String header = rawMessage.substring(payloadStart, pipeIdx).trim();
-        String displayMsg = rawMessage.substring(pipeIdx + 1).trim();
-        int slashIdx = header.indexOf('/');
-        int attempt = 0;
-        int total = 0;
-        if (slashIdx > 0 && slashIdx < header.length() - 1) {
-            attempt = parsePositiveIntOrZero(header.substring(0, slashIdx).trim());
-            total = parsePositiveIntOrZero(header.substring(slashIdx + 1).trim());
-        }
-        boolean isFallback = attempt > 1;
-        if (attempt == 1 && total == 1) {
-            attempt = 0;
-            total = 0;
-        }
+        int[] attemptInfo = parseAttemptHeader(header);
+        int attempt = attemptInfo[0];
+        int total = attemptInfo[1];
+        boolean isFallback = attempt > 1 && total > 1;
         return new TaskProgress(
                 displayMsg,
                 TaskProgress.INDETERMINATE_PERCENT,
@@ -137,8 +155,27 @@ public final class TaskProgressParser {
                 false,
                 attempt,
                 total,
-                isFallback
+                isFallback,
+                false
         );
+    }
+
+    @NonNull
+    private static int[] parseAttemptHeader(@NonNull String header) {
+        int slashIdx = header.indexOf('/');
+        int attempt = 0;
+        int total = 0;
+        if (slashIdx > 0 && slashIdx < header.length() - 1) {
+            attempt = parsePositiveIntOrZero(header.substring(0, slashIdx).trim());
+            total = parsePositiveIntOrZero(header.substring(slashIdx + 1).trim());
+        }
+        if (total > 0 && attempt > total) {
+            total = attempt;
+        }
+        if (attempt <= 0 || total <= 1) {
+            return new int[]{0, 0};
+        }
+        return new int[]{attempt, total};
     }
 
     private static int parsePositiveIntOrZero(@NonNull String token) {

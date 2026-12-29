@@ -21,7 +21,8 @@ public final class TaskProgress {
 
     public static final int INDETERMINATE_PERCENT = -1;
 
-    private static final TaskProgress STARTING = new TaskProgress(null, INDETERMINATE_PERCENT, null, false, 0, 0, false);
+    private static final TaskProgress STARTING =
+            new TaskProgress(null, INDETERMINATE_PERCENT, null, false, 0, 0, false, false);
 
     @Nullable
     public final String message;
@@ -32,6 +33,7 @@ public final class TaskProgress {
     public final int attemptIndex;
     public final int totalAttempts;
     public final boolean isFallbackAttempt;
+    public final boolean isFetchingModels;
 
     public TaskProgress(
             @Nullable String message,
@@ -39,7 +41,7 @@ public final class TaskProgress {
             @Nullable String selectedModelId,
             boolean isModelSelectedStatus
     ) {
-        this(message, percent, selectedModelId, isModelSelectedStatus, 0, 0, false);
+        this(message, percent, selectedModelId, isModelSelectedStatus, 0, 0, false, false);
     }
 
     public TaskProgress(
@@ -49,7 +51,8 @@ public final class TaskProgress {
             boolean isModelSelectedStatus,
             int attemptIndex,
             int totalAttempts,
-            boolean isFallbackAttempt
+            boolean isFallbackAttempt,
+            boolean isFetchingModels
     ) {
         this.message = message;
         this.percent = percent;
@@ -58,6 +61,7 @@ public final class TaskProgress {
         this.attemptIndex = Math.max(0, attemptIndex);
         this.totalAttempts = Math.max(0, totalAttempts);
         this.isFallbackAttempt = isFallbackAttempt;
+        this.isFetchingModels = isFetchingModels;
     }
 
     @NonNull
@@ -79,12 +83,22 @@ public final class TaskProgress {
                 && attemptIndex == that.attemptIndex
                 && totalAttempts == that.totalAttempts
                 && isFallbackAttempt == that.isFallbackAttempt
+                && isFetchingModels == that.isFetchingModels
                 && Objects.equals(message, that.message)
                 && Objects.equals(selectedModelId, that.selectedModelId);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(message, percent, selectedModelId, isModelSelectedStatus, attemptIndex, totalAttempts, isFallbackAttempt);
+        return Objects.hash(
+                message,
+                percent,
+                selectedModelId,
+                isModelSelectedStatus,
+                attemptIndex,
+                totalAttempts,
+                isFallbackAttempt,
+                isFetchingModels
+        );
     }
 }

@@ -12,6 +12,7 @@ import il.co.bensavit.beep.audio.AudioPreparer;
 import il.co.bensavit.beep.bean.WhisperSegment;
 import il.co.bensavit.beep.single.LocalWhisper;
 import il.co.bensavit.beep.utils.Logger;
+import il.co.bensavit.beep.utils.TaskProgressProtocol;
 
 import java.io.File;
 import java.util.List;
@@ -175,7 +176,7 @@ public class NativeWhisperExecutor {
           }
 
           if (wrappedCallback != null) {
-            postOnMain(() -> wrappedCallback.onProgress("MODEL_SELECTED:" + selectedModel));
+            postOnMain(() -> wrappedCallback.onProgress(TaskProgressProtocol.MODEL_SELECTED_PREFIX + selectedModel));
           }
 
           if (isReleased) {

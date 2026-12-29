@@ -41,6 +41,7 @@ import il.co.bensavit.beep.services.TranscriptionCallback;
 import il.co.bensavit.beep.utils.FileUtils;
 import il.co.bensavit.beep.utils.Logger;
 import il.co.bensavit.beep.utils.ModelUtils;
+import il.co.bensavit.beep.utils.TaskProgressProtocol;
 
 /**
  * Single Source of Truth for Gemini audio transcription & summarization domain orchestration.
@@ -59,7 +60,6 @@ public class TranscribeWithGeminiUseCase {
   public static final TranscribeWithGeminiUseCase INSTANCE = new TranscribeWithGeminiUseCase();
   private static final String TAG = "TranscribeWithGeminiUseCase";
   private static final String AUTO_MODEL = "auto";
-  private static final String GEMINI_STAGE_PREFIX = "GEMINI_STAGE:";
   static final int MAX_AUTO_MODEL_ATTEMPTS = 5;
 
   enum PromptType {
@@ -533,11 +533,7 @@ public class TranscribeWithGeminiUseCase {
       return;
     }
 
-    postOnMain(() -> {
-      if (!request.isCancelled()) {
-        request.callback.onProgress(request.context.getString(R.string.fetching_models));
-      }
-    });
+    emitFetchingModelsProgress(request);
     postLog(request, "Model cache empty; fetching selectable Gemini models...");
 
     gateway.fetchGeminiModels(request.apiKey, request.requestHandle, models -> {
@@ -578,9 +574,12 @@ public class TranscribeWithGeminiUseCase {
       postOnMain(() -> request.callback.onError(request.context.getString(R.string.error_no_suitable_model)));
       return;
     }
+    String modelSelectedPayload = (attempt.attemptNumber > 1 && attempt.totalAttempts > 1)
+        ? TaskProgressProtocol.MODEL_SELECTED_PREFIX + attempt.modelId + "|" + attempt.attemptNumber + "/" + attempt.totalAttempts
+        : TaskProgressProtocol.MODEL_SELECTED_PREFIX + attempt.modelId;
     postOnMain(() -> {
       if (!request.isCancelled()) {
-        request.callback.onProgress("MODEL_SELECTED:" + attempt.modelId);
+        request.callback.onProgress(modelSelectedPayload);
       }
     });
     submitRequestTask(
@@ -719,10 +718,11 @@ public class TranscribeWithGeminiUseCase {
           summaryContent,
           summary -> deliverResult(transcriptionText, summary, request),
           t -> {
+            String summary = safeErrorSummary(t);
             Logger.w(TAG, "Gemini summary generation failed for model " + modelId
-                + ", falling back to transcription only: " + t.getMessage());
+                + ", falling back to transcription only: " + summary);
             postLog(request, "Summary generation failed on " + modelId
-                + "; delivering transcription only (" + safeErrorSummary(t) + ")");
+                + "; delivering transcription only (" + summary + ")");
             deliverResult(transcriptionText, null, request);
           });
     } catch (Throwable t) {
@@ -818,11 +818,7 @@ public class TranscribeWithGeminiUseCase {
         gateway.clearModelCache(request.apiKey);
         Logger.w(TAG, "Gemini model " + modelId + " returned 404. Refreshing selectable models for fallback...");
         postLog(request, "Model " + modelId + " returned 404; clearing cache and refreshing selectable models...");
-        postOnMain(() -> {
-          if (!request.isCancelled()) {
-            request.callback.onProgress(request.context.getString(R.string.fetching_models));
-          }
-        });
+        emitFetchingModelsProgress(request);
         request.markFreshFetchStarted();
         fetchFallbackCandidates(request, modelId, t);
         return;
@@ -845,11 +841,7 @@ public class TranscribeWithGeminiUseCase {
         } else {
           Logger.w(TAG, "Gemini model " + modelId + " failed. Fetching selectable models for fallback...");
           postLog(request, "Fetching selectable Gemini models for fallback...");
-          postOnMain(() -> {
-            if (!request.isCancelled()) {
-              request.callback.onProgress(request.context.getString(R.string.fetching_models));
-            }
-          });
+          emitFetchingModelsProgress(request);
           request.markFreshFetchStarted();
           fetchFallbackCandidates(request, modelId, t);
           return;
@@ -943,13 +935,24 @@ public class TranscribeWithGeminiUseCase {
             : R.string.gemini_stage_transcribing);
   }
 
+  private void emitFetchingModelsProgress(RequestContext request) {
+    String payload = TaskProgressProtocol.FETCHING_MODELS_PREFIX
+        + request.context.getString(R.string.fetching_models);
+    postOnMain(() -> {
+      if (!request.isCancelled()) {
+        request.callback.onProgress(payload);
+      }
+    });
+  }
+
   private void emitStageProgress(
       RequestContext request,
       int attemptNumber,
       int totalAttempts,
       String localizedMessage
   ) {
-    String payload = GEMINI_STAGE_PREFIX + attemptNumber + "/" + totalAttempts + "|" + localizedMessage;
+    String payload = TaskProgressProtocol.GEMINI_STAGE_PREFIX
+        + attemptNumber + "/" + totalAttempts + "|" + localizedMessage;
     postOnMain(() -> {
       if (!request.isCancelled()) {
         request.callback.onProgress(payload);
