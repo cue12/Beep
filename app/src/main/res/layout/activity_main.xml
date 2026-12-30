@@ -100,7 +100,10 @@
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:clipToPadding="false"
-                android:padding="12dp"
+                android:paddingStart="12dp"
+                android:paddingTop="12dp"
+                android:paddingEnd="12dp"
+                android:paddingBottom="88dp"
                 tools:listitem="@layout/item_transcription_task" />
 
             <!-- Declarative Lottie Empty State View -->
@@ -149,5 +152,14 @@
             tools:visibility="visible" />
 
     </androidx.constraintlayout.widget.ConstraintLayout>
+
+    <com.google.android.material.floatingactionbutton.FloatingActionButton
+        android:id="@+id/fab_record_audio"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|end"
+        android:layout_margin="20dp"
+        android:contentDescription="@string/action_record_audio"
+        app:srcCompat="@drawable/ic_mic" />
 
 </androidx.coordinatorlayout.widget.CoordinatorLayout>

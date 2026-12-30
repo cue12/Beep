@@ -3,25 +3,29 @@ package il.co.bensavit.beep;
 import android.app.LocaleManager;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.graphics.Rect;
 import android.os.Build;
 import android.os.LocaleList;
 import android.os.SystemClock;
 import android.view.View;
-import android.widget.ImageView;
+import android.widget.CheckedTextView;
+import android.widget.ImageButton;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatDelegate;
-import androidx.appcompat.widget.Toolbar;
 import androidx.core.os.LocaleListCompat;
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.espresso.NoActivityResumedException;
 import androidx.test.espresso.NoMatchingRootException;
 import androidx.test.espresso.NoMatchingViewException;
 import androidx.test.espresso.PerformException;
+import androidx.test.espresso.UiController;
+import androidx.test.espresso.ViewAction;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 
+import org.hamcrest.Matcher;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -40,13 +44,13 @@ import java.util.function.BooleanSupplier;
 import static androidx.test.espresso.Espresso.onView;
 import static androidx.test.espresso.action.ViewActions.click;
 import static androidx.test.espresso.assertion.ViewAssertions.matches;
-import static androidx.test.espresso.matcher.RootMatchers.isDialog;
-import static androidx.test.espresso.matcher.RootMatchers.isPlatformPopup;
 import static androidx.test.espresso.matcher.ViewMatchers.isAssignableFrom;
 import static androidx.test.espresso.matcher.ViewMatchers.isChecked;
 import static androidx.test.espresso.matcher.ViewMatchers.isClickable;
 import static androidx.test.espresso.matcher.ViewMatchers.isDescendantOfA;
 import static androidx.test.espresso.matcher.ViewMatchers.isDisplayed;
+import static androidx.test.espresso.matcher.ViewMatchers.withEffectiveVisibility;
+import static androidx.test.espresso.matcher.ViewMatchers.Visibility;
 import static androidx.test.espresso.matcher.ViewMatchers.withId;
 import static androidx.test.espresso.matcher.ViewMatchers.withText;
 import static org.hamcrest.Matchers.allOf;
@@ -55,8 +59,8 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
 /**
- * End-to-end instrumented test verifying that selecting each "App UI Language" option from the
- * toolbar menu actually updates the rendered UI strings, toolbar title, and RTL/LTR layout
+ * End-to-end instrumented test verifying that selecting each "App language" option from the
+ * unified Settings Hub actually updates the rendered UI strings, toolbar title, and RTL/LTR layout
  * direction, persists across Activity recreation, and resets cleanly to System Default.
  *
  * <p>Uses Android framework APIs, Espresso view interactions, and targeted {@code releaseTest}
@@ -162,37 +166,37 @@ public class AppUiLanguageInstrumentedTest {
 
             if ("Historial".equals(initialHistoryText.get())) {
                 // Avoid a no-op text transition on Spanish-locale devices so Step 1 waits for recreation.
-                selectUiLanguageFromMenu(scenario, "English");
+                selectUiLanguageFromSettings("English");
                 assertUiLanguageApplied(
                         scenario, appContext, "en", "History", "Clear", "Beep", View.LAYOUT_DIRECTION_LTR);
 
-                selectUiLanguageFromMenu(scenario, "Español");
+                selectUiLanguageFromSettings("Español");
                 assertUiLanguageApplied(
                         scenario, appContext, "es", "Historial", "Limpiar", "Beep", View.LAYOUT_DIRECTION_LTR);
             } else {
                 // 1. Switch to Spanish
-                selectUiLanguageFromMenu(scenario, "Español");
+                selectUiLanguageFromSettings("Español");
                 assertUiLanguageApplied(
                         scenario, appContext, "es", "Historial", "Limpiar", "Beep", View.LAYOUT_DIRECTION_LTR);
 
                 // 2. Switch to English
-                selectUiLanguageFromMenu(scenario, "English");
+                selectUiLanguageFromSettings("English");
                 assertUiLanguageApplied(
                         scenario, appContext, "en", "History", "Clear", "Beep", View.LAYOUT_DIRECTION_LTR);
             }
 
             // 3. Switch to German
-            selectUiLanguageFromMenu(scenario, "Deutsch");
+            selectUiLanguageFromSettings("Deutsch");
             assertUiLanguageApplied(
                     scenario, appContext, "de", "Verlauf", "Leeren", "Beep", View.LAYOUT_DIRECTION_LTR);
 
             // 4. Switch to Dutch
-            selectUiLanguageFromMenu(scenario, "Nederlands");
+            selectUiLanguageFromSettings("Nederlands");
             assertUiLanguageApplied(
                     scenario, appContext, "nl", "Geschiedenis", "Wissen", "Beep", View.LAYOUT_DIRECTION_LTR);
 
             // 5. Switch to Hebrew (verifies values-iw mapping, localized app_name, and RTL)
-            selectUiLanguageFromMenu(scenario, "עברית");
+            selectUiLanguageFromSettings("עברית");
             assertUiLanguageApplied(
                     scenario, appContext, "he", "היסטוריה", "נקה", "ביפ", View.LAYOUT_DIRECTION_RTL);
 
@@ -211,7 +215,7 @@ public class AppUiLanguageInstrumentedTest {
             // Ensure Step 7 resets from a language different from the device's system default
             // so resetting to System Default exercises an observable UI and/or direction change.
             if ("היסטוריה".equals(initialHistoryText.get())) {
-                selectUiLanguageFromMenu(scenario, "English");
+                selectUiLanguageFromSettings("English");
                 assertUiLanguageApplied(
                         scenario, appContext, "en", "History", "Clear", "Beep", View.LAYOUT_DIRECTION_LTR);
             }
@@ -221,10 +225,11 @@ public class AppUiLanguageInstrumentedTest {
             scenario.onActivity(activity ->
                     currentSystemDefaultLabel.set(activity.getString(R.string.ui_language_system_default))
             );
-            openUiLanguageDialog(scenario);
-            onView(withText(startsWith(currentSystemDefaultLabel.get())))
-                    .inRoot(isDialog())
-                    .perform(click());
+            openUiLanguageDialog();
+            onView(allOf(
+                    isAssignableFrom(CheckedTextView.class),
+                    withText(startsWith(currentSystemDefaultLabel.get()))
+            )).perform(click());
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 waitForCondition(
@@ -239,6 +244,8 @@ public class AppUiLanguageInstrumentedTest {
                 );
             }
 
+            closeSettingsHubIfOpen();
+
             assertUiLanguageApplied(
                     scenario,
                     appContext,
@@ -250,74 +257,102 @@ public class AppUiLanguageInstrumentedTest {
             );
 
             // Reopen picker on all API levels and verify System Default is checked
-            openUiLanguageDialog(scenario);
+            openUiLanguageDialog();
             AtomicReference<String> systemDefaultPrefix = new AtomicReference<>();
             scenario.onActivity(activity ->
                     systemDefaultPrefix.set(activity.getString(R.string.ui_language_system_default))
             );
-            onView(withText(startsWith(systemDefaultPrefix.get())))
-                    .inRoot(isDialog())
-                    .check(matches(isChecked()));
+            onView(allOf(
+                    isAssignableFrom(CheckedTextView.class),
+                    withText(startsWith(systemDefaultPrefix.get()))
+            )).check(matches(isChecked()));
         }
     }
 
-    private static void selectUiLanguageFromMenu(
-            @NonNull ActivityScenario<MainActivity> scenario,
-            @NonNull String languageDisplayName
-    ) {
-        openUiLanguageDialog(scenario);
-        onView(withText(languageDisplayName))
-                .inRoot(isDialog())
-                .perform(click());
+    private static void selectUiLanguageFromSettings(@NonNull String languageDisplayName) {
+        openUiLanguageDialog();
+        onView(allOf(
+                isAssignableFrom(CheckedTextView.class),
+                withText(languageDisplayName)
+        )).perform(click());
+        closeSettingsHubIfOpen();
     }
 
-    private static void openUiLanguageDialog(@NonNull ActivityScenario<MainActivity> scenario) {
+    private static void openUiLanguageDialog() {
         waitForCondition(() -> {
             try {
-                AtomicReference<String> menuTitle = new AtomicReference<>();
+                onView(allOf(
+                        isAssignableFrom(CheckedTextView.class),
+                        withText("English")
+                )).check(matches(isDisplayed()));
+                return true;
+            } catch (AssertionError | NoMatchingViewException | NoMatchingRootException
+                     | NoActivityResumedException | IllegalStateException ignored) {
+                // App language picker dialog is not open yet.
+            }
+            try {
+                // Open the unified Settings Hub via the Settings toolbar action if not already open.
                 try {
-                    scenario.onActivity(activity ->
-                            menuTitle.set(activity.getString(R.string.action_select_ui_language))
-                    );
-                } catch (IllegalStateException | NullPointerException ignored) {
-                    return false;
-                }
-                String title = menuTitle.get();
-                if (title == null || title.isEmpty()) {
-                    return false;
+                    onView(withId(R.id.action_settings)).perform(click());
+                } catch (NoMatchingViewException | NoMatchingRootException | PerformException ignored) {
+                    // Settings Hub may already be open on screen.
                 }
 
-                // Tap the Toolbar overflow button directly (locale-independent and R8-safe)
+                onView(withId(R.id.row_app_language))
+                        .perform(scrollNestedTo(), click());
+                return false;
+            } catch (NoMatchingViewException | NoMatchingRootException | NoActivityResumedException
+                     | PerformException | IllegalStateException ignored) {
+                return false;
+            }
+        }, "Timed out waiting to open App language picker dialog");
+    }
+
+    private static void closeSettingsHubIfOpen() {
+        waitForCondition(() -> {
+            try {
+                // Check if MainActivity is already visible at top level.
+                onView(withId(R.id.button_history)).check(matches(isDisplayed()));
+                return true;
+            } catch (AssertionError | NoMatchingViewException | NoMatchingRootException
+                     | NoActivityResumedException | IllegalStateException ignored) {
+                // Settings Hub is likely covering MainActivity; tap its toolbar Back button.
+            }
+            try {
                 onView(allOf(
-                        isDescendantOfA(withId(R.id.toolbar)),
-                        isAssignableFrom(ImageView.class),
+                        isDescendantOfA(withId(R.id.toolbar_settings)),
+                        isAssignableFrom(ImageButton.class),
                         isClickable(),
                         isDisplayed()
                 )).perform(click());
-
-                onView(withText(title))
-                        .inRoot(isPlatformPopup())
-                        .perform(click());
-                return true;
+                return false;
             } catch (NoMatchingViewException | NoMatchingRootException | NoActivityResumedException
                      | PerformException | IllegalStateException ignored) {
-                dismissPopupIfOpen(scenario);
                 return false;
             }
-        }, "Timed out waiting to open UI language picker dialog");
+        }, "Timed out waiting to return from Settings Hub to MainActivity");
     }
 
-    private static void dismissPopupIfOpen(@NonNull ActivityScenario<MainActivity> scenario) {
-        try {
-            scenario.onActivity(activity -> {
-                Toolbar toolbar = activity.findViewById(R.id.toolbar);
-                if (toolbar != null) {
-                    toolbar.dismissPopupMenus();
-                }
-            });
-        } catch (IllegalStateException | NullPointerException ignored) {
-            // Popup is already dismissed or Activity is still recreating.
-        }
+    @NonNull
+    private static ViewAction scrollNestedTo() {
+        return new ViewAction() {
+            @Override
+            public Matcher<View> getConstraints() {
+                return withEffectiveVisibility(Visibility.VISIBLE);
+            }
+
+            @Override
+            public String getDescription() {
+                return "scroll view into visibility inside NestedScrollView";
+            }
+
+            @Override
+            public void perform(UiController uiController, View view) {
+                Rect rect = new Rect(0, 0, view.getWidth(), view.getHeight());
+                view.requestRectangleOnScreen(rect, true);
+                uiController.loopMainThreadUntilIdle();
+            }
+        };
     }
 
     private static void assertUiLanguageApplied(

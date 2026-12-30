@@ -20,6 +20,7 @@ import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.fragment.app.DialogFragment;
 import androidx.fragment.app.Fragment;
+import androidx.fragment.app.FragmentManager;
 import androidx.core.content.IntentCompat;
 import androidx.core.text.HtmlCompat;
 import androidx.lifecycle.ViewModelProvider;
@@ -49,7 +50,6 @@ import il.co.bensavit.beep.single.LocalWhisper;
 import il.co.bensavit.beep.ui.HistoryFilePicker;
 import il.co.bensavit.beep.ui.ModelPickerAndDownloader;
 import il.co.bensavit.beep.ui.TutorialManager;
-import il.co.bensavit.beep.ui.dialogs.UiLanguagePickerDialogFragment;
 import il.co.bensavit.beep.ui.adapter.TaskActionListener;
 import il.co.bensavit.beep.ui.adapter.TaskCardUiState;
 import il.co.bensavit.beep.ui.adapter.TranscriptionTaskAdapter;
@@ -64,9 +64,9 @@ import il.co.bensavit.beep.ui.dialogs.GeminiConfigDialogFragment;
 import il.co.bensavit.beep.ui.dialogs.LogWindowDialogFragment;
 import il.co.bensavit.beep.ui.dialogs.ModelLoadingDialogFragment;
 import il.co.bensavit.beep.ui.dialogs.PendingSharedModelTaskDialogFragment;
+import il.co.bensavit.beep.ui.dialogs.SettingsDialogFragment;
 import il.co.bensavit.beep.ui.dialogs.SetupSessionDialogFragment;
 import il.co.bensavit.beep.ui.dialogs.TaskOptionsBottomSheetDialogFragment;
-import il.co.bensavit.beep.ui.dialogs.TranscriptionOptionsDialogFragment;
 import il.co.bensavit.beep.utils.FileUtils;
 import il.co.bensavit.beep.utils.InAppUpdateManager;
 import il.co.bensavit.beep.utils.Logger;
@@ -85,7 +85,7 @@ import il.co.bensavit.beep.utils.ModelUtils;
  *   <li><b>Statefulness:</b> Stateful (Manages ViewBinding, dialog instances, and layout state)</li>
  * </ul>
  */
-public class MainActivity extends AppCompatActivity {
+public class MainActivity extends AppCompatActivity implements SettingsDialogFragment.SettingsHost {
 
     private ActivityMainBinding binding;
     private MainViewModel viewModel;
@@ -98,8 +98,6 @@ public class MainActivity extends AppCompatActivity {
     private static final String TAG = "MainActivity";
     private static final String STATE_SETUP_SESSION_HANDLED = "state_setup_session_handled";
     private static final int[] BUSY_LOCKED_MENU_IDS = new int[]{
-            R.id.action_select_ui_language,
-            R.id.action_record_audio,
             R.id.action_start_tutorial
     };
 
@@ -180,41 +178,15 @@ public class MainActivity extends AppCompatActivity {
 
         binding.toolbar.setOnMenuItemClickListener(item -> {
             int itemId = item.getItemId();
-            if (itemId == R.id.action_record_audio) {
-                onRecordAudioClick();
-                return true;
-            }
             if (isBusyGuardedMenuItem(itemId) && viewModel.isExecutionBusy()) {
                 showSnackbar(getString(R.string.cannot_change_settings_while_transcribing));
                 return true;
             }
-            if (itemId == R.id.action_mode_toggle) {
-                toggleMode();
-                return true;
-            } else if (itemId == R.id.action_select_language) {
-                showLanguagePickerDialog();
-                return true;
-            } else if (itemId == R.id.action_select_ui_language) {
-                new UiLanguagePickerDialogFragment().show(getSupportFragmentManager(), UiLanguagePickerDialogFragment.TAG);
-                return true;
-            } else if (itemId == R.id.action_download_model) {
-                onDownloadModelClick(null);
+            if (itemId == R.id.action_settings) {
+                showSettingsHub();
                 return true;
             } else if (itemId == R.id.action_about) {
                 new AboutDialogFragment().show(getSupportFragmentManager(), "About");
-                return true;
-            } else if (itemId == R.id.action_configure_gemini) {
-                new GeminiConfigDialogFragment().show(getSupportFragmentManager(), "GeminiConfig");
-                return true;
-            } else if (itemId == R.id.action_choose_gemini_model) {
-                new ChooseGeminiModelDialogFragment().show(getSupportFragmentManager(), "ChooseGeminiModel");
-                return true;
-            } else if (itemId == R.id.action_transcription_options) {
-                new TranscriptionOptionsDialogFragment().show(getSupportFragmentManager(), "TranscriptionOptions");
-                return true;
-            } else if (itemId == R.id.action_gemini_help) {
-                Intent intent = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://youtu.be/6BRyynZkvf0?si=IWlTsfdl0J0GzbKP"));
-                startActivity(intent);
                 return true;
             } else if (itemId == R.id.action_start_tutorial) {
                 settingsViewModel.setTutorialShown(false);
@@ -228,11 +200,16 @@ public class MainActivity extends AppCompatActivity {
             if (settingsViewModel.isGeminiSelectedValue()) {
                 if (settingsViewModel.getGeminiApiKey().trim().isEmpty()) {
                     new GeminiConfigDialogFragment().show(getSupportFragmentManager(), "GeminiConfig");
+                } else {
+                    new ChooseGeminiModelDialogFragment().show(getSupportFragmentManager(), "ChooseGeminiModel");
                 }
             } else {
                 onDownloadModelClick(null);
             }
         });
+
+        binding.fabRecordAudio.setOnClickListener(v -> onRecordAudioClick());
+        TooltipCompat.setTooltipText(binding.fabRecordAudio, getString(R.string.action_record_audio));
 
         binding.buttonHistory.setOnClickListener(this::onHistoryClick);
         binding.buttonClear.setOnClickListener(this::onClearClick);
@@ -266,7 +243,6 @@ public class MainActivity extends AppCompatActivity {
             showTutorialPrompt();
             return true;
         });
-        updateModeMenuTitle(settingsViewModel.isGeminiSelectedValue());
         updateExecutionBusyMenuState(viewModel.isExecutionBusy());
 
         setupToolbarSwipeGestures();
@@ -379,7 +355,7 @@ public class MainActivity extends AppCompatActivity {
     private void showSnackbar(String message, String actionLabel, View.OnClickListener actionListener) {
         if (binding == null) return;
         dismissActiveSnackbar();
-        activeSnackbar = Snackbar.make(binding.getRoot(),
+        activeSnackbar = Snackbar.make(resolveSnackbarAnchorView(),
                         HtmlCompat.fromHtml(message, HtmlCompat.FROM_HTML_MODE_LEGACY),
                         Snackbar.LENGTH_LONG);
         activeSnackbar.setTextMaxLines(5);
@@ -402,6 +378,22 @@ public class MainActivity extends AppCompatActivity {
             activeSnackbar.dismiss();
             activeSnackbar = null;
         }
+    }
+
+    @NonNull
+    private View resolveSnackbarAnchorView() {
+        Fragment settingsFragment = getSupportFragmentManager().findFragmentByTag(SettingsDialogFragment.TAG);
+        if (settingsFragment instanceof DialogFragment dialogFragment
+                && settingsFragment.isAdded()
+                && !settingsFragment.isRemoving()
+                && dialogFragment.getDialog() != null
+                && dialogFragment.getDialog().isShowing()) {
+            View dialogRoot = settingsFragment.getView();
+            if (dialogRoot != null) {
+                return dialogRoot;
+            }
+        }
+        return binding.getRoot();
     }
 
     private void setMode(boolean isNowGemini) {
@@ -448,32 +440,37 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    private void toggleMode() {
-        boolean currentIsGemini = settingsViewModel.isGeminiSelectedValue();
-        setMode(!currentIsGemini);
+    private void showSettingsHub() {
+        if (getSupportFragmentManager().findFragmentByTag(SettingsDialogFragment.TAG) != null) {
+            return;
+        }
+        new SettingsDialogFragment().show(getSupportFragmentManager(), SettingsDialogFragment.TAG);
     }
 
-    private void updateModeMenuTitle(boolean isGemini) {
-        if (binding == null) return;
-        MenuItem modeItem = binding.toolbar.getMenu().findItem(R.id.action_mode_toggle);
-        if (modeItem != null) {
-            modeItem.setTitle(isGemini ? R.string.action_switch_to_offline : R.string.action_switch_to_online);
-        }
+    @Override
+    public void onModeSwitchRequestedFromSettings(boolean isGemini) {
+        setMode(isGemini);
+    }
 
-        MenuItem selectLangItem = binding.toolbar.getMenu().findItem(R.id.action_select_language);
-        if (selectLangItem != null) {
-            selectLangItem.setVisible(!isGemini);
-        }
+    @Override
+    public void onOfflineModelsRequestedFromSettings() {
+        onDownloadModelClick(null);
+    }
 
-        MenuItem chooseGeminiModelItem = binding.toolbar.getMenu().findItem(R.id.action_choose_gemini_model);
-        if (chooseGeminiModelItem != null) {
-            chooseGeminiModelItem.setVisible(isGemini);
-        }
+    @Override
+    public void onAudioLanguageRequestedFromSettings() {
+        showLanguagePickerDialog();
+    }
 
-        MenuItem geminiHelpItem = binding.toolbar.getMenu().findItem(R.id.action_gemini_help);
-        if (geminiHelpItem != null) {
-            geminiHelpItem.setVisible(isGemini);
-        }
+    @Override
+    public void onViewLogsRequestedFromSettings() {
+        showLogWindowDialog();
+    }
+
+    @Override
+    public void onStartTutorialRequestedFromSettings() {
+        settingsViewModel.setTutorialShown(false);
+        showTutorialPrompt();
     }
 
     private void setupToolbarSwipeGestures() {
@@ -536,7 +533,6 @@ public class MainActivity extends AppCompatActivity {
         settingsViewModel.isGeminiSelected.observe(this, selected -> {
             updateBackgroundAnimatorState();
             updateCardShimmerAccent();
-            updateModeMenuTitle(selected);
             updateModelSubtitle();
         });
 
@@ -928,6 +924,8 @@ public class MainActivity extends AppCompatActivity {
                 }
             }
         }
+        binding.fabRecordAudio.setEnabled(!busy);
+        binding.fabRecordAudio.setAlpha(busy ? 0.5f : 1.0f);
     }
 
     private void onRecordAudioClick() {
@@ -950,13 +948,21 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void showLogWindowDialog() {
+        FragmentManager fm = getSupportFragmentManager();
+        if (fm.isStateSaved()) {
+            return;
+        }
+        fm.executePendingTransactions();
+        if (fm.isStateSaved() || fm.findFragmentByTag("Logs") != null) {
+            return;
+        }
         LogWindowDialogFragment dialog = new LogWindowDialogFragment();
         dialog.setOnLogClearedListener(() -> {
             if (binding != null) {
                 showSnackbar(getString(R.string.logs_cleared));
             }
         });
-        dialog.show(getSupportFragmentManager(), "Logs");
+        dialog.showNow(fm, "Logs");
     }
 
     private void onDownloadModelClick(@Nullable View view) {
@@ -1181,7 +1187,7 @@ public class MainActivity extends AppCompatActivity {
                             showSnackbar(errorMessage);
                         } else {
                             String langName = languages[which];
-                            showSnackbar(getString(R.string.language_selector_hint) + ": " + langName);
+                            showSnackbar(getString(R.string.settings_audio_language_title) + ": " + langName);
                         }
                     }
                     dialog.dismiss();

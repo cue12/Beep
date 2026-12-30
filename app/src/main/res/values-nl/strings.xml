@@ -10,20 +10,16 @@
     <string name="button_save_task">Taak opslaan</string>
     <string name="button_setup_and_transcribe">Engine instellen en transcriberen</string>
     <string name="button_setup_and_describe">Engine instellen en beschrijven</string>
-    <string name="mode_offline">⚡ Offline (Whisper)</string>
-    <string name="mode_online">☁️ Online (Gemini)</string>
-    <string name="action_switch_to_offline">⚡ Overschakelen naar offline (Whisper)</string>
-    <string name="action_switch_to_online">☁️ Overschakelen naar online (Gemini)</string>
+    <string name="mode_online">Online (Gemini)</string>
     <string name="model_none_loaded">Geen model geladen</string>
-    <string name="action_start_tutorial">Zelfstudie starten</string>
+    <string name="action_start_tutorial">App-rondleiding</string>
     <string name="action_about">Over</string>
     <string name="action_view_logs">Logboeken bekijken</string>
-    <string name="action_configure_gemini">Gemini-sleutel instellen</string>
+    <string name="action_configure_gemini">Gemini API-sleutel instellen</string>
     <string name="action_choose_gemini_model">Gemini-model kiezen</string>
     <string name="dialog_choose_gemini_model_title">Gemini-model kiezen</string>
     <string name="dialog_choose_gemini_model_current">Huidig model: %1$s</string>
     <string name="dialog_choose_gemini_model_unavailable">Huidig model: %1$s (niet beschikbaar; kies een beschikbaar model)</string>
-    <string name="action_gemini_help">Gemini API-sleutel ophalen (zelfstudie)</string>
     <string name="dialog_gemini_config_title">Gemini API-sleutel</string>
     <string name="dialog_gemini_config_hint">Voer je API-sleutel in</string>
     <string name="gemini_byok_tutorial_title">Instructies voor je eigen sleutel (BYOK):</string>
@@ -46,9 +42,8 @@ BELANGRIJK: Privacy kan niet worden gegarandeerd wanneer je de onlinemodus gebru
     <string name="about_licenses">Licenties</string>
     <string name="about_codeql_badge">CodeQL-beveiligingsscan</string>
     <string name="request_feature">Functie aanvragen / feedback geven</string>
-    <string name="language_selector_hint">Audiotaal selecteren</string>
     <string name="language_selector_title_format">Audiotaal selecteren (%1$s)</string>
-    <string name="action_select_ui_language">Taal van de app-interface</string>
+    <string name="action_select_ui_language">App-taal</string>
     <string name="dialog_ui_language_title">App-taal selecteren</string>
     <string name="ui_language_system_default">Systeemstandaard</string>
     <string name="default_language">Automatisch</string>
@@ -95,13 +90,13 @@ BELANGRIJK: Privacy kan niet worden gegarandeerd wanneer je de onlinemodus gebru
     <string name="image_text_requires_gemini">Voor afbeeldings- en tekstverwerking is de Gemini-onlinemodus vereist.</string>
     <string name="fetching_models">Onlinemodellen ophalen…</string>
     <string name="error_fetching_models">Modellen ophalen mislukt: %1$s</string>
-    <string name="gemini_key_required">Voor transcriptie is een Gemini API-sleutel vereist. Stel deze in via het menu.</string>
+    <string name="gemini_key_required">Voor transcriptie is een Gemini API-sleutel vereist. Stel deze in via Instellingen.</string>
     <string name="gemini_config_saved">Gemini-configuratie opgeslagen.</string>
     <string name="error_listing_models">Fout bij het weergeven van modellen: %1$s</string>
     <string name="error_failed_to_decode">Fout: Audiobestand decoderen mislukt. Controleer of het een geldig WAV-bestand is.</string>
     <string name="error_unexpected_decoding">Fout: Onverwachte fout tijdens het decoderen van audio.</string>
     <string name="error_transcription_failed">Fout: Transcriptie mislukt.</string>
-    <string name="error_gemini_key_not_found">Fout: Gemini API-sleutel niet gevonden. Stel Gemini in via het menu.</string>
+    <string name="error_gemini_key_not_found">Fout: Gemini API-sleutel niet gevonden. Stel Gemini in via Instellingen.</string>
     <string name="error_gemini_model_not_found">Fout: Gemini-model niet gevonden (404). Model \'%1$s\' is mogelijk beëindigd of niet beschikbaar. Werk het bij in de Gemini-instellingen.</string>
     <string name="error_gemini_missing_content">Gemini-fout: Ontbrekende of ongeldige inhoud in het antwoord. %1$s</string>
     <string name="error_gemini_general">Fout: Gemini-transcriptie mislukt. %1$s</string>
@@ -142,7 +137,6 @@ BELANGRIJK: Privacy kan niet worden gegarandeerd wanneer je de onlinemodus gebru
     <string name="model_imported_successfully">Model %1$s succesvol geïmporteerd.</string>
     <string name="error_loading_model">Model laden mislukt: %1$s</string>
     <string name="model_already_exists">Model %1$s bestaat al.</string>
-    <string name="mode_selector_title">Modus</string>
     <string name="action_record_audio">Audio opnemen</string>
     <string name="recording_dialog_title">Audio opnemen</string>
     <string name="audio_player_dialog_title">Audiospeler</string>
@@ -186,15 +180,15 @@ BELANGRIJK: Privacy kan niet worden gegarandeerd wanneer je de onlinemodus gebru
 1. Houd een WhatsApp-audiobericht ingedrukt.
 2. Tik op \'Delen\' en selecteer \'Beep\'.
 
-💡 Tik ergens buiten om de zelfstudie over te slaan. Je kunt deze later opnieuw starten via \'Zelfstudie starten\' in het hoofdmenu.</string>
+💡 Tik ergens buiten om de rondleiding over te slaan. Je kunt deze later opnieuw starten via \'App-rondleiding\' in het menu of Instellingen.</string>
     <string name="tutorial_mode_title">Offline- / onlinemodus</string>
-    <string name="tutorial_mode_desc">Veeg in de menubalk naar rechts voor online (Gemini) of naar links voor offline (Whisper), of wijzig de modus via het menu.</string>
+    <string name="tutorial_mode_desc">Veeg op de bovenste balk naar links voor online (Gemini) of naar rechts voor offline (Whisper), of schakel van modus in Instellingen.</string>
     <string name="tutorial_model_title">Model selecteren</string>
-    <string name="tutorial_model_desc">Selecteer of download offlinemodellen via het menu.
+    <string name="tutorial_model_desc">Tik op de bovenste balk of open Instellingen om offlinemodellen te selecteren of te downloaden.
 
 Let op: het Tiny-model heeft de laagste kwaliteit en is NIET bedoeld voor echte conversies, maar alleen om te testen. Modellen van hogere kwaliteit zijn veel nauwkeuriger, maar doen er aanzienlijk langer over om audio naar tekst om te zetten.</string>
-    <string name="tutorial_language_title">Audiotaal selecteren</string>
-    <string name="tutorial_language_desc">Als automatische detectie de taal verkeerd herkent, tik je op \'Audiotaal selecteren\' in het menu om de gewenste transcriptietaal in te stellen (bijvoorbeeld Engels, Hebreeuws of Spaans).</string>
+    <string name="tutorial_language_title">Audiotaal</string>
+    <string name="tutorial_language_desc">Als automatische detectie de taal verkeerd herkent, open je Instellingen en tik je op \'Audiotaal\' om de gewenste transcriptietaal in te stellen (bijvoorbeeld Engels, Hebreeuws of Spaans).</string>
     <string name="tutorial_history_title">Geschiedenis</string>
     <string name="tutorial_history_desc">Bekijk eerdere transcripties of een voorbeeldbericht.</string>
     <string name="dialog_task_options_title">Taakopties</string>
@@ -219,14 +213,16 @@ Let op: het Tiny-model heeft de laagste kwaliteit en is NIET bedoeld voor echte 
     <string name="tutorial_toggle_tasks_desc">Tik om alle taakkaarten te minimaliseren of uit te vouwen. Houd ingedrukt voor meer opties of dubbeltik op de takenlijst om alle kaarten om te schakelen.</string>
     <string name="tutorial_sort_title">Taken sorteren</string>
     <string name="tutorial_sort_desc">Tik op de sorteerknop om taakkaarten van nieuw naar oud of van oud naar nieuw te sorteren.</string>
-    <string name="tutorial_options_title">Meer opties</string>
-    <string name="tutorial_options_desc">Open menuopties zoals \'Audiotaal selecteren\', \'Audio opnemen\', \'Offlinemodel selecteren / downloaden\', \'Gemini instellen\', \'Logboeken bekijken\' en \'Over\'.
+    <string name="tutorial_record_title">Audio opnemen</string>
+    <string name="tutorial_record_desc">Tik op elk moment op de microfoonknop om spraaknotities rechtstreeks in Beep op te nemen en te transcriberen.</string>
+    <string name="tutorial_options_title">Instellingen &amp; meer</string>
+    <string name="tutorial_options_desc">Tik op het pictogram Instellingen in de bovenste balk om engines, modellen, audio- en app-taal, Gemini API-sleutel, voorkeuren en logboeken te beheren.
 
-Je kunt deze zelfstudie later opnieuw starten via \'Zelfstudie starten\' in het hoofdmenu.</string>
+Je kunt deze rondleiding later opnieuw starten via \'App-rondleiding\' in het menu of Instellingen.</string>
     <string name="tutorial_clear_title">Wissen</string>
     <string name="tutorial_clear_desc">Tik om taken van het scherm te wissen. Houd ingedrukt om ook het model uit het geheugen te verwijderen.</string>
-    <string name="tutorial_completed">Zelfstudie voltooid! Je kunt deze later opnieuw openen via het menu.</string>
-    <string name="tutorial_skipped">Zelfstudie overgeslagen. Je kunt deze later opnieuw starten via het menu (\'Zelfstudie starten\').</string>
+    <string name="tutorial_completed">Rondleiding voltooid! Je kunt deze later opnieuw openen via het menu of Instellingen.</string>
+    <string name="tutorial_skipped">Rondleiding overgeslagen. Je kunt deze later opnieuw starten via het menu of Instellingen (\'App-rondleiding\').</string>
     <string name="elapsed_time_format">Verstreken tijd: %1$02d:%2$02d.%3$ds</string>
     <string name="error_low_memory">Fout: Transcriptie gestopt wegens onvoldoende apparaatgeheugen (OOM). Sluit achtergrondapps of schakel over naar de onlinemodus.</string>
     <string name="background_tasks_running">%1$d achtergrondtaken actief</string>
@@ -253,13 +249,27 @@ Je kunt deze zelfstudie later opnieuw starten via \'Zelfstudie starten\' in het 
     <string name="error_language_model_conflict">De geselecteerde taal is niet compatibel met het huidige taalspecifieke model (%1$s).</string>
     <string name="action_transcription_options">Instellingen</string>
     <string name="dialog_transcription_options_title">Instellingen</string>
-    <string name="section_gemini_options">Gemini-opties</string>
+    <string name="settings_section_engine">Engine en modellen</string>
+    <string name="settings_section_transcription">Transcriptie en uitvoer</string>
+    <string name="settings_section_app">App</string>
+    <string name="settings_section_diagnostics_info">Diagnostiek en info</string>
+    <string name="settings_mode_title">Transcriptiemodus</string>
+    <string name="settings_mode_offline_short">Offline</string>
+    <string name="settings_mode_online_short">Online</string>
+    <string name="settings_mode_offline_summary">Whisper op het apparaat — privé, werkt zonder internet</string>
+    <string name="settings_mode_online_summary">Google Gemini — cloudverwerking, vereist API-sleutel</string>
+    <string name="settings_offline_models_title">Offlinemodellen</string>
+    <string name="settings_audio_language_title">Audiotaal</string>
+    <string name="settings_gemini_api_key_title">Gemini API-sleutel</string>
+    <string name="settings_gemini_model_title">Gemini-model</string>
+    <string name="settings_view_logs_summary">Recente app- en transcriptiegebeurtenissen bekijken</string>
+    <string name="settings_app_tutorial_summary">De interactieve rondleiding opnieuw starten</string>
+    <string name="settings_version_format">Versie %1$s</string>
     <string name="option_include_summary_title">Samenvatting genereren</string>
     <string name="option_include_summary_summary">Automatisch een samenvatting genereren met Gemini (ronde 2) na de transcriptie.</string>
-    <string name="section_general_options">Algemene opties</string>
     <string name="option_vibration_title">Trillen na voltooiing</string>
     <string name="option_vibration_summary">Het apparaat laten trillen wanneer de audiotranscriptie is voltooid.</string>
-    <string name="option_shimmer_title">Glinstereffect</string>
+    <string name="option_shimmer_title">Kaart-glinstereffect</string>
     <string name="option_shimmer_summary">Geanimeerd randglinstereffect op UI-kaarten weergeven.</string>
     <string name="option_auto_copy_title">Automatisch naar klembord kopiëren</string>
     <string name="option_auto_copy_summary">Het transcriptieresultaat na voltooiing automatisch naar het klembord kopiëren.</string>

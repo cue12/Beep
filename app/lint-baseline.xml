@@ -465,17 +465,6 @@
 
     <issue
         id="UnusedResources"
-        message="The resource `R.layout.menu_toggle_group` appears to be unused"
-        errorLine1="&lt;com.google.android.material.button.MaterialButtonToggleGroup xmlns:android=&quot;http://schemas.android.com/apk/res/android&quot;"
-        errorLine2="^">
-        <location
-            file="src/main/res/layout/menu_toggle_group.xml"
-            line="2"
-            column="1"/>
-    </issue>
-
-    <issue
-        id="UnusedResources"
         message="The resource `R.string.button_save_task` appears to be unused"
         errorLine1="    &lt;string name=&quot;button_save_task&quot;>Save Task&lt;/string>"
         errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~">
@@ -487,45 +476,12 @@
 
     <issue
         id="UnusedResources"
-        message="The resource `R.string.mode_offline` appears to be unused"
-        errorLine1="    &lt;string name=&quot;mode_offline&quot;>⚡ Offline (Whisper)&lt;/string>"
-        errorLine2="            ~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/res/values/strings.xml"
-            line="12"
-            column="13"/>
-    </issue>
-
-    <issue
-        id="UnusedResources"
         message="The resource `R.string.testing_key` appears to be unused"
         errorLine1="    &lt;string name=&quot;testing_key&quot;>Testing API Key...&lt;/string>"
         errorLine2="            ~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/res/values/strings.xml"
             line="36"
-            column="13"/>
-    </issue>
-
-    <issue
-        id="UnusedResources"
-        message="The resource `R.string.model_status_loaded` appears to be unused"
-        errorLine1="    &lt;string name=&quot;model_status_loaded&quot;>Loaded&lt;/string>"
-        errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/res/values/strings.xml"
-            line="86"
-            column="13"/>
-    </issue>
-
-    <issue
-        id="UnusedResources"
-        message="The resource `R.string.model_status_configured` appears to be unused"
-        errorLine1="    &lt;string name=&quot;model_status_configured&quot;>Configured&lt;/string>"
-        errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/res/values/strings.xml"
-            line="88"
             column="13"/>
     </issue>
 

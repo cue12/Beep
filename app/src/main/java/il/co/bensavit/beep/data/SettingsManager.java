@@ -92,6 +92,9 @@ public class SettingsManager {
     private final MutableLiveData<Boolean> _isBareState;
     public final LiveData<Boolean> isBareStateLiveData;
 
+    private final MutableLiveData<Boolean> _isGeminiKeyConfigured;
+    public final LiveData<Boolean> isGeminiKeyConfiguredLiveData;
+
     public SettingsManager(Context context) {
         this.appContext = context.getApplicationContext();
         this.prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
@@ -135,6 +138,9 @@ public class SettingsManager {
 
         this._isBareState = new MutableLiveData<>(isBareState());
         this.isBareStateLiveData = this._isBareState;
+
+        this._isGeminiKeyConfigured = new MutableLiveData<>(isGeminiKeyConfigured());
+        this.isGeminiKeyConfiguredLiveData = this._isGeminiKeyConfigured;
     }
 
     private <T> void publish(@NonNull MutableLiveData<T> liveData, T value) {
@@ -271,13 +277,20 @@ public class SettingsManager {
         return "";
     }
 
+    public boolean isGeminiKeyConfigured() {
+        String key = getGeminiApiKey();
+        return key != null && !key.trim().isEmpty();
+    }
+
     public void setGeminiApiKey(String key) {
+        String cleanKey = key != null ? key : "";
         SharedPreferences secure = getSecurePrefs();
-        secure.edit().putString(KEY_GEMINI_API_KEY, key != null ? key : "").apply();
+        secure.edit().putString(KEY_GEMINI_API_KEY, cleanKey).apply();
         // Remove from legacy unencrypted prefs if present
         if (!secure.equals(prefs) && prefs.contains(KEY_GEMINI_API_KEY)) {
             prefs.edit().remove(KEY_GEMINI_API_KEY).apply();
         }
+        publish(_isGeminiKeyConfigured, !cleanKey.trim().isEmpty());
         updateBareState();
     }
 

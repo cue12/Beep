@@ -31,6 +31,9 @@
 # (R8 inlines and removes R$id / R$string classes in minified builds).
 -keep class il.co.bensavit.beep.R$id {
     public static int toolbar;
+    public static int toolbar_settings;
+    public static int action_settings;
+    public static int row_app_language;
     public static int button_history;
     public static int button_clear;
 }
@@ -38,7 +41,6 @@
     public static int app_name;
     public static int button_history;
     public static int button_clear;
-    public static int action_select_ui_language;
     public static int ui_language_system_default;
 }
 
@@ -46,9 +48,6 @@
 -keep class androidx.appcompat.app.AppCompatDelegate {
     public static void setApplicationLocales(androidx.core.os.LocaleListCompat);
     public static androidx.core.os.LocaleListCompat getApplicationLocales();
-}
--keep class androidx.appcompat.widget.Toolbar {
-    public void dismissPopupMenus();
 }
 -keep class androidx.core.os.LocaleListCompat {
     public static androidx.core.os.LocaleListCompat getEmptyLocaleList();

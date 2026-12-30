@@ -22,4 +22,10 @@
     <item name="android:statusBarColor">?attr/colorSurfaceContainer</item>
     <item name="android:windowLightStatusBar">true</item>
   </style>
+
+  <style name="ThemeOverlay.Beep.FullScreenDialog" parent="">
+    <item name="android:windowIsFloating">false</item>
+    <item name="android:windowNoTitle">true</item>
+    <item name="android:windowFullscreen">false</item>
+  </style>
 </resources>

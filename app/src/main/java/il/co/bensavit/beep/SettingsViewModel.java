@@ -73,6 +73,7 @@ public class SettingsViewModel extends AndroidViewModel {
     public final LiveData<Boolean> isConfidenceColoringEnabledLiveData;
     public final LiveData<Integer> transcriptionTimeoutMinutes;
     public final LiveData<Boolean> isBareState;
+    public final LiveData<Boolean> isGeminiKeyConfigured;
 
     private final MutableLiveData<List<String>> _geminiModels = new MutableLiveData<>(new ArrayList<>());
     public final LiveData<List<String>> geminiModels = _geminiModels;
@@ -124,6 +125,7 @@ public class SettingsViewModel extends AndroidViewModel {
         this.isConfidenceColoringEnabledLiveData = settingsManager.isConfidenceColoringEnabledLiveData;
         this.transcriptionTimeoutMinutes = settingsManager.transcriptionTimeoutMinutesLiveData;
         this.isBareState = settingsManager.isBareStateLiveData;
+        this.isGeminiKeyConfigured = settingsManager.isGeminiKeyConfiguredLiveData;
 
         String apiKey = settingsManager.getGeminiApiKey();
         if (!apiKey.trim().isEmpty()) {

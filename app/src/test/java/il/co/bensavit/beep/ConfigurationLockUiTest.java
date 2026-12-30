@@ -17,7 +17,8 @@ import androidx.fragment.app.FragmentManager;
 import androidx.lifecycle.ViewModelProvider;
 
 import com.google.android.material.appbar.MaterialToolbar;
-import com.google.android.material.switchmaterial.SwitchMaterial;
+import com.google.android.material.floatingactionbutton.FloatingActionButton;
+import com.google.android.material.materialswitch.MaterialSwitch;
 
 import org.junit.After;
 import org.junit.Before;
@@ -49,7 +50,7 @@ import il.co.bensavit.beep.ui.adapter.TaskCardUiStateMapper;
 import il.co.bensavit.beep.ui.dialogs.ChooseGeminiModelDialogFragment;
 import il.co.bensavit.beep.ui.dialogs.GeminiConfigDialogFragment;
 import il.co.bensavit.beep.ui.dialogs.PendingSharedModelTaskDialogFragment;
-import il.co.bensavit.beep.ui.dialogs.TranscriptionOptionsDialogFragment;
+import il.co.bensavit.beep.ui.dialogs.SettingsDialogFragment;
 import il.co.bensavit.beep.utils.StorageUtils;
 
 import static org.junit.Assert.assertEquals;
@@ -121,32 +122,52 @@ public class ConfigurationLockUiTest {
         MainActivity activity = createMainActivity();
         MainViewModel viewModel = new ViewModelProvider(activity).get(MainViewModel.class);
         MaterialToolbar toolbar = activity.findViewById(R.id.toolbar);
+        FloatingActionButton recordFab = activity.findViewById(R.id.fab_record_audio);
         assertNotNull(toolbar);
+        assertNotNull(recordFab);
         Menu menu = toolbar.getMenu();
 
         int[] lockedIds = new int[]{
-                R.id.action_select_ui_language,
-                R.id.action_record_audio,
                 R.id.action_start_tutorial
         };
 
         int[] unlockedConfigIds = new int[]{
-                R.id.action_mode_toggle,
-                R.id.action_download_model,
-                R.id.action_configure_gemini,
-                R.id.action_choose_gemini_model,
-                R.id.action_transcription_options,
-                R.id.action_select_language,
-                R.id.action_about,
-                R.id.action_gemini_help
+                R.id.action_settings,
+                R.id.action_about
         };
 
+        assertTrue("Record FAB should start enabled when idle", recordFab.isEnabled());
         for (int id : lockedIds) {
             assertTrue("Menu item should start enabled when idle: " + id, menu.findItem(id).isEnabled());
         }
         for (int id : unlockedConfigIds) {
             assertTrue("Config menu item should start enabled when idle: " + id, menu.findItem(id).isEnabled());
         }
+
+        // Open Settings Hub and verify locked vs unlocked rows when idle and when busy
+        FragmentManager fm = activity.getSupportFragmentManager();
+        SettingsDialogFragment settingsDialog = new SettingsDialogFragment();
+        settingsDialog.show(fm, SettingsDialogFragment.TAG);
+        fm.executePendingTransactions();
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+
+        View settingsRoot = settingsDialog.requireView();
+        View rowAppLanguage = settingsRoot.findViewById(R.id.row_app_language);
+        View rowAppTutorial = settingsRoot.findViewById(R.id.row_app_tutorial);
+        View rowOfflineModel = settingsRoot.findViewById(R.id.row_offline_model);
+        View rowAudioLanguage = settingsRoot.findViewById(R.id.row_audio_language);
+        View rowGeminiKey = settingsRoot.findViewById(R.id.row_gemini_api_key);
+        View rowGeminiModel = settingsRoot.findViewById(R.id.row_gemini_model);
+        View rowTimeout = settingsRoot.findViewById(R.id.layout_timeout_option);
+        assertNotNull(rowAppLanguage);
+        assertNotNull(rowAppTutorial);
+        assertNotNull(rowOfflineModel);
+        assertNotNull(rowAudioLanguage);
+        assertNotNull(rowGeminiKey);
+        assertNotNull(rowGeminiModel);
+        assertNotNull(rowTimeout);
+        assertTrue("App language row should start enabled when idle", rowAppLanguage.isEnabled());
+        assertTrue("App tutorial row should start enabled when idle", rowAppTutorial.isEnabled());
 
         // Enter busy state via active RUNNING task in TaskRepository
         File audioFile = tempFolder.newFile("active.wav");
@@ -155,12 +176,20 @@ public class ConfigurationLockUiTest {
         Shadows.shadowOf(Looper.getMainLooper()).idle();
 
         assertTrue(viewModel.isExecutionBusy());
+        assertFalse("Record FAB must be disabled while transcribing", recordFab.isEnabled());
         for (int id : lockedIds) {
             assertFalse("Guarded item must be disabled while transcribing: " + id, menu.findItem(id).isEnabled());
         }
         for (int id : unlockedConfigIds) {
             assertTrue("Task config menu item must remain enabled mid-run: " + id, menu.findItem(id).isEnabled());
         }
+        assertFalse("App language row must be disabled while transcribing", rowAppLanguage.isEnabled());
+        assertFalse("App tutorial row must be disabled while transcribing", rowAppTutorial.isEnabled());
+        assertTrue("Offline models row must remain enabled mid-run", rowOfflineModel.isEnabled());
+        assertTrue("Audio language row must remain enabled mid-run", rowAudioLanguage.isEnabled());
+        assertTrue("Gemini API key row must remain enabled mid-run", rowGeminiKey.isEnabled());
+        assertTrue("Gemini model row must remain enabled mid-run", rowGeminiModel.isEnabled());
+        assertTrue("Timeout row must remain enabled mid-run", rowTimeout.isEnabled());
 
         boolean initialSort = settingsManager.isSortTasksNewestFirst();
         View sortBtn = activity.findViewById(R.id.button_sort_tasks);
@@ -168,14 +197,17 @@ public class ConfigurationLockUiTest {
         Shadows.shadowOf(Looper.getMainLooper()).idle();
         assertEquals(!initialSort, settingsManager.isSortTasksNewestFirst());
 
-        // Complete task -> returns to IDLE and restores all menu items
+        // Complete task -> returns to IDLE and restores all menu items, FAB, and settings rows
         taskRepository.updateTaskResult("task_active", TaskStatus.SUCCEEDED, "Done", "ggml-base.bin", 500L);
         Shadows.shadowOf(Looper.getMainLooper()).idle();
 
         assertFalse(viewModel.isExecutionBusy());
+        assertTrue("Record FAB must re-enable after transcription completes", recordFab.isEnabled());
         for (int id : lockedIds) {
             assertTrue("Guarded menu item must re-enable after transcription completes: " + id, menu.findItem(id).isEnabled());
         }
+        assertTrue("App language row must re-enable after transcription completes", rowAppLanguage.isEnabled());
+        assertTrue("App tutorial row must re-enable after transcription completes", rowAppTutorial.isEnabled());
     }
 
     @Test
@@ -200,23 +232,25 @@ public class ConfigurationLockUiTest {
 
         FragmentManager fm = activity.getSupportFragmentManager();
 
-        // 1. TranscriptionOptionsDialogFragment updates global defaults mid-run
-        TranscriptionOptionsDialogFragment optionsDialog = new TranscriptionOptionsDialogFragment();
-        optionsDialog.show(fm, "TranscriptionOptions");
+        // 1. SettingsDialogFragment updates global defaults immediately mid-run
+        SettingsDialogFragment settingsDialog = new SettingsDialogFragment();
+        settingsDialog.show(fm, SettingsDialogFragment.TAG);
         fm.executePendingTransactions();
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
 
-        AlertDialog alertOptions = (AlertDialog) optionsDialog.requireDialog();
-        SwitchMaterial summarySwitch = alertOptions.findViewById(R.id.switch_summary);
-        SwitchMaterial autoCopySwitch = alertOptions.findViewById(R.id.switch_auto_copy);
+        View settingsRoot = settingsDialog.requireView();
+        MaterialSwitch summarySwitch = settingsRoot.findViewById(R.id.switch_summary);
+        MaterialSwitch autoCopySwitch = settingsRoot.findViewById(R.id.switch_auto_copy);
         assertNotNull(summarySwitch);
         assertNotNull(autoCopySwitch);
         summarySwitch.setChecked(false);
         autoCopySwitch.setChecked(true);
-        alertOptions.getButton(DialogInterface.BUTTON_POSITIVE).performClick();
         Shadows.shadowOf(Looper.getMainLooper()).idle();
 
         assertFalse("Summary setting must update mid-run for future tasks", settingsManager.isGeminiSummaryEnabled());
         assertTrue("Auto-copy setting must update mid-run for future tasks", settingsManager.isAutoCopyEnabled());
+        settingsDialog.dismiss();
+        fm.executePendingTransactions();
 
         // 2. GeminiConfigDialogFragment updates key and global mode mid-run (toolbar default switchToGeminiMode = true)
         GeminiConfigDialogFragment geminiDialog = new GeminiConfigDialogFragment();

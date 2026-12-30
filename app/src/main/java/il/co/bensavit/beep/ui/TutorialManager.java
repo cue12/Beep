@@ -124,11 +124,19 @@ public class TutorialManager {
         sequence.addPrompt(createTutorialPrompt(activity, binding.buttonSortTasks,
                 activity.getString(R.string.tutorial_sort_title), activity.getString(R.string.tutorial_sort_desc), onSkipped));
 
-        // 9. Menu Options
-        sequence.addPrompt(createTutorialPrompt(activity, binding.toolbar,
+        // 9. Record Audio FAB
+        sequence.addPrompt(createTutorialPrompt(activity, binding.fabRecordAudio,
+                activity.getString(R.string.tutorial_record_title), activity.getString(R.string.tutorial_record_desc), onSkipped));
+
+        // 10. Settings & More
+        View settingsActionView = binding.toolbar.findViewById(R.id.action_settings);
+        View settingsTarget = (settingsActionView != null && settingsActionView.getWidth() > 0 && settingsActionView.getHeight() > 0)
+                ? settingsActionView
+                : binding.toolbar;
+        sequence.addPrompt(createTutorialPrompt(activity, settingsTarget,
                 activity.getString(R.string.tutorial_options_title), activity.getString(R.string.tutorial_options_desc), onSkipped));
 
-        // 10. Clear
+        // 11. Clear
         sequence.addPrompt(createTutorialPrompt(activity, binding.buttonClear,
                 activity.getString(R.string.tutorial_clear_title), activity.getString(R.string.tutorial_clear_desc), onSkipped));
 
