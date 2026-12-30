@@ -32,6 +32,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
@@ -223,7 +224,14 @@ public class GeminiApiClient {
   }
 
   public void fetchGeminiModels(String apiKey, String requestId, Consumer<List<String>> onSuccess, Consumer<String> onError) {
-    fetchGeminiModels(apiKey, requestId, null, onSuccess, onError);
+    GeminiRequestManager.RequestHandle resolvedHandle = null;
+    if (requestId != null) {
+      resolvedHandle = GeminiRequestManager.INSTANCE.getHandle(requestId);
+      if (resolvedHandle == null || resolvedHandle.isCancelled()) {
+        return;
+      }
+    }
+    fetchGeminiModels(apiKey, requestId, resolvedHandle, onSuccess, toBiConsumer(onError));
   }
 
   public void fetchGeminiModels(
@@ -232,7 +240,20 @@ public class GeminiApiClient {
       Consumer<List<String>> onSuccess,
       Consumer<String> onError
   ) {
+    fetchGeminiModels(apiKey, null, requestHandle, onSuccess, toBiConsumer(onError));
+  }
+
+  void fetchGeminiModels(
+      String apiKey,
+      GeminiRequestManager.RequestHandle requestHandle,
+      Consumer<List<String>> onSuccess,
+      BiConsumer<String, String> onError
+  ) {
     fetchGeminiModels(apiKey, null, requestHandle, onSuccess, onError);
+  }
+
+  private static BiConsumer<String, String> toBiConsumer(@Nullable Consumer<String> onError) {
+    return onError != null ? (uiError, taskLogError) -> onError.accept(uiError) : null;
   }
 
   private void fetchGeminiModels(
@@ -240,10 +261,13 @@ public class GeminiApiClient {
       String requestId,
       GeminiRequestManager.RequestHandle requestHandle,
       Consumer<List<String>> onSuccess,
-      Consumer<String> onError
+      BiConsumer<String, String> onError
   ) {
+    if (isRequestCancelled(requestId, requestHandle)) {
+      return;
+    }
     if (apiKey == null || apiKey.trim().isEmpty()) {
-      postModelError(onError, "API Key is missing");
+      postModelError(requestId, requestHandle, onError, "API Key is missing", "API Key is missing");
       return;
     }
 
@@ -286,8 +310,14 @@ public class GeminiApiClient {
                 return;
               }
               int responseCode = conn.getResponseCode();
+              if (isRequestCancelled(requestId, requestHandle)) {
+                return;
+              }
               if (responseCode != 200) {
-                postModelError(onError, readErrorMessage(conn, responseCode));
+                HttpErrorResult errorResult = readErrorMessages(conn, responseCode);
+                if (!isRequestCancelled(requestId, requestHandle)) {
+                  postModelError(requestId, requestHandle, onError, errorResult.uiError, errorResult.taskLogError);
+                }
                 return;
               }
 
@@ -323,11 +353,9 @@ public class GeminiApiClient {
           List<String> modelList = new ArrayList<>(modelIds);
           cacheModels(cleanKey, modelList, System.currentTimeMillis());
           postModelSuccess(requestId, requestHandle, onSuccess, modelList);
-        } catch (Exception e) {
-          if (!isRequestCancelled(requestId, requestHandle)) {
-            Logger.e(TAG, "Error fetching Gemini models", e);
-            postModelError(onError, GeminiErrorFormatter.summarizeThrowable(e));
-          }
+        } catch (Throwable e) {
+          handleModelFetchFailure(
+              requestId, requestHandle, onError, "Error fetching Gemini models", e);
         } finally {
           Future<?> submittedTask = taskReference.get();
           if (submittedTask != null) {
@@ -354,12 +382,46 @@ public class GeminiApiClient {
           }
         }
       }
-    } catch (RuntimeException e) {
-      if (!isRequestCancelled(requestId, requestHandle)) {
-        Logger.e(TAG, "Failed to schedule Gemini model discovery", e);
-        postModelError(onError, GeminiErrorFormatter.summarizeThrowable(e));
+    } catch (Throwable e) {
+      handleModelFetchFailure(
+          requestId, requestHandle, onError, "Failed to schedule Gemini model discovery", e);
+    }
+  }
+
+  void handleModelFetchFailure(
+      String requestId,
+      GeminiRequestManager.RequestHandle requestHandle,
+      BiConsumer<String, String> onError,
+      String logMessage,
+      Throwable e
+  ) {
+    if (isRequestCancelled(requestId, requestHandle)) {
+      return;
+    }
+    try {
+      Logger.e(TAG, logMessage, e);
+    } catch (Throwable ignored) {
+      // Best-effort logging under OOM/Error conditions.
+    }
+    boolean isOom = GeminiErrorFormatter.isOutOfMemoryError(e);
+    String uiSummary = isOom ? "OutOfMemoryError" : "Unknown error";
+    String taskLogSummary = uiSummary;
+    if (!isOom) {
+      boolean uiFormatted = false;
+      try {
+        uiSummary = GeminiErrorFormatter.summarizeThrowable(e);
+        uiFormatted = true;
+        taskLogSummary = uiSummary;
+        taskLogSummary = GeminiErrorFormatter.summarizeThrowableForTaskLog(e);
+      } catch (Throwable formatError) {
+        // Do not block terminal error callback delivery if formatting fails.
+        if (!uiFormatted && GeminiErrorFormatter.isOutOfMemoryError(formatError)) {
+          uiSummary = "OutOfMemoryError";
+          taskLogSummary = "OutOfMemoryError";
+        }
       }
     }
+    postModelError(requestId, requestHandle, onError, uiSummary, taskLogSummary);
   }
 
   static String parseModelsPage(
@@ -409,23 +471,61 @@ public class GeminiApiClient {
     return false;
   }
 
-  private static String readErrorMessage(HttpURLConnection conn, int responseCode) {
+  static final class HttpErrorResult {
+    final String uiError;
+    final String taskLogError;
+
+    HttpErrorResult(String uiError, String taskLogError) {
+      this.uiError = uiError;
+      this.taskLogError = taskLogError;
+    }
+  }
+
+  static String readErrorMessage(HttpURLConnection conn, int responseCode) {
+    return readErrorMessages(conn, responseCode).uiError;
+  }
+
+  static HttpErrorResult readErrorMessages(HttpURLConnection conn, int responseCode) {
     try (InputStream err = conn.getErrorStream()) {
       if (err != null) {
         try (InputStreamReader reader = new InputStreamReader(err, StandardCharsets.UTF_8)) {
           String errBody = CharStreams.toString(reader);
-          return formatHttpErrorMessage(errBody, responseCode);
+          String taskLogError = formatHttpErrorMessage(
+              errBody, responseCode, GeminiErrorFormatter.MAX_TASK_LOG_SUMMARY_LENGTH);
+          String uiError = GeminiErrorFormatter.truncate(
+              taskLogError, GeminiErrorFormatter.MAX_SUMMARY_LENGTH);
+          return new HttpErrorResult(uiError, taskLogError);
         }
       }
-    } catch (IOException | RuntimeException ignored) {
-      // Fall back to HTTP status code if the error stream cannot be read.
+    } catch (IOException | RuntimeException e) {
+      String uiFailure = formatReadErrorStreamFailure(e, responseCode, GeminiErrorFormatter.MAX_SUMMARY_LENGTH);
+      String taskLogFailure = formatReadErrorStreamFailure(
+          e, responseCode, GeminiErrorFormatter.MAX_TASK_LOG_SUMMARY_LENGTH);
+      Logger.w(TAG, "Error stream read failed: " + taskLogFailure);
+      return new HttpErrorResult(uiFailure, taskLogFailure);
     }
-    return formatHttpErrorMessage(null, responseCode);
+    String fallback = formatHttpErrorMessage(null, responseCode);
+    return new HttpErrorResult(fallback, fallback);
+  }
+
+  private static String formatReadErrorStreamFailure(Throwable e, int responseCode, int maxLength) {
+    String prefix = (responseCode > 0 ? "HTTP " + responseCode + ": " : "")
+        + "failed to read error body: ";
+    int failureBudget = Math.max(1, maxLength - prefix.length());
+    String readFailure = GeminiErrorFormatter.summarizeThrowable(e, failureBudget);
+    return GeminiErrorFormatter.formatNormalizedHttpStatusError(
+        "failed to read error body: " + readFailure,
+        responseCode,
+        maxLength);
   }
 
   static String formatHttpErrorMessage(String errBody, int responseCode) {
+    return formatHttpErrorMessage(errBody, responseCode, GeminiErrorFormatter.MAX_SUMMARY_LENGTH);
+  }
+
+  static String formatHttpErrorMessage(String errBody, int responseCode, int maxLength) {
     String parsed = parseErrorMessage(errBody, responseCode);
-    return GeminiErrorFormatter.formatNormalizedHttpStatusError(parsed, responseCode);
+    return GeminiErrorFormatter.formatNormalizedHttpStatusError(parsed, responseCode, maxLength);
   }
 
   static String parseErrorMessage(String errBody, int responseCode) {
@@ -461,7 +561,11 @@ public class GeminiApiClient {
   }
 
   private boolean isRequestCancelled(String requestId) {
-    return requestId != null && GeminiRequestManager.INSTANCE.isCancelled(requestId);
+    if (requestId == null) {
+      return false;
+    }
+    GeminiRequestManager.RequestHandle handle = GeminiRequestManager.INSTANCE.getHandle(requestId);
+    return handle == null || handle.isCancelled();
   }
 
   private boolean isRequestCancelled(String requestId, GeminiRequestManager.RequestHandle requestHandle) {
@@ -481,13 +585,16 @@ public class GeminiApiClient {
     });
   }
 
-  private void postModelError(
-      Consumer<String> onError,
-      String error
+  void postModelError(
+      String requestId,
+      GeminiRequestManager.RequestHandle requestHandle,
+      BiConsumer<String, String> onError,
+      String uiError,
+      String taskLogError
   ) {
     postOnMainThread(() -> {
-      if (onError != null) {
-        onError.accept(error);
+      if (!isRequestCancelled(requestId, requestHandle) && onError != null) {
+        onError.accept(uiError, taskLogError);
       }
     });
   }

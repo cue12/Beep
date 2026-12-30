@@ -2,6 +2,8 @@ package il.co.bensavit.beep.services.gemini;
 
 import android.app.Application;
 import android.content.Context;
+import android.content.ContextWrapper;
+import android.content.res.Resources;
 
 import androidx.annotation.Nullable;
 
@@ -21,8 +23,15 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 
+import java.io.EOFException;
 import java.io.File;
+import java.io.IOException;
+import java.net.ConnectException;
+import java.net.SocketException;
 import java.net.SocketTimeoutException;
+import java.net.UnknownHostException;
+
+import javax.net.ssl.SSLHandshakeException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayDeque;
@@ -36,6 +45,8 @@ import java.util.Map;
 import java.util.Queue;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 import il.co.bensavit.beep.R;
@@ -680,6 +691,353 @@ public class TranscribeWithGeminiUseCaseTest {
             l.contains("Model discovery failed: HTTP 502: Expected JSON, got <html> document")));
   }
 
+  @Test
+  public void tcpIpErrors_wrappedInUnrequestedCancellation_areLoggedNotSwallowedAsCancelled() {
+    // 1. Turn 1: Ktor/Coroutines CancellationException wrapping a non-timeout TCP/IP SocketException
+    //    must NOT be swallowed as user cancellation when the request was never cancelled.
+    CancellationException coroutineCancel = new CancellationException("Parent job is Cancelled");
+    coroutineCancel.initCause(new SocketException("Connection reset by peer"));
+    UnknownException wrappedTcpReset = new UnknownException("Something unexpected happened.", coroutineCancel);
+
+    gateway.summaryEnabled = false;
+    gateway.cachedModels = Collections.singletonList("gemini-2.5-flash");
+    gateway.enqueueFailure("gemini-2.5-flash", wrappedTcpReset);
+
+    RecordingCallback turn1Cb = execute("gemini-2.5-flash");
+
+    assertNotNull(turn1Cb.error);
+    assertNotEquals(
+        "Unrequested TCP reset wrapped in CancellationException must not report user cancellation",
+        context.getString(R.string.transcription_cancelled),
+        turn1Cb.error);
+    assertTrue("Final error must preserve SocketException: " + turn1Cb.error,
+        turn1Cb.error.contains("SocketException: Connection reset by peer"));
+    assertTrue("Task log must record TCP reset instead of dropping it: " + turn1Cb.logMessages,
+        turn1Cb.logMessages.stream().anyMatch(l ->
+            l.contains("gemini-2.5-flash")
+                && l.contains("SocketException: Connection reset by peer")));
+
+    // 2. Turn 2 (summary): CancellationException wrapping TCP EOFException must NOT cancel the
+    //    already-succeeded transcription; it must log the TCP error and deliver the transcript.
+    CancellationException summaryCancel = new CancellationException("Channel was cancelled");
+    summaryCancel.initCause(new EOFException("Unexpected end of stream"));
+    UnknownException wrappedSummaryEof = new UnknownException("Something unexpected happened.", summaryCancel);
+
+    gateway.summaryEnabled = true;
+    gateway.cachedModels = Collections.singletonList("gemini-2.5-flash");
+    gateway.enqueueSuccess("gemini-2.5-flash", "Completed audio transcript");
+    gateway.enqueueFailure("gemini-2.5-flash", wrappedSummaryEof);
+
+    RecordingCallback turn2Cb = execute("gemini-2.5-flash");
+
+    assertNull("Summary TCP abort must not fail or cancel completed transcription: " + turn2Cb.error, turn2Cb.error);
+    assertNotNull(turn2Cb.result);
+    assertTrue(turn2Cb.result.contains("Completed audio transcript"));
+    assertTrue("Task log must record Turn 2 EOFException: " + turn2Cb.logMessages,
+        turn2Cb.logMessages.stream().anyMatch(l ->
+            l.contains("Summary generation failed")
+                && l.contains("EOFException: Unexpected end of stream")));
+
+    // 3. Bare unrequested CancellationException (no cause) must still be logged when request was not cancelled
+    gateway.summaryEnabled = false;
+    gateway.cachedModels = Collections.singletonList("gemini-2.5-flash");
+    gateway.enqueueFailure("gemini-2.5-flash", new CancellationException("Ktor channel closed"));
+
+    RecordingCallback bareCancelCb = execute("gemini-2.5-flash");
+
+    assertNotNull(bareCancelCb.error);
+    assertNotEquals(context.getString(R.string.transcription_cancelled), bareCancelCb.error);
+    assertTrue("Task log must record bare unrequested CancellationException: " + bareCancelCb.logMessages,
+        bareCancelCb.logMessages.stream().anyMatch(l ->
+            l.contains("CancellationException: Ktor channel closed")));
+  }
+
+  @Test
+  public void tcpIpErrors_ipv6404AndMultiRouteSuppressedAndModelDiscovery_areFullyRecordedInTaskLogs() {
+    // 1. ConnectException with IPv6 :404: must NOT be overwritten as "model not found (404)"
+    ConnectException ipv6404 = new ConnectException(
+        "Failed to connect to generativelanguage.googleapis.com/2607:f8b0:404:80b::200a:443");
+    ipv6404.initCause(new SocketException("ECONNREFUSED (Connection refused)"));
+    UnknownException wrappedIpv6 = new UnknownException("Something unexpected happened.", ipv6404);
+
+    gateway.summaryEnabled = false;
+    gateway.cachedModels = Collections.singletonList("gemini-2.5-flash");
+    gateway.enqueueFailure("gemini-2.5-flash", wrappedIpv6);
+
+    RecordingCallback ipv6Cb = execute("gemini-2.5-flash");
+
+    assertNotNull(ipv6Cb.error);
+    assertFalse("IPv6 :404: connect error must not be rewritten as model-not-found: " + ipv6Cb.error,
+        ipv6Cb.error.contains("model not found"));
+    assertTrue("Final error must preserve ConnectException: " + ipv6Cb.error,
+        ipv6Cb.error.contains("ConnectException") && ipv6Cb.error.contains("ECONNREFUSED"));
+    assertTrue("Task log must record full ConnectException + ECONNREFUSED: " + ipv6Cb.logMessages,
+        ipv6Cb.logMessages.stream().anyMatch(l ->
+            l.contains("Non-retryable error")
+                && l.contains("2607:f8b0:404:80b::200a:443")
+                && l.contains("ECONNREFUSED")));
+
+    // 2. Multi-route OkHttp TCP/IP error exceeding 500 chars with suppressed IPv4 failure must be
+    //    preserved in full in task logs without truncating the suppressed error
+    ConnectException primaryRoute = new ConnectException(
+        "Failed to connect to generativelanguage.googleapis.com/2607:f8b0:4004:c07::5f:443 " + "x".repeat(320));
+    primaryRoute.initCause(new SocketException("ENETUNREACH (Network is unreachable)"));
+    SSLHandshakeException suppressedTls = new SSLHandshakeException("TLS handshake timed out on 142.250.74.106:443");
+    primaryRoute.addSuppressed(suppressedTls);
+    UnknownException wrappedMultiRoute = new UnknownException("Something unexpected happened.", primaryRoute);
+
+    gateway.cachedModels = Collections.singletonList("gemini-2.5-flash");
+    gateway.enqueueFailure("gemini-2.5-flash", wrappedMultiRoute);
+
+    RecordingCallback multiRouteCb = execute("gemini-2.5-flash");
+
+    assertNotNull(multiRouteCb.error);
+    assertTrue("Task log must preserve full primary, cause, and suppressed TCP/IP errors: " + multiRouteCb.logMessages,
+        multiRouteCb.logMessages.stream().anyMatch(l ->
+            l.contains("2607:f8b0:4004:c07::5f:443")
+                && l.contains("ENETUNREACH (Network is unreachable)")
+                && l.contains("[suppressed: SSLHandshakeException: TLS handshake timed out on 142.250.74.106:443]")));
+
+    // 3. Model discovery TCP/IP DNS error (UnknownHostException) preserves cause-budgeted UI summary
+    //    AND expanded >500-char task-log summary without clipping trailing root causes in UI errors
+    IOException longDiscoveryError = new IOException(
+        "Unable to resolve host \"generativelanguage.googleapis.com\" " + "x".repeat(520),
+        new SocketException("EAI_NODATA (No address associated with hostname)"));
+    gateway.cachedModels = Collections.emptyList();
+    gateway.fetchError = GeminiErrorFormatter.summarizeThrowable(longDiscoveryError);
+    gateway.fetchTaskLogError = GeminiErrorFormatter.summarizeThrowableForTaskLog(longDiscoveryError);
+
+    RecordingCallback dnsCb = execute("auto");
+
+    assertNotNull(dnsCb.error);
+    assertTrue("Model discovery UI error must preserve wrapped SocketException cause: " + dnsCb.error,
+        dnsCb.error.contains("[cause: SocketException: EAI_NODATA (No address associated with hostname)]"));
+    assertTrue("Model discovery task log must retain full >500-char error and cause: " + dnsCb.logMessages,
+        dnsCb.logMessages.stream().anyMatch(l ->
+            l.startsWith("Model discovery failed: IOException:")
+                && l.length() > GeminiErrorFormatter.MAX_SUMMARY_LENGTH
+                && l.contains("[cause: SocketException: EAI_NODATA (No address associated with hostname)]")));
+
+    // 4. Fallback model-refresh failure (after 404) logs the full >500-char task-log error
+    gateway.cachedModels = Collections.singletonList("gemini-retired-flash");
+    gateway.enqueueFailure("gemini-retired-flash", new RuntimeException("{\"error\": {\"code\": 404, \"status\": \"NOT_FOUND\"}}"));
+    UnknownHostException refreshDnsError = new UnknownHostException(
+        "Unable to resolve host during fallback refresh " + "y".repeat(520));
+    gateway.fetchError = GeminiErrorFormatter.summarizeThrowable(refreshDnsError);
+    gateway.fetchTaskLogError = GeminiErrorFormatter.summarizeThrowableForTaskLog(refreshDnsError);
+
+    RecordingCallback refreshCb = execute("gemini-retired-flash");
+
+    assertNotNull(refreshCb.error);
+    assertTrue("Fallback refresh task log must record full >500-char DNS failure: " + refreshCb.logMessages,
+        refreshCb.logMessages.stream().anyMatch(l ->
+            l.startsWith("Failed to refresh Gemini models during fallback: UnknownHostException:")
+                && l.length() > GeminiErrorFormatter.MAX_SUMMARY_LENGTH));
+
+    // 5. Wrapper IOException(ConnectException) with IPv6 :404: must not be rewritten as model-not-found
+    gateway.fetchError = null;
+    gateway.fetchTaskLogError = null;
+    gateway.cachedModels = Collections.singletonList("gemini-2.5-flash");
+    IOException wrappedIpv6Connect = new IOException(
+        new ConnectException("Failed to connect to generativelanguage.googleapis.com/2607:f8b0:404:80b::200a:443"));
+    gateway.enqueueFailure("gemini-2.5-flash", wrappedIpv6Connect);
+
+    RecordingCallback wrappedIpv6Cb = execute("gemini-2.5-flash");
+
+    assertNotNull(wrappedIpv6Cb.error);
+    assertFalse("Wrapped ConnectException with IPv6 :404: must not be rewritten as model-not-found: " + wrappedIpv6Cb.error,
+        wrappedIpv6Cb.error.contains("model not found"));
+    assertTrue("Wrapped ConnectException error must preserve ConnectException: " + wrappedIpv6Cb.error,
+        wrappedIpv6Cb.error.contains("ConnectException"));
+  }
+
+  @Test
+  public void submitRequestTask_handlesOutOfMemoryErrorAndSubmissionErrorWithoutHanging() {
+    gateway.cachedModels = Collections.singletonList("gemini-2.5-flash");
+
+    // 1. OutOfMemoryError thrown inside submitted task delivers OUT_OF_MEMORY
+    TranscribeWithGeminiUseCase oomTaskUseCase = new TranscribeWithGeminiUseCase(
+        gateway,
+        MoreExecutors::newDirectExecutorService,
+        Runnable::run);
+    gateway.throwOnGetPrompt = new OutOfMemoryError("Simulated heap exhaustion");
+    RecordingCallback oomCb = new RecordingCallback();
+    oomTaskUseCase.execute(audioFile, "test-key", "gemini-2.5-flash", oomCb, context, "req-oom-" + System.nanoTime());
+    gateway.throwOnGetPrompt = null;
+
+    assertEquals("OUT_OF_MEMORY", oomCb.error);
+    assertTrue("Task log should record OOM failure: " + oomCb.logMessages,
+        oomCb.logMessages.stream().anyMatch(l -> l.contains("OutOfMemoryError")));
+
+    // 2. Non-OOM Error thrown during executor submission delivers generic error and logs failure
+    TranscribeWithGeminiUseCase submitErrorUseCase = new TranscribeWithGeminiUseCase(
+        gateway,
+        () -> {
+          throw new AssertionError("Executor startup error");
+        },
+        Runnable::run);
+    RecordingCallback submitErrCb = new RecordingCallback();
+    submitErrorUseCase.execute(
+        audioFile, "test-key", "gemini-2.5-flash", submitErrCb, context, "req-err-" + System.nanoTime());
+
+    assertEquals(context.getString(R.string.error_transcription_failed), submitErrCb.error);
+    assertTrue("Task log should record submission Error: " + submitErrCb.logMessages,
+        submitErrCb.logMessages.stream().anyMatch(l -> l.contains("AssertionError: Executor startup error")));
+
+    // 3. Error thrown after request cancellation reports cancellation without logging failure
+    String cancelledReqId = "req-oom-cancel-" + System.nanoTime();
+    TranscribeWithGeminiUseCase cancelOnSubmitUseCase = new TranscribeWithGeminiUseCase(
+        gateway,
+        () -> {
+          GeminiRequestManager.INSTANCE.cancelRequest(cancelledReqId);
+          throw new OutOfMemoryError("Post-cancel OOM");
+        },
+        Runnable::run);
+    RecordingCallback cancelledErrCb = new RecordingCallback();
+    cancelOnSubmitUseCase.execute(
+        audioFile, "test-key", "gemini-2.5-flash", cancelledErrCb, context, cancelledReqId);
+
+    assertEquals(context.getString(R.string.transcription_cancelled), cancelledErrCb.error);
+    assertTrue("Cancelled request must not log OOM error: " + cancelledErrCb.logMessages,
+        cancelledErrCb.logMessages.isEmpty());
+
+    // 4. Wrapped OutOfMemoryError delivers OUT_OF_MEMORY and logs OutOfMemoryError
+    gateway.throwRuntimeOnGetPrompt = new RuntimeException(
+        "Failed allocating prompt", new OutOfMemoryError("Simulated wrapped heap exhaustion"));
+    RecordingCallback wrappedOomCb = new RecordingCallback();
+    oomTaskUseCase.execute(
+        audioFile, "test-key", "gemini-2.5-flash", wrappedOomCb, context, "req-wrapped-oom-" + System.nanoTime());
+    gateway.throwRuntimeOnGetPrompt = null;
+
+    assertEquals("OUT_OF_MEMORY", wrappedOomCb.error);
+    assertTrue("Task log should record OutOfMemoryError for wrapped OOM: " + wrappedOomCb.logMessages,
+        wrappedOomCb.logMessages.stream().anyMatch(l -> l.contains("OutOfMemoryError")));
+
+    // 5. Resource lookup failure while resolving fallback error string still delivers terminal callback
+    AtomicBoolean failResources = new AtomicBoolean(false);
+    Context failingResContext = new ContextWrapper(context) {
+      @Override
+      public Resources getResources() {
+        if (failResources.get()) {
+          throw new Resources.NotFoundException("Simulated resource failure");
+        }
+        return super.getResources();
+      }
+    };
+    TranscribeWithGeminiUseCase resFailUseCase = new TranscribeWithGeminiUseCase(
+        gateway,
+        () -> {
+          failResources.set(true);
+          throw new AssertionError("Executor startup error");
+        },
+        Runnable::run);
+    RecordingCallback resFailCb = new RecordingCallback();
+    resFailUseCase.execute(
+        audioFile, "test-key", "gemini-2.5-flash", resFailCb, failingResContext, "req-res-fail-" + System.nanoTime());
+    assertEquals("Transcription failed", resFailCb.error);
+
+    // 6. OutOfMemoryError during fallback getString resolution delivers OUT_OF_MEMORY
+    AtomicBoolean oomResources = new AtomicBoolean(false);
+    Context oomResContext = new ContextWrapper(context) {
+      @Override
+      public Resources getResources() {
+        if (oomResources.get()) {
+          throw new OutOfMemoryError("Simulated OOM reading string resource");
+        }
+        return super.getResources();
+      }
+    };
+    TranscribeWithGeminiUseCase resOomUseCase = new TranscribeWithGeminiUseCase(
+        gateway,
+        () -> {
+          oomResources.set(true);
+          throw new AssertionError("Executor startup error");
+        },
+        Runnable::run);
+    RecordingCallback resOomCb = new RecordingCallback();
+    resOomUseCase.execute(
+        audioFile, "test-key", "gemini-2.5-flash", resOomCb, oomResContext, "req-res-oom-" + System.nanoTime());
+    assertEquals("OUT_OF_MEMORY", resOomCb.error);
+
+    // 7. Secondary OutOfMemoryError thrown during task-log formatting delivers OUT_OF_MEMORY
+    gateway.throwRuntimeOnGetPrompt = new RuntimeException() {
+      @Override
+      public String getMessage() {
+        throw new OutOfMemoryError("Simulated OOM formatting task-log summary");
+      }
+    };
+    RecordingCallback formatOomCb = new RecordingCallback();
+    oomTaskUseCase.execute(
+        audioFile, "test-key", "gemini-2.5-flash", formatOomCb, context, "req-format-oom-" + System.nanoTime());
+    gateway.throwRuntimeOnGetPrompt = null;
+    assertEquals("OUT_OF_MEMORY", formatOomCb.error);
+    assertTrue("Task log should record OutOfMemoryError when task-log formatting OOMs: " + formatOomCb.logMessages,
+        formatOomCb.logMessages.stream().anyMatch(l -> l.contains("OutOfMemoryError")));
+
+    // 8. Non-OOM RuntimeException thrown during task-log formatting logs Unknown error and delivers generic failure
+    gateway.throwRuntimeOnGetPrompt = new RuntimeException() {
+      @Override
+      public String getMessage() {
+        throw new RuntimeException("Simulated formatting failure");
+      }
+    };
+    RecordingCallback formatErrCb = new RecordingCallback();
+    oomTaskUseCase.execute(
+        audioFile, "test-key", "gemini-2.5-flash", formatErrCb, context, "req-format-err-" + System.nanoTime());
+    gateway.throwRuntimeOnGetPrompt = null;
+    assertEquals(context.getString(R.string.error_transcription_failed), formatErrCb.error);
+    assertTrue("Task log should record Unknown error when task-log formatting fails: " + formatErrCb.logMessages,
+        formatErrCb.logMessages.stream().anyMatch(l -> l.contains("Unknown error")));
+
+    // 9. Non-OOM exception thrown by onLog does not retry postLog or downgrade OutOfMemoryError
+    gateway.throwOnGetPrompt = new OutOfMemoryError("Simulated heap exhaustion");
+    List<String> failedLogAttempts = new ArrayList<>();
+    String[] onLogFailError = new String[1];
+    TranscriptionCallback throwingLogCb = new TranscriptionCallback() {
+      @Override
+      public void onLog(String message) {
+        failedLogAttempts.add(message);
+        throw new RuntimeException("Simulated log sink failure");
+      }
+
+      @Override
+      public void onError(String error) {
+        onLogFailError[0] = error;
+      }
+    };
+    oomTaskUseCase.execute(
+        audioFile, "test-key", "gemini-2.5-flash", throwingLogCb, context, "req-log-throw-" + System.nanoTime());
+    gateway.throwOnGetPrompt = null;
+    assertEquals("OUT_OF_MEMORY", onLogFailError[0]);
+    assertEquals("postLog must not be retried when onLog throws: " + failedLogAttempts, 1, failedLogAttempts.size());
+    assertTrue("Single log attempt must preserve OutOfMemoryError: " + failedLogAttempts,
+        failedLogAttempts.get(0).contains("OutOfMemoryError"));
+
+    // 10. Synchronous OutOfMemoryError thrown during postLog after a non-OOM failure escalates to OUT_OF_MEMORY without retrying postLog
+    gateway.throwRuntimeOnGetPrompt = new RuntimeException("Simulated prompt lookup failure");
+    List<String> oomLogAttempts = new ArrayList<>();
+    String[] onLogOomError = new String[1];
+    TranscriptionCallback oomThrowingLogCb = new TranscriptionCallback() {
+      @Override
+      public void onLog(String message) {
+        oomLogAttempts.add(message);
+        throw new OutOfMemoryError("Simulated OOM inside log sink");
+      }
+
+      @Override
+      public void onError(String error) {
+        onLogOomError[0] = error;
+      }
+    };
+    oomTaskUseCase.execute(
+        audioFile, "test-key", "gemini-2.5-flash", oomThrowingLogCb, context, "req-log-oom-" + System.nanoTime());
+    gateway.throwRuntimeOnGetPrompt = null;
+    assertEquals("OUT_OF_MEMORY", onLogOomError[0]);
+    assertEquals("postLog must not be retried when onLog throws OOM: " + oomLogAttempts, 1, oomLogAttempts.size());
+    assertTrue("Single log attempt must contain original failure detail: " + oomLogAttempts,
+        oomLogAttempts.get(0).contains("Simulated prompt lookup failure"));
+  }
+
   private RecordingCallback execute(String selectedModel) {
     RecordingCallback cb = new RecordingCallback();
     useCase.execute(audioFile, "test-key", selectedModel, cb, context, "req-" + System.nanoTime());
@@ -717,8 +1075,11 @@ public class TranscribeWithGeminiUseCaseTest {
     List<String> cachedModels = Collections.emptyList();
     List<String> fetchedModels = Collections.emptyList();
     String fetchError = null;
+    String fetchTaskLogError = null;
     boolean summaryEnabled = false;
     RuntimeException throwOnCreateSession = null;
+    Error throwOnGetPrompt = null;
+    RuntimeException throwRuntimeOnGetPrompt = null;
     int fetchCount = 0;
     int clearCacheCount = 0;
     final List<String> attemptedModels = new ArrayList<>();
@@ -753,11 +1114,11 @@ public class TranscribeWithGeminiUseCaseTest {
         String apiKey,
         GeminiRequestManager.RequestHandle requestHandle,
         Consumer<List<String>> onSuccess,
-        Consumer<String> onError
+        BiConsumer<String, String> onError
     ) {
       fetchCount++;
       if (fetchError != null) {
-        onError.accept(fetchError);
+        onError.accept(fetchError, fetchTaskLogError != null ? fetchTaskLogError : fetchError);
       } else {
         cachedModels = fetchedModels;
         onSuccess.accept(fetchedModels);
@@ -791,6 +1152,12 @@ public class TranscribeWithGeminiUseCaseTest {
 
     @Override
     public String getPrompt(Context context, TranscribeWithGeminiUseCase.PromptType type) {
+      if (throwOnGetPrompt != null) {
+        throw throwOnGetPrompt;
+      }
+      if (throwRuntimeOnGetPrompt != null) {
+        throw throwRuntimeOnGetPrompt;
+      }
       return "prompt-" + type.name();
     }
 

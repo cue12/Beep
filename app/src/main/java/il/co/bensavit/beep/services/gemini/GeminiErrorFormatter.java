@@ -10,12 +10,15 @@ import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
 
 import java.io.IOException;
+import java.nio.channels.UnresolvedAddressException;
+import java.security.GeneralSecurityException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.TimeoutException;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -35,27 +38,73 @@ import java.util.regex.Pattern;
 public final class GeminiErrorFormatter {
 
   static final int MAX_SUMMARY_LENGTH = 500;
+  static final int MAX_TASK_LOG_SUMMARY_LENGTH = 2000;
+  private static final int MAX_RELATED_TRAVERSAL_DEPTH = 16;
+  private static final int MIN_RELATED_TOKEN_BUDGET = 56;
+
+  private static final class RelatedEntry {
+    final String label;
+    final String summary;
+
+    RelatedEntry(@NonNull String label, @NonNull String summary) {
+      this.label = label;
+      this.summary = summary;
+    }
+
+    @NonNull
+    String formatFull() {
+      return " [" + label + ": " + summary + "]";
+    }
+
+    @NonNull
+    String formatBounded(int maxTokenLength) {
+      String full = formatFull();
+      if (full.length() <= maxTokenLength) {
+        return full;
+      }
+      String prefix = " [" + label + ": ";
+      String suffix = "]";
+      int overhead = prefix.length() + suffix.length();
+      if (maxTokenLength <= overhead + 1) {
+        return truncate(full, maxTokenLength);
+      }
+      return prefix + truncate(summary, maxTokenLength - overhead) + suffix;
+    }
+  }
 
   private static final Pattern HTML_DOCUMENT_PATTERN = Pattern.compile(
       "(?i)(?:<!doctype\\s+html|<(?:html|head|title|body)\\b[^>]*>[^<]*<[a-z/!]|</(?:html|head|title|body|p|div|h[1-6]|script|style)>)");
   private static final Pattern HTML_START_PATTERN = Pattern.compile(
       "(?i)(?:<!doctype\\s+html|<html\\b|<head\\b|<title\\b|<body\\b)");
+  private static final String HTML_PROLOGUE_SUBPATTERN =
+      "<!--|<!doctype\\b|<\\?xml\\b|<!\\[cdata\\[";
+  private static final String HTML_ATTRIBUTE_TAG_SUBPATTERN =
+      "<[a-z][a-z0-9-]*+\\s++(?:[a-z_:@][a-z0-9_.:@-]*+\\s++)*[a-z_:@][a-z0-9_.:@-]*+\\s*=";
+  private static final Pattern HTML_PREFIX_BOUNDARY_PATTERN = Pattern.compile(
+      "(?i)(?:" + HTML_PROLOGUE_SUBPATTERN
+          + "|(?<![a-z0-9_$])<(?:html|head|title|body|meta|link|base|style|script|noscript|template|div|p|h[1-6])(?:[\\s/>]|$)"
+          + "|" + HTML_ATTRIBUTE_TAG_SUBPATTERN + ")");
   private static final Pattern HTML_JSON_BOUNDARY_PATTERN = Pattern.compile(
-      "(?i)(?:<!doctype\\s+html|<html\\b|<head\\b|<title\\b|<body\\b|<script\\b|<style\\b)");
+      "(?i)(?:" + HTML_PROLOGUE_SUBPATTERN
+          + "|(?<![a-z0-9_$])<(?:html|head|title|body|meta|link|base|script|style|noscript|template)(?:[\\s/>]|$)"
+          + "|" + HTML_ATTRIBUTE_TAG_SUBPATTERN + ")");
   private static final Pattern HTML_END_PATTERN = Pattern.compile("(?i)</html>");
   private static final Pattern HTML_BODY_END_PATTERN = Pattern.compile("(?i)</body>");
   private static final Pattern HTML_CLOSING_TAG_PATTERN = Pattern.compile(
       "(?i)</(?:html|head|title|body|p|div|h[1-6]|script|style)>");
   private static final Pattern ALREADY_FORMATTED_HTTP_ERROR_PATTERN = Pattern.compile(
       "^HTTP\\s+([1-5]\\d{2})(?::\\s*|\\s+\\(Server responded with\\s+[1-5]\\d{2}\\)$|$)");
-  private static final Pattern HTML_FRAGMENT_START_PATTERN = Pattern.compile(
-      "(?i)(?:<!doctype\\s+html|<(?:html|head|title|body|script|style|div|p|h[1-6])\\b)");
   private static final Pattern HTML_STYLE_OR_SCRIPT_PATTERN = Pattern.compile(
       "(?i)<(?:style|script)\\b");
   private static final Pattern TRAILING_SDK_EXCEPTION_PATTERN = Pattern.compile(
       "(?:kotlinx\\.serialization\\.|io\\.ktor\\.|com\\.google\\.ai\\.)[A-Za-z0-9_.$]*(?:Exception|Error)\\b");
+  static final String IPV6_CONTINUATION_LOOKAHEAD =
+      "(?!(?::[0-9a-fA-F]{1,4}){0,6}::(?:[0-9a-fA-F]{1,4}\\b|(?!\\w))"
+          + "|(?::[0-9a-fA-F]{1,4}){7}\\b"
+          + "|(?::[0-9a-fA-F]{1,4}){5}:(?:\\d{1,3}\\.){3}\\d{1,3}\\b)";
   private static final Pattern HTTP_ERROR_CODE_PATTERN = Pattern.compile(
-      "(?<!:)\\b(4(?:0\\d|1[0-8]|2[1-689]|31|51)|5(?:0[0-8]|1[01]))\\b");
+      "(?<!:)\\b(4(?:0\\d|1[0-8]|2[1-689]|31|51)|5(?:0[0-8]|1[01]))\\b"
+          + IPV6_CONTINUATION_LOOKAHEAD);
   private static final Pattern WHITESPACE_RUN_PATTERN = Pattern.compile("\\s+");
 
   private GeminiErrorFormatter() {}
@@ -69,7 +118,7 @@ public final class GeminiErrorFormatter {
 
   /**
    * Extracts readable title and body text from an HTML error response, removing {@code <style>},
-   * {@code <script>}, {@code <noscript>}, and trailing SDK deserialization noise.
+   * {@code <script>}, {@code <noscript>}, {@code <template>}, and trailing SDK deserialization noise.
    */
   @NonNull
   public static String extractHtmlSummary(@Nullable String text) {
@@ -79,7 +128,7 @@ public final class GeminiErrorFormatter {
     String htmlSlice = sliceHtmlFragment(text);
     Document doc = Jsoup.parse(htmlSlice);
     String title = normalizeWhitespace(doc.title());
-    doc.select("style, script, noscript").remove();
+    doc.select("style, script, noscript, template").remove();
     String bodyText = normalizeWhitespace(doc.body().text());
 
     String summary;
@@ -129,12 +178,9 @@ public final class GeminiErrorFormatter {
     }
     if (looksLikeHtml(text)) {
       String htmlSummary = extractHtmlSummary(text);
-      Matcher startMatcher = HTML_START_PATTERN.matcher(text);
-      if (startMatcher.find() && startMatcher.start() > 0) {
-        String prefixCode = extractFirstHttpErrorCode(text.substring(0, startMatcher.start()));
-        if (prefixCode != null && !containsWholeWord(htmlSummary, prefixCode)) {
-          return htmlSummary.isEmpty() ? "HTTP " + prefixCode : "HTTP " + prefixCode + ": " + htmlSummary;
-        }
+      String prefixCode = extractHtmlPrefixHttpErrorCode(text);
+      if (prefixCode != null && !containsHttpErrorCode(htmlSummary, prefixCode)) {
+        return htmlSummary.isEmpty() ? "HTTP " + prefixCode : "HTTP " + prefixCode + ": " + htmlSummary;
       }
       return htmlSummary;
     }
@@ -143,10 +189,24 @@ public final class GeminiErrorFormatter {
 
   /**
    * Normalizes a raw error string (JSON error body, HTML error page, or plain text) into a
-   * single-line diagnostic message suitable for task logs.
+   * single-line diagnostic message bounded for user-facing error surfaces.
    */
   @NonNull
   public static String formatErrorMessage(@Nullable String rawMessage) {
+    return formatErrorMessage(rawMessage, MAX_SUMMARY_LENGTH);
+  }
+
+  /**
+   * Normalizes a raw error string into a single-line diagnostic message with an expanded budget
+   * for per-task diagnostic logs so multi-hop TCP/IP cause chains are not prematurely clipped.
+   */
+  @NonNull
+  public static String formatErrorMessageForTaskLog(@Nullable String rawMessage) {
+    return formatErrorMessage(rawMessage, MAX_TASK_LOG_SUMMARY_LENGTH);
+  }
+
+  @NonNull
+  private static String formatErrorMessage(@Nullable String rawMessage, int maxLength) {
     if (rawMessage == null || rawMessage.trim().isEmpty()) {
       return "Unknown error";
     }
@@ -154,83 +214,210 @@ public final class GeminiErrorFormatter {
     if (formatted.isEmpty()) {
       return "Unknown error";
     }
-    return truncate(formatted);
+    return truncate(formatted, maxLength);
   }
 
   /**
    * Produces a complete single-line summary for any {@link Throwable}, preserving HTTP status
-   * codes, parsed HTML error pages, Gemini JSON error fields, SDK exception types, and wrapped
-   * root causes (such as Ktor/OkHttp/socket exceptions inside {@code UnknownException}).
+   * codes, parsed HTML error pages, Gemini JSON error fields, SDK exception types, wrapped
+   * root causes, and suppressed transport failures (such as OkHttp multi-route TCP/IP errors).
    */
   @NonNull
   public static String summarizeThrowable(@Nullable Throwable t) {
+    return summarizeThrowable(t, MAX_SUMMARY_LENGTH);
+  }
+
+  /**
+   * Produces an expanded single-line diagnostic summary for per-task logs, preserving deep
+   * TCP/IP cause chains and suppressed OkHttp route failures without premature 500-char clipping.
+   */
+  @NonNull
+  public static String summarizeThrowableForTaskLog(@Nullable Throwable t) {
+    return summarizeThrowable(t, MAX_TASK_LOG_SUMMARY_LENGTH);
+  }
+
+  @NonNull
+  static String summarizeThrowable(@Nullable Throwable t, int maxLength) {
     if (t == null) {
       return "Unknown error";
     }
     String primary = formatSingleThrowable(t, shouldIncludeTypeName(t));
 
-    List<String> distinctCauses = new ArrayList<>();
-    StringBuilder seenCauses = new StringBuilder();
+    List<RelatedEntry> relatedEntries = new ArrayList<>();
+    StringBuilder seenRelated = new StringBuilder();
     Set<Throwable> visited = Collections.newSetFromMap(new IdentityHashMap<>());
     visited.add(t);
-    Throwable cause = t.getCause();
-    while (cause != null && visited.add(cause)) {
-      String causeSummary = formatSingleThrowable(cause, true);
-      if (!causeSummary.isEmpty() && !containsIgnoreCase(seenCauses.toString(), causeSummary)) {
-        distinctCauses.add(causeSummary);
-        seenCauses.append(" [cause: ").append(causeSummary).append("]");
-      }
-      cause = cause.getCause();
+    collectRelatedFromNode(t, visited, relatedEntries, seenRelated, 0);
+
+    if (relatedEntries.isEmpty()) {
+      return truncate(primary, maxLength);
     }
 
-    if (distinctCauses.isEmpty()) {
-      return truncate(primary);
-    }
-
-    String basePrimary = primary.length() <= MAX_SUMMARY_LENGTH ? primary : truncate(primary);
-    String baseCausesSuffix = buildCausesSuffixExcluding(distinctCauses, basePrimary);
-    if (baseCausesSuffix.isEmpty()) {
+    String basePrimary = primary.length() <= maxLength ? primary : truncate(primary, maxLength);
+    List<RelatedEntry> baseRetained = filterEntriesExcluding(relatedEntries, basePrimary);
+    if (baseRetained.isEmpty()) {
       return basePrimary;
     }
-    if (primary.length() <= MAX_SUMMARY_LENGTH
-        && primary.length() + baseCausesSuffix.length() <= MAX_SUMMARY_LENGTH) {
-      return primary + baseCausesSuffix;
+    String baseSuffix = joinEntries(baseRetained);
+    if (primary.length() <= maxLength
+        && primary.length() + baseSuffix.length() <= maxLength) {
+      return primary + baseSuffix;
     }
 
-    String candidateSuffix = baseCausesSuffix;
+    String candidateSuffix = baseSuffix;
     String boundedPrimary = basePrimary;
-    String retainedCausesSuffix = candidateSuffix;
-    for (int i = 0; i <= distinctCauses.size(); i++) {
-      int minCauseBudget = Math.min(candidateSuffix.length(), MAX_SUMMARY_LENGTH / 2);
-      boundedPrimary = truncate(primary, MAX_SUMMARY_LENGTH - minCauseBudget);
-      retainedCausesSuffix = buildCausesSuffixExcluding(distinctCauses, boundedPrimary);
-      if (retainedCausesSuffix.isEmpty()) {
-        return truncate(primary);
+    List<RelatedEntry> retainedEntries = baseRetained;
+    String retainedSuffix = candidateSuffix;
+    for (int i = 0; i <= relatedEntries.size(); i++) {
+      int minCauseBudget = Math.min(candidateSuffix.length(), maxLength / 2);
+      boundedPrimary = truncate(primary, maxLength - minCauseBudget);
+      retainedEntries = filterEntriesExcluding(relatedEntries, boundedPrimary);
+      if (retainedEntries.isEmpty()) {
+        return truncate(primary, maxLength);
       }
-      if (retainedCausesSuffix.length() == candidateSuffix.length()) {
+      retainedSuffix = joinEntries(retainedEntries);
+      if (retainedSuffix.length() == candidateSuffix.length()) {
         break;
       }
-      candidateSuffix = retainedCausesSuffix;
+      candidateSuffix = retainedSuffix;
     }
-    int remainingForCauses = MAX_SUMMARY_LENGTH - boundedPrimary.length();
-    if (remainingForCauses <= 0) {
-      return truncate(boundedPrimary);
+    int remainingForRelated = maxLength - boundedPrimary.length();
+    if (remainingForRelated <= 0) {
+      return truncate(boundedPrimary, maxLength);
     }
-    return boundedPrimary + truncate(retainedCausesSuffix, remainingForCauses);
+    if (retainedSuffix.length() <= remainingForRelated) {
+      return boundedPrimary + retainedSuffix;
+    }
+    return boundedPrimary + formatBoundedRelatedSuffix(retainedEntries, remainingForRelated);
+  }
+
+  private static void collectRelatedFromNode(
+      @NonNull Throwable node,
+      @NonNull Set<Throwable> visited,
+      @NonNull List<RelatedEntry> entries,
+      @NonNull StringBuilder seenSummaries,
+      int depth
+  ) {
+    if (depth > MAX_RELATED_TRAVERSAL_DEPTH) {
+      return;
+    }
+    List<Throwable> chainNodes = new ArrayList<>();
+    chainNodes.add(node);
+    Throwable cause = node.getCause();
+    while (cause != null && visited.add(cause)) {
+      recordRelatedEntry("cause", cause, entries, seenSummaries);
+      chainNodes.add(cause);
+      cause = cause.getCause();
+    }
+    for (Throwable chainNode : chainNodes) {
+      for (Throwable sup : chainNode.getSuppressed()) {
+        if (sup != null && visited.add(sup)) {
+          recordRelatedEntry("suppressed", sup, entries, seenSummaries);
+          collectRelatedFromNode(sup, visited, entries, seenSummaries, depth + 1);
+        }
+      }
+    }
+  }
+
+  private static void recordRelatedEntry(
+      @NonNull String label,
+      @NonNull Throwable related,
+      @NonNull List<RelatedEntry> entries,
+      @NonNull StringBuilder seenSummaries
+  ) {
+    String summary = formatSingleThrowable(related, true);
+    if (!summary.isEmpty() && !containsIgnoreCase(seenSummaries.toString(), summary)) {
+      RelatedEntry entry = new RelatedEntry(label, summary);
+      entries.add(entry);
+      seenSummaries.append(entry.formatFull());
+    }
   }
 
   @NonNull
-  private static String buildCausesSuffixExcluding(
-      @NonNull List<String> distinctCauses,
+  private static List<RelatedEntry> filterEntriesExcluding(
+      @NonNull List<RelatedEntry> entries,
       @NonNull String existingText
   ) {
-    StringBuilder sb = new StringBuilder();
-    for (String causeSummary : distinctCauses) {
-      if (existingText.isEmpty() || !containsIgnoreCase(existingText, causeSummary)) {
-        sb.append(" [cause: ").append(causeSummary).append("]");
+    List<RelatedEntry> retained = new ArrayList<>(entries.size());
+    for (RelatedEntry entry : entries) {
+      if (existingText.isEmpty() || !containsIgnoreCase(existingText, entry.summary)) {
+        retained.add(entry);
       }
     }
+    return retained;
+  }
+
+  @NonNull
+  private static String joinEntries(@NonNull List<RelatedEntry> entries) {
+    StringBuilder sb = new StringBuilder();
+    for (RelatedEntry entry : entries) {
+      sb.append(entry.formatFull());
+    }
     return sb.toString();
+  }
+
+  @NonNull
+  private static String formatBoundedRelatedSuffix(
+      @NonNull List<RelatedEntry> entries,
+      int budget
+  ) {
+    if (budget <= 0 || entries.isEmpty()) {
+      return "";
+    }
+    int totalCount = entries.size();
+    if (totalCount == 1) {
+      return entries.get(0).formatBounded(budget);
+    }
+    int[] fullLengths = new int[totalCount];
+    int minRequired = 0;
+    int count = 0;
+    for (int i = 0; i < totalCount; i++) {
+      int fullLength = entries.get(i).formatFull().length();
+      int entryMin = Math.min(fullLength, MIN_RELATED_TOKEN_BUDGET);
+      if (count > 0 && minRequired + entryMin > budget) {
+        break;
+      }
+      fullLengths[i] = fullLength;
+      minRequired += entryMin;
+      count++;
+    }
+    if (count == 1) {
+      return entries.get(0).formatBounded(budget);
+    }
+    int[] allocated = new int[count];
+    boolean[] fixed = new boolean[count];
+    int remainingBudget = budget;
+    int remainingCount = count;
+    while (remainingCount > 0) {
+      int fairShare = remainingBudget / remainingCount;
+      boolean anyFixed = false;
+      for (int i = 0; i < count; i++) {
+        if (!fixed[i] && fullLengths[i] <= fairShare) {
+          allocated[i] = fullLengths[i];
+          fixed[i] = true;
+          remainingBudget -= fullLengths[i];
+          remainingCount--;
+          anyFixed = true;
+        }
+      }
+      if (!anyFixed) {
+        int baseShare = remainingBudget / remainingCount;
+        int extra = remainingBudget % remainingCount;
+        for (int i = 0; i < count; i++) {
+          if (!fixed[i]) {
+            allocated[i] = baseShare + (extra-- > 0 ? 1 : 0);
+          }
+        }
+        break;
+      }
+    }
+    StringBuilder sb = new StringBuilder(budget);
+    for (int i = 0; i < count; i++) {
+      if (allocated[i] > 0) {
+        sb.append(entries.get(i).formatBounded(allocated[i]));
+      }
+    }
+    return truncate(sb.toString(), budget);
   }
 
   /**
@@ -248,21 +435,38 @@ public final class GeminiErrorFormatter {
 
   @NonNull
   static String formatNormalizedHttpStatusError(@Nullable String sanitizedMessage, int responseCode) {
+    return formatNormalizedHttpStatusError(sanitizedMessage, responseCode, MAX_SUMMARY_LENGTH);
+  }
+
+  @NonNull
+  static String formatNormalizedHttpStatusError(
+      @Nullable String sanitizedMessage,
+      int responseCode,
+      int maxLength
+  ) {
+    return truncate(formatNormalizedHttpStatusErrorCore(sanitizedMessage, responseCode), maxLength);
+  }
+
+  @NonNull
+  private static String formatNormalizedHttpStatusErrorCore(
+      @Nullable String sanitizedMessage,
+      int responseCode
+  ) {
     String clean = normalizeWhitespace(sanitizedMessage);
     if (clean.isEmpty()) {
       return responseCode > 0 ? "HTTP " + responseCode : "Unknown error";
     }
     if (responseCode <= 0) {
-      return truncate(clean);
+      return clean;
     }
     if (clean.equals("Server responded with " + responseCode)) {
       return "HTTP " + responseCode + " (" + clean + ")";
     }
     String httpPrefix = "HTTP " + responseCode;
     if (clean.toUpperCase(Locale.ROOT).startsWith(httpPrefix)) {
-      return truncate(clean);
+      return clean;
     }
-    return truncate(httpPrefix + ": " + clean);
+    return httpPrefix + ": " + clean;
   }
 
   @NonNull
@@ -286,6 +490,10 @@ public final class GeminiErrorFormatter {
     return t instanceof GoogleGenerativeAIException
         || t instanceof IOException
         || t instanceof TimeoutException
+        || t instanceof CancellationException
+        || t instanceof SecurityException
+        || t instanceof GeneralSecurityException
+        || t instanceof UnresolvedAddressException
         || t instanceof Error;
   }
 
@@ -338,15 +546,18 @@ public final class GeminiErrorFormatter {
       String codeGroup = formattedHttpMatcher.group(1);
       int statusCode = codeGroup != null ? Integer.parseInt(codeGroup) : 0;
       String htmlSummary = extractHtmlSummary(remainder);
-      return formatNormalizedHttpStatusError(htmlSummary, statusCode);
+      return formatNormalizedHttpStatusErrorCore(htmlSummary, statusCode);
     }
 
     if (looksLikeHtml(raw)) {
       String htmlSummary = extractHtmlSummary(raw);
-      if (htmlSummary.isEmpty()) {
-        return "HTML error";
+      String httpCode = extractHtmlPrefixHttpErrorCode(raw);
+      if (httpCode == null) {
+        httpCode = extractFirstHttpErrorCode(htmlSummary);
       }
-      String httpCode = extractFirstHttpErrorCode(htmlSummary);
+      if (htmlSummary.isEmpty()) {
+        return httpCode != null ? "HTML error (HTTP " + httpCode + ")" : "HTML error";
+      }
       if (httpCode != null) {
         return "HTML error (HTTP " + httpCode + "): " + htmlSummary;
       }
@@ -360,7 +571,7 @@ public final class GeminiErrorFormatter {
     if (!looksLikeHtml(text)) {
       return false;
     }
-    return HTML_FRAGMENT_START_PATTERN.matcher(text.trim()).lookingAt()
+    return HTML_PREFIX_BOUNDARY_PATTERN.matcher(text.trim()).lookingAt()
         || HTML_START_PATTERN.matcher(text).find()
         || HTML_STYLE_OR_SCRIPT_PATTERN.matcher(text).find();
   }
@@ -426,6 +637,15 @@ public final class GeminiErrorFormatter {
   }
 
   @Nullable
+  private static String extractHtmlPrefixHttpErrorCode(@NonNull String text) {
+    Matcher startMatcher = HTML_PREFIX_BOUNDARY_PATTERN.matcher(text);
+    if (startMatcher.find() && startMatcher.start() > 0) {
+      return extractFirstHttpErrorCode(text.substring(0, startMatcher.start()));
+    }
+    return null;
+  }
+
+  @Nullable
   static JSONObject extractErrorObject(@Nullable String text) {
     if (text == null || !text.contains("\"error\"")) {
       return null;
@@ -464,7 +684,7 @@ public final class GeminiErrorFormatter {
   }
 
   private static int findHtmlDocumentStart(@NonNull String text) {
-    if (text.indexOf('<') < 0) {
+    if (!looksLikeHtml(text)) {
       return -1;
     }
     Matcher startMatcher = HTML_JSON_BOUNDARY_PATTERN.matcher(text);
@@ -499,32 +719,14 @@ public final class GeminiErrorFormatter {
     return -1;
   }
 
-  private static boolean containsWholeWord(@NonNull String haystack, @NonNull String token) {
-    if (token.isEmpty() || haystack.length() < token.length()) {
-      return false;
-    }
-    int fromIndex = 0;
-    while (fromIndex <= haystack.length() - token.length()) {
-      int matchIdx = haystack.indexOf(token, fromIndex);
-      if (matchIdx < 0) {
-        return false;
-      }
-      int endIdx = matchIdx + token.length();
-      boolean leftBoundary = matchIdx == 0 || !isAsciiWordChar(haystack.charAt(matchIdx - 1));
-      boolean rightBoundary = endIdx == haystack.length() || !isAsciiWordChar(haystack.charAt(endIdx));
-      if (leftBoundary && rightBoundary) {
+  private static boolean containsHttpErrorCode(@NonNull String text, @NonNull String code) {
+    Matcher matcher = HTTP_ERROR_CODE_PATTERN.matcher(text);
+    while (matcher.find()) {
+      if (code.equals(matcher.group(1))) {
         return true;
       }
-      fromIndex = matchIdx + 1;
     }
     return false;
-  }
-
-  private static boolean isAsciiWordChar(char c) {
-    return (c >= 'a' && c <= 'z')
-        || (c >= 'A' && c <= 'Z')
-        || (c >= '0' && c <= '9')
-        || c == '_';
   }
 
   private static boolean containsIgnoreCase(@NonNull String haystack, @NonNull String needle) {
@@ -537,11 +739,6 @@ public final class GeminiErrorFormatter {
       return "";
     }
     return WHITESPACE_RUN_PATTERN.matcher(text).replaceAll(" ").trim();
-  }
-
-  @NonNull
-  private static String truncate(@NonNull String text) {
-    return truncate(text, MAX_SUMMARY_LENGTH);
   }
 
   @NonNull
@@ -560,5 +757,16 @@ public final class GeminiErrorFormatter {
       cut--;
     }
     return text.substring(0, cut) + "…";
+  }
+
+  static boolean isOutOfMemoryError(@Nullable Throwable t) {
+    Throwable current = t;
+    for (int depth = 0; current != null && depth <= MAX_RELATED_TRAVERSAL_DEPTH; depth++) {
+      if (current instanceof OutOfMemoryError) {
+        return true;
+      }
+      current = current.getCause();
+    }
+    return false;
   }
 }

@@ -13,8 +13,15 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 
+import java.io.EOFException;
 import java.io.FileNotFoundException;
+import java.io.IOException;
+import java.io.InterruptedIOException;
+import java.net.ConnectException;
+import java.net.SocketException;
 import java.net.SocketTimeoutException;
+import java.net.UnknownHostException;
+import java.net.UnknownServiceException;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
@@ -24,6 +31,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Predicate;
+
+import javax.net.ssl.SSLHandshakeException;
 
 import il.co.bensavit.beep.R;
 import il.co.bensavit.beep.services.gemini.GeminiModelFallbackPolicy.FallbackReason;
@@ -746,5 +755,208 @@ public class GeminiModelFallbackPolicyTest {
         "gemini-2.5-flash",
         "gemini-2.0-flash"
     ), selected);
+  }
+
+  @Test
+  public void classifyFallbackReason_doesNotMisclassifyTransportTcpIpErrorsAsHttpStatusErrors() {
+    // IPv6 address containing :404:, :429:, or :503: must never trigger HTTP status classification
+    UnknownException ipv6404 = new UnknownException(
+        "Something unexpected happened.",
+        new ConnectException("Failed to connect to generativelanguage.googleapis.com/2607:f8b0:404:80b::200a:443"));
+    assertEquals(FallbackReason.NONE, policy.classifyFallbackReason(ipv6404, true));
+    assertFalse(policy.isNotFoundError(ipv6404));
+
+    UnknownException ipv6429 = new UnknownException(
+        "Something unexpected happened.",
+        new ConnectException("Failed to connect to generativelanguage.googleapis.com/2607:f8b0:429:80b::200a:443"));
+    assertEquals(FallbackReason.NONE, policy.classifyFallbackReason(ipv6429, true));
+    assertFalse(policy.isQuotaOrRateLimitError(ipv6429));
+
+    UnknownException ipv6503 = new UnknownException(
+        "Something unexpected happened.",
+        new ConnectException("Failed to connect to generativelanguage.googleapis.com/2607:f8b0:503:80b::200a:443"));
+    assertEquals(FallbackReason.NONE, policy.classifyFallbackReason(ipv6503, true));
+    assertFalse(policy.isServerError(ipv6503));
+
+    // EOFException with Okio "\n not found" mentioning request URL "/models/..." must not be HTTP 404
+    UnknownException eofWithModelsUrl = new UnknownException(
+        "Something unexpected happened.",
+        new EOFException("\\n not found while reading https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"));
+    assertEquals(FallbackReason.NONE, policy.classifyFallbackReason(eofWithModelsUrl, true));
+    assertFalse(policy.isNotFoundError(eofWithModelsUrl));
+
+    // Network/DNS/TLS transport errors containing "unavailable" must not be classified as HTTP 503
+    UnknownException networkUnavailable = new UnknownException(
+        "Something unexpected happened.",
+        new SocketException("Network is unavailable"));
+    assertEquals(FallbackReason.NONE, policy.classifyFallbackReason(networkUnavailable, true));
+
+    UnknownException dnsUnavailable = new UnknownException(
+        "Something unexpected happened.",
+        new UnknownHostException("Name service unavailable"));
+    assertEquals(FallbackReason.NONE, policy.classifyFallbackReason(dnsUnavailable, true));
+
+    UnknownException tlsFailure = new UnknownException(
+        "Something unexpected happened.",
+        new SSLHandshakeException("Handshake failed on 2607:f8b0:502::1"));
+    assertEquals(FallbackReason.NONE, policy.classifyFallbackReason(tlsFailure, true));
+
+    // Wrapped transport exceptions (IOException/RuntimeException(cause)) copy cause.toString() into detailMessage
+    IOException wrappedConnect404 = new IOException(
+        new ConnectException("Failed to connect to generativelanguage.googleapis.com/2607:f8b0:404:80b::200a:443"));
+    assertEquals(FallbackReason.NONE, policy.classifyFallbackReason(wrappedConnect404, true));
+    assertFalse(policy.isNotFoundError(wrappedConnect404));
+
+    RuntimeException wrappedEof = new RuntimeException(
+        new EOFException("\\n not found while reading https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"));
+    assertEquals(FallbackReason.NONE, policy.classifyFallbackReason(wrappedEof, true));
+    assertFalse(policy.isNotFoundError(wrappedEof));
+
+    IOException wrappedSocketUnavailable = new IOException(new SocketException("Network is unavailable"));
+    assertEquals(FallbackReason.NONE, policy.classifyFallbackReason(wrappedSocketUnavailable, true));
+
+    UnknownServiceException cleartextPolicy = new UnknownServiceException(
+        "CLEARTEXT communication to 2607:f8b0:404::1 not permitted");
+    assertEquals(FallbackReason.NONE, policy.classifyFallbackReason(cleartextPolicy, true));
+
+    // Plain OkHttp IOException mentioning IPv6 :404:/:429:/:503: must not match HTTP status regexes
+    IOException plainOkHttpIpv6 = new IOException(
+        "unexpected end of stream on Connection{generativelanguage.googleapis.com:443, hostAddress=2607:f8b0:404:80b::200a:443}");
+    assertEquals(FallbackReason.NONE, policy.classifyFallbackReason(plainOkHttpIpv6, true));
+    assertFalse(policy.isNotFoundError(plainOkHttpIpv6));
+    assertNull(policy.getGeminiErrorMessage(plainOkHttpIpv6.getMessage(), "gemini-2.5-flash",
+        RuntimeEnvironment.getApplication()));
+
+    // Valid HTTP status errors with colon after code still classify properly
+    assertEquals(FallbackReason.MODEL_NOT_FOUND,
+        policy.classifyFallbackReason(new RuntimeException("HTTP 404: Model not found"), true));
+    assertEquals(FallbackReason.QUOTA_OR_RATE_LIMIT,
+        policy.classifyFallbackReason(new RuntimeException("HTTP 429: Quota exceeded"), true));
+    assertEquals(FallbackReason.SERVER_ERROR,
+        policy.classifyFallbackReason(new RuntimeException("HTTP 503: Service Unavailable"), false));
+
+    // Leading-hextet IPv6 addresses (404:f8b0::1, 404::1, 429:f8b0::1, 503:f8b0::1) must not trigger HTTP codes
+    IOException leadingIpv6404 = new IOException("Failed to reach 404:f8b0::1 on port 443");
+    assertEquals(FallbackReason.NONE, policy.classifyFallbackReason(leadingIpv6404, true));
+    assertFalse(policy.isNotFoundError(leadingIpv6404));
+    assertNull(policy.getGeminiErrorMessage(leadingIpv6404.getMessage(), "gemini-2.5-flash",
+        RuntimeEnvironment.getApplication()));
+
+    IOException compressedIpv6404 = new IOException("Failed to reach 404::1 on port 443");
+    assertEquals(FallbackReason.NONE, policy.classifyFallbackReason(compressedIpv6404, true));
+    assertFalse(policy.isNotFoundError(compressedIpv6404));
+
+    assertEquals(FallbackReason.NONE,
+        policy.classifyFallbackReason(new IOException("Failed to reach 429:f8b0::1"), true));
+    assertEquals(FallbackReason.NONE,
+        policy.classifyFallbackReason(new IOException("Failed to reach 503:f8b0::1"), true));
+    assertEquals(FallbackReason.NONE,
+        policy.classifyFallbackReason(new IOException("Failed to reach 404:f8b0:4004:c07:0:0:0:5f"), true));
+    assertEquals(FallbackReason.NONE,
+        policy.classifyFallbackReason(new IOException("Failed to reach 404:: on port 443"), true));
+    assertEquals(FallbackReason.NONE,
+        policy.classifyFallbackReason(new IOException("Failed to reach 404:0:0:0:0:ffff:192.0.2.1"), true));
+    assertEquals(FallbackReason.NONE,
+        policy.classifyFallbackReason(
+            new RuntimeException("Failed to reach 404::1: <html><body><p>Connection refused</p></body></html>"),
+            true));
+    assertEquals(FallbackReason.MODEL_NOT_FOUND,
+        policy.classifyFallbackReason(
+            new RuntimeException("Unexpected Response (404): <html><body><p>Failed to reach 404::1</p></body></html>"),
+            true));
+
+    // Compact colon-delimited HTTP errors with 0-4 and 5+ hex/numeric IDs must still classify properly
+    assertEquals(FallbackReason.MODEL_NOT_FOUND,
+        policy.classifyFallbackReason(new RuntimeException("HTTP 404:123456:Model not found"), true));
+    assertEquals(FallbackReason.SERVER_ERROR,
+        policy.classifyFallbackReason(new RuntimeException("HTTP 500:deadbeef:Internal error"), true));
+    assertEquals(FallbackReason.QUOTA_OR_RATE_LIMIT,
+        policy.classifyFallbackReason(new RuntimeException("HTTP 429:12345:Quota exceeded"), true));
+    assertEquals(FallbackReason.SERVER_ERROR,
+        policy.classifyFallbackReason(new RuntimeException("HTTP 502:bad:gateway"), true));
+    assertEquals(FallbackReason.MODEL_NOT_FOUND,
+        policy.classifyFallbackReason(new RuntimeException("HTTP 404:1234:Model missing"), true));
+    assertEquals(FallbackReason.SERVER_ERROR,
+        policy.classifyFallbackReason(new RuntimeException("HTTP 500:cafe:Backend crash"), true));
+    assertEquals(FallbackReason.SERVER_ERROR,
+        policy.classifyFallbackReason(new RuntimeException("HTTP 500::Backend crash"), true));
+    assertEquals(FallbackReason.QUOTA_OR_RATE_LIMIT,
+        policy.classifyFallbackReason(new RuntimeException("HTTP 429:0001:Slow down"), true));
+    assertEquals(FallbackReason.SERVER_ERROR,
+        policy.classifyFallbackReason(new RuntimeException("HTTP 502:1234:Bad upstream"), true));
+    assertEquals(FallbackReason.MODEL_NOT_FOUND,
+        policy.classifyFallbackReason(new RuntimeException("HTTP 404:1234:A model failed"), true));
+    assertEquals(FallbackReason.QUOTA_OR_RATE_LIMIT,
+        policy.classifyFallbackReason(new RuntimeException("HTTP 429:0001:Add billing"), true));
+    assertEquals(FallbackReason.MODEL_NOT_FOUND,
+        policy.classifyFallbackReason(new RuntimeException("HTTP 404::12345:Missing"), true));
+    assertEquals(FallbackReason.SERVER_ERROR,
+        policy.classifyFallbackReason(new RuntimeException("HTTP 500::_internal"), true));
+    assertEquals(FallbackReason.MODEL_NOT_FOUND,
+        policy.classifyFallbackReason(new RuntimeException("HTTP 404:1234::12345:Missing"), true));
+    assertEquals(FallbackReason.SERVER_ERROR,
+        policy.classifyFallbackReason(new RuntimeException("HTTP 500:cafe::Backend crash"), true));
+    assertEquals(FallbackReason.MODEL_NOT_FOUND,
+        policy.classifyFallbackReason(new RuntimeException("HTTP 404:1234:0001:Model missing"), true));
+  }
+
+  @Test
+  public void classifyFallbackReason_handlesOkHttpRouteExceptionAndSuppressedTimeout() throws Exception {
+    Class<?> routeExceptionClass = Class.forName("okhttp3.internal.connection.RouteException");
+    ConnectException ipv6Connect = new ConnectException(
+        "Failed to connect to generativelanguage.googleapis.com/2607:f8b0:404:80b::200a:443");
+    Throwable routeException = (Throwable) routeExceptionClass
+        .getConstructor(IOException.class)
+        .newInstance(ipv6Connect);
+
+    assertTrue(policy.isTransportNetworkException(routeException));
+    assertEquals(FallbackReason.NONE, policy.classifyFallbackReason(routeException, true));
+    assertFalse(policy.isNotFoundError(routeException));
+
+    ConnectException connectWithTimeout = new ConnectException("Failed to connect to /2607:f8b0:4004::5f:443");
+    connectWithTimeout.addSuppressed(new SocketTimeoutException("connect timed out"));
+    Throwable timedOutRoute = (Throwable) routeExceptionClass
+        .getConstructor(IOException.class)
+        .newInstance(connectWithTimeout);
+
+    assertTrue(policy.isTransportNetworkException(timedOutRoute));
+    assertTrue(policy.isRequestTimeoutError(timedOutRoute));
+    assertEquals(FallbackReason.REQUEST_TIMEOUT, policy.classifyFallbackReason(timedOutRoute, true));
+    assertEquals(FallbackReason.NONE, policy.classifyFallbackReason(timedOutRoute, false));
+  }
+
+  @Test
+  public void isRequestTimeoutError_detectsSuppressedSocketTimeoutAndInterruptedIoTimeout() {
+    ConnectException ipv6Connect = new ConnectException("Failed to connect to /2607:f8b0:4004::5f:443");
+    ipv6Connect.addSuppressed(new SocketTimeoutException("failed to connect to /142.250.74.106:443 after 10000ms"));
+    UnknownException wrappedMultiRoute = new UnknownException("Something unexpected happened.", ipv6Connect);
+
+    assertTrue(policy.isRequestTimeoutError(wrappedMultiRoute));
+    assertEquals(FallbackReason.REQUEST_TIMEOUT, policy.classifyFallbackReason(wrappedMultiRoute, true));
+    assertEquals(FallbackReason.NONE, policy.classifyFallbackReason(wrappedMultiRoute, false));
+
+    UnknownException okhttpAsyncTimeout = new UnknownException(
+        "Something unexpected happened.",
+        new InterruptedIOException("timeout"));
+    assertTrue(policy.isRequestTimeoutError(okhttpAsyncTimeout));
+    assertEquals(FallbackReason.REQUEST_TIMEOUT, policy.classifyFallbackReason(okhttpAsyncTimeout, true));
+
+    UnknownException okioDeadlineReached = new UnknownException(
+        "Something unexpected happened.",
+        new InterruptedIOException("deadline reached"));
+    assertTrue(policy.isRequestTimeoutError(okioDeadlineReached));
+    assertEquals(FallbackReason.REQUEST_TIMEOUT, policy.classifyFallbackReason(okioDeadlineReached, true));
+
+    UnknownException timedOutIo = new UnknownException(
+        "Something unexpected happened.",
+        new InterruptedIOException("request timed out"));
+    assertTrue(policy.isRequestTimeoutError(timedOutIo));
+    assertEquals(FallbackReason.REQUEST_TIMEOUT, policy.classifyFallbackReason(timedOutIo, true));
+
+    UnknownException nonTimeoutInterruptedIo = new UnknownException(
+        "Something unexpected happened.",
+        new InterruptedIOException("thread interrupted"));
+    assertFalse(policy.isRequestTimeoutError(nonTimeoutInterruptedIo));
+    assertEquals(FallbackReason.NONE, policy.classifyFallbackReason(nonTimeoutInterruptedIo, true));
   }
 }

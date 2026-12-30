@@ -29,8 +29,11 @@
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
 
-# Preserve timeout exception class names matched via Class.getName() in GeminiModelFallbackPolicy
+# Preserve timeout and HTTP/2 transport exception class names matched via Class.getName() / logged by simple name
 -keepnames class io.ktor.client.plugins.HttpRequestTimeoutException
 -keepnames class io.ktor.client.network.sockets.ConnectTimeoutException
 -keepnames class kotlinx.coroutines.TimeoutCancellationException
 -keepnames class com.google.ai.client.generativeai.common.RequestTimeoutException
+-keepnames class okhttp3.internal.connection.RouteException
+-keepnames class okhttp3.internal.http2.StreamResetException
+-keepnames class okhttp3.internal.http2.ConnectionShutdownException

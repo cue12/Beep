@@ -341,7 +341,7 @@ public class GeminiRequestManager {
     GeminiModelCooldownTracker.INSTANCE.clearAll();
   }
 
-  private RequestHandle getHandle(String requestId) {
+  RequestHandle getHandle(String requestId) {
     return requestId != null ? requestHandles.get(requestId) : null;
   }
 }

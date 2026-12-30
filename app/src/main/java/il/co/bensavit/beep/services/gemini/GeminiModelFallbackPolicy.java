@@ -2,6 +2,7 @@ package il.co.bensavit.beep.services.gemini;
 
 import android.content.Context;
 
+import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import com.google.ai.client.generativeai.type.QuotaExceededException;
@@ -9,7 +10,15 @@ import com.google.ai.client.generativeai.type.RequestTimeoutException;
 
 import org.json.JSONObject;
 
+import java.io.EOFException;
+import java.io.InterruptedIOException;
+import java.net.ProtocolException;
+import java.net.SocketException;
 import java.net.SocketTimeoutException;
+import java.net.UnknownHostException;
+import java.net.UnknownServiceException;
+import java.nio.channels.ClosedChannelException;
+import java.nio.channels.UnresolvedAddressException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -22,6 +31,8 @@ import java.util.concurrent.TimeoutException;
 import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+
+import javax.net.ssl.SSLException;
 
 import il.co.bensavit.beep.R;
 
@@ -57,10 +68,14 @@ public class GeminiModelFallbackPolicy {
       Pattern.compile("^gemini-(\\d+)(?:\\.(\\d+))?(?:\\.(\\d+))?", Pattern.CASE_INSENSITIVE);
   private static final Pattern ALIAS_SUFFIX_PATTERN =
       Pattern.compile("(?:-(?:latest|exp(?:-[a-z0-9-]+)?|preview(?:-[a-z0-9-]+)?|\\d{3,4}))+$", Pattern.CASE_INSENSITIVE);
-  private static final Pattern STRICT_QUOTA_CODE_PATTERN = Pattern.compile("\\b429\\b");
-  private static final Pattern UNAVAILABLE_CODE_PATTERN = Pattern.compile("\\b503\\b");
-  private static final Pattern NOT_FOUND_CODE_PATTERN = Pattern.compile("\\b404\\b");
-  private static final Pattern SERVER_ERROR_CODE_PATTERN = Pattern.compile("\\b50[0-4]\\b");
+  private static final Pattern STRICT_QUOTA_CODE_PATTERN =
+      Pattern.compile("(?<!:)\\b429\\b" + GeminiErrorFormatter.IPV6_CONTINUATION_LOOKAHEAD);
+  private static final Pattern UNAVAILABLE_CODE_PATTERN =
+      Pattern.compile("(?<!:)\\b503\\b" + GeminiErrorFormatter.IPV6_CONTINUATION_LOOKAHEAD);
+  private static final Pattern NOT_FOUND_CODE_PATTERN =
+      Pattern.compile("(?<!:)\\b404\\b" + GeminiErrorFormatter.IPV6_CONTINUATION_LOOKAHEAD);
+  private static final Pattern SERVER_ERROR_CODE_PATTERN =
+      Pattern.compile("(?<!:)\\b50[0-4]\\b" + GeminiErrorFormatter.IPV6_CONTINUATION_LOOKAHEAD);
 
   private static final Comparator<String> MODEL_PRIORITY_COMPARATOR = (a, b) -> {
     ModelRank rankA = ModelRank.from(a);
@@ -414,26 +429,85 @@ public class GeminiModelFallbackPolicy {
     if (t == null) {
       return false;
     }
-    Throwable current = t;
-    Set<Throwable> visited = Collections.newSetFromMap(new IdentityHashMap<>());
-    while (current != null && visited.add(current)) {
-      if (isTimeoutThrowable(current)) {
+    for (ParsedCause cause : collectCauseChain(t)) {
+      if (isTimeoutThrowable(cause.throwable)) {
         return true;
       }
-      current = current.getCause();
     }
     return false;
   }
 
   private List<ParsedCause> collectCauseChain(Throwable t) {
     List<ParsedCause> chain = new ArrayList<>();
-    Throwable current = t;
     Set<Throwable> visited = Collections.newSetFromMap(new IdentityHashMap<>());
+    collectCauseChainRecursive(t, visited, chain, 0);
+    return chain;
+  }
+
+  private void collectCauseChainRecursive(
+      @Nullable Throwable start,
+      Set<Throwable> visited,
+      List<ParsedCause> chain,
+      int depth
+  ) {
+    if (start == null || depth > 16) {
+      return;
+    }
+    List<Throwable> nodes = new ArrayList<>();
+    Throwable current = start;
     while (current != null && visited.add(current)) {
       chain.add(new ParsedCause(current));
+      nodes.add(current);
       current = current.getCause();
     }
-    return chain;
+    for (Throwable node : nodes) {
+      for (Throwable sup : node.getSuppressed()) {
+        if (sup != null) {
+          collectCauseChainRecursive(sup, visited, chain, depth + 1);
+        }
+      }
+    }
+  }
+
+  boolean isTransportNetworkException(@Nullable Throwable t) {
+    return isTransportNetworkException(t, Collections.newSetFromMap(new IdentityHashMap<>()));
+  }
+
+  private boolean isTransportNetworkException(@Nullable Throwable t, Set<Throwable> visited) {
+    if (t == null || !visited.add(t)) {
+      return false;
+    }
+    if (isDirectTransportNetworkException(t)) {
+      return true;
+    }
+    Throwable cause = t.getCause();
+    if (isTransportNetworkException(cause, visited)) {
+      String msg = t.getMessage();
+      return msg == null || msg.equals(cause.toString()) || msg.equals(cause.getMessage());
+    }
+    return false;
+  }
+
+  private boolean isDirectTransportNetworkException(@NonNull Throwable t) {
+    if (t instanceof SocketException
+        || t instanceof UnknownHostException
+        || t instanceof UnknownServiceException
+        || t instanceof SSLException
+        || t instanceof EOFException
+        || t instanceof ProtocolException
+        || t instanceof InterruptedIOException
+        || t instanceof ClosedChannelException
+        || t instanceof UnresolvedAddressException) {
+      return true;
+    }
+    String className = t.getClass().getName();
+    return "io.ktor.client.plugins.HttpRequestTimeoutException".equals(className)
+        || "io.ktor.client.network.sockets.ConnectTimeoutException".equals(className)
+        || "okhttp3.internal.connection.RouteException".equals(className)
+        || "okhttp3.internal.http2.StreamResetException".equals(className)
+        || "okhttp3.internal.http2.ConnectionShutdownException".equals(className)
+        || "android.system.ErrnoException".equals(className)
+        || "android.system.GaiException".equals(className);
   }
 
   private boolean isTimeoutThrowable(Throwable cause) {
@@ -441,6 +515,17 @@ public class GeminiModelFallbackPolicy {
         || cause instanceof SocketTimeoutException
         || cause instanceof TimeoutException) {
       return true;
+    }
+    if (cause instanceof InterruptedIOException) {
+      String msg = cause.getMessage();
+      if (msg != null) {
+        String lower = msg.toLowerCase(Locale.ROOT);
+        if (lower.contains("timeout")
+            || lower.contains("timed out")
+            || lower.contains("deadline reached")) {
+          return true;
+        }
+      }
     }
     String className = cause.getClass().getName();
     return "io.ktor.client.plugins.HttpRequestTimeoutException".equals(className)
@@ -450,6 +535,9 @@ public class GeminiModelFallbackPolicy {
   }
 
   private boolean isStrictQuotaOrRateLimitCause(ParsedCause cause) {
+    if (isTransportNetworkException(cause.throwable)) {
+      return false;
+    }
     JSONObject errorObj = cause.errorObj;
     if (errorObj != null) {
       int code = errorObj.optInt("code", 0);
@@ -470,6 +558,9 @@ public class GeminiModelFallbackPolicy {
   }
 
   private boolean isServiceUnavailableCause(ParsedCause cause) {
+    if (isTransportNetworkException(cause.throwable)) {
+      return false;
+    }
     JSONObject errorObj = cause.errorObj;
     if (errorObj != null) {
       int code = errorObj.optInt("code", 0);
@@ -514,6 +605,9 @@ public class GeminiModelFallbackPolicy {
   }
 
   private boolean isNotFoundCause(ParsedCause cause) {
+    if (isTransportNetworkException(cause.throwable)) {
+      return false;
+    }
     String lower = cause.getCleanLowerMessage();
     if (isLocalNotFoundExceptionMessage(lower)) {
       return false;
@@ -535,6 +629,9 @@ public class GeminiModelFallbackPolicy {
   }
 
   private boolean isServerErrorCause(ParsedCause cause) {
+    if (isTransportNetworkException(cause.throwable)) {
+      return false;
+    }
     JSONObject errorObj = cause.errorObj;
     if (errorObj != null) {
       int code = errorObj.optInt("code", 0);
